@@ -46,11 +46,17 @@ enum class ReadingTheme(
     FOREST_GREEN("أخضر هادئ (تركيز عميق)", Color(0xFFF0FDF4), Color(0xFF14532D))
 }
 
+enum class DrawingToolType { PEN, PENCIL, MARKER, HIGHLIGHTER, ERASER }
+
+enum class DrawingLineType { SOLID, DASHED, DOTTED }
+
 data class DrawnStroke(
     val points: List<Offset>,
     val color: Color,
     val strokeWidth: Float,
-    val isHighlighter: Boolean = false
+    val isHighlighter: Boolean = false,
+    val tool: DrawingToolType = if (isHighlighter) DrawingToolType.HIGHLIGHTER else DrawingToolType.PEN,
+    val lineType: DrawingLineType = DrawingLineType.SOLID
 )
 
 @Composable
@@ -69,7 +75,8 @@ fun CanvasPageCurlViewer(
     currentStrokes: List<DrawnStroke>,
     currentPenColor: Color,
     currentPenWidth: Float,
-    isHighlighter: Boolean,
+    drawingTool: DrawingToolType,
+    lineType: DrawingLineType,
     focusRulerY: Float?,
     isWatermarkEnabled: Boolean,
     onZoomChange: (Float, Offset) -> Unit,
@@ -77,6 +84,8 @@ fun CanvasPageCurlViewer(
     onNextPage: () -> Unit,
     onPrevPage: () -> Unit,
     onStrokeAdded: (DrawnStroke) -> Unit,
+    onEraseAt: (Offset, Float) -> Boolean,
+    onEraseFinished: () -> Unit,
     onTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -88,13 +97,16 @@ fun CanvasPageCurlViewer(
     val latestZoomScale by rememberUpdatedState(zoomScale)
     val latestPanOffset by rememberUpdatedState(panOffset)
     val latestFocusRulerY by rememberUpdatedState(focusRulerY)
+    val latestRotationAngle by rememberUpdatedState(rotationAngle)
     // Read the latest toolbar selection without cancelling an active drawing gesture.
     val latestPenColor by rememberUpdatedState(currentPenColor)
     val latestPenWidth by rememberUpdatedState(currentPenWidth)
-    val latestIsHighlighter by rememberUpdatedState(isHighlighter)
+    val latestDrawingTool by rememberUpdatedState(drawingTool)
+    val latestLineType by rememberUpdatedState(lineType)
 
     // Live drawing points for active stroke
     val activeStrokePoints = remember { mutableStateListOf<Offset>() }
+    var liveStrokeStyle by remember { mutableStateOf<DrawingStrokeStyle?>(null) }
 
     val hasPrevPage = currentPageIndex > 0
     val hasNextPage = currentPageIndex < totalPages - 1
@@ -107,43 +119,71 @@ fun CanvasPageCurlViewer(
             .pointerInput(isDrawingMode) {
                 if (isDrawingMode) {
                     var activeStrokeStyle: DrawingStrokeStyle? = null
+                    var activeTool: DrawingToolType = latestDrawingTool
+                    var activeEraserRadius = latestPenWidth * 1.8f
+                    var eraserChanged = false
+                    fun toPagePoint(position: Offset): Offset = DrawingCoordinatePolicy.toPageCoordinates(
+                        screenPosition = position,
+                        viewportWidth = size.width.toFloat(),
+                        viewportHeight = size.height.toFloat(),
+                        zoomScale = latestZoomScale,
+                        panOffset = latestPanOffset,
+                        rotationDegrees = latestRotationAngle
+                    )
                     detectDragGestures(
                         onDragStart = { startOffset ->
+                            activeTool = latestDrawingTool
+                            activeEraserRadius = (latestPenWidth * 1.8f).coerceAtLeast(12f)
                             activeStrokeStyle = DrawingStrokeStylePolicy.capture(
                                 currentPenColor = latestPenColor,
                                 currentPenWidth = latestPenWidth,
-                                isHighlighter = latestIsHighlighter
+                                tool = activeTool,
+                                lineType = latestLineType
                             )
+                            liveStrokeStyle = activeStrokeStyle
                             activeStrokePoints.clear()
-                            activeStrokePoints.add(startOffset)
+                            val pagePoint = toPagePoint(startOffset)
+                            if (activeTool == DrawingToolType.ERASER) {
+                                eraserChanged = onEraseAt(pagePoint, activeEraserRadius) || eraserChanged
+                            } else {
+                                activeStrokePoints.add(pagePoint)
+                            }
                         },
                         onDrag = { change, _ ->
                             change.consume()
-                            activeStrokePoints.add(change.position)
+                            val pagePoint = toPagePoint(change.position)
+                            if (activeTool == DrawingToolType.ERASER) {
+                                eraserChanged = onEraseAt(pagePoint, activeEraserRadius) || eraserChanged
+                            } else {
+                                activeStrokePoints.add(pagePoint)
+                            }
                         },
                         onDragEnd = {
-                            if (activeStrokePoints.isNotEmpty()) {
-                                val strokeStyle = activeStrokeStyle
-                                    ?: DrawingStrokeStylePolicy.capture(
-                                        currentPenColor = latestPenColor,
-                                        currentPenWidth = latestPenWidth,
-                                        isHighlighter = latestIsHighlighter
-                                    )
+                            if (activeTool == DrawingToolType.ERASER && eraserChanged) onEraseFinished()
+                            val strokeStyle = activeStrokeStyle
+                            if (activeTool != DrawingToolType.ERASER && activeStrokePoints.isNotEmpty() && strokeStyle != null) {
                                 onStrokeAdded(
                                     DrawnStroke(
                                         points = activeStrokePoints.toList(),
                                         color = strokeStyle.color,
                                         strokeWidth = strokeStyle.strokeWidth,
-                                        isHighlighter = strokeStyle.isHighlighter
+                                        isHighlighter = strokeStyle.isHighlighter,
+                                        tool = strokeStyle.tool,
+                                        lineType = strokeStyle.lineType
                                     )
                                 )
                             }
                             activeStrokePoints.clear()
                             activeStrokeStyle = null
+                            liveStrokeStyle = null
+                            eraserChanged = false
                         },
                         onDragCancel = {
+                            if (activeTool == DrawingToolType.ERASER && eraserChanged) onEraseFinished()
                             activeStrokePoints.clear()
                             activeStrokeStyle = null
+                            liveStrokeStyle = null
+                            eraserChanged = false
                         }
                     )
                 }
@@ -361,15 +401,22 @@ fun CanvasPageCurlViewer(
                         lineTo(activeStrokePoints[i].x, activeStrokePoints[i].y)
                     }
                 }
-                drawPath(
-                    path = livePath,
-                    color = if (isHighlighter) currentPenColor.copy(alpha = 0.38f) else currentPenColor,
-                    style = Stroke(
-                        width = if (isHighlighter) currentPenWidth * 2.6f else currentPenWidth,
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round
+                liveStrokeStyle?.let { style ->
+                    drawPath(
+                        path = livePath,
+                        color = style.color,
+                        style = Stroke(
+                            width = style.strokeWidth,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                            pathEffect = when (style.lineType) {
+                                DrawingLineType.SOLID -> null
+                                DrawingLineType.DASHED -> PathEffect.dashPathEffect(floatArrayOf(style.strokeWidth * 4f, style.strokeWidth * 2.5f))
+                                DrawingLineType.DOTTED -> PathEffect.dashPathEffect(floatArrayOf(style.strokeWidth * 0.25f, style.strokeWidth * 2f))
+                            }
+                        )
                     )
-                )
+                }
             }
 
             // Draw Focus Reading Ruler (if active)
@@ -657,7 +704,12 @@ private fun DrawScope.drawPageStrokes(strokes: List<DrawnStroke>) {
             style = Stroke(
                 width = stroke.strokeWidth,
                 cap = StrokeCap.Round,
-                join = StrokeJoin.Round
+                join = StrokeJoin.Round,
+                pathEffect = when (stroke.lineType) {
+                    DrawingLineType.SOLID -> null
+                    DrawingLineType.DASHED -> PathEffect.dashPathEffect(floatArrayOf(stroke.strokeWidth * 4f, stroke.strokeWidth * 2.5f))
+                    DrawingLineType.DOTTED -> PathEffect.dashPathEffect(floatArrayOf(stroke.strokeWidth * 0.25f, stroke.strokeWidth * 2f))
+                }
             )
         )
     }

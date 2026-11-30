@@ -15,6 +15,7 @@ import com.magd.tanweer.ui.components.hasAuthoritativeCalendarMonthSnapshot
 import com.magd.tanweer.ui.components.isSnapshotForScope
 import com.magd.tanweer.ui.components.itemsForSnapshotScope
 import com.magd.tanweer.ui.components.hasAuthoritativeGradeSnapshot
+import com.magd.tanweer.ui.components.isFullGradeCatalogScopeActive
 import com.magd.tanweer.ui.components.shouldShowConfirmedEmptyState
 import com.magd.tanweer.ui.components.shouldShowConfirmedGradeEmptyState
 import com.magd.tanweer.ui.components.shouldAllowEmptyScheduleSlotEditing
@@ -143,6 +144,15 @@ class PhaseFourUiPolicyTest {
         assertFalse(shouldShowConfirmedGradeEmptyState(11, 10, 0, SyncState.Success(100L)))
         assertFalse(shouldShowConfirmedGradeEmptyState(10, 10, 0, SyncState.OfflineCached(lastSyncedAt = 100L)))
         assertFalse(shouldShowConfirmedGradeEmptyState(10, 10, 2, SyncState.Success(100L)))
+        assertTrue(shouldShowConfirmedGradeEmptyState(10, 0, 0, SyncState.Success(100L)))
+        assertFalse(shouldShowConfirmedGradeEmptyState(10, 0, 0, SyncState.OfflineCached(lastSyncedAt = 100L)))
+        assertTrue(hasAuthoritativeGradeSnapshot(12, 0, SyncState.Success(100L)))
+        assertFalse(hasAuthoritativeGradeSnapshot(12, 0, SyncState.OfflineCached(lastSyncedAt = 100L)))
+        assertTrue(isFullGradeCatalogScopeActive(0, SyncState.Loading))
+        assertTrue(isFullGradeCatalogScopeActive(0, SyncState.Refreshing))
+        assertTrue(isFullGradeCatalogScopeActive(0, SyncState.Success(100L)))
+        assertFalse(isFullGradeCatalogScopeActive(0, SyncState.OfflineCached(lastSyncedAt = 100L)))
+        assertFalse(isFullGradeCatalogScopeActive(10, SyncState.Success(100L)))
     }
 
     @Test

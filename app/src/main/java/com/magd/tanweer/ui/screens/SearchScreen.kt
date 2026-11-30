@@ -80,7 +80,7 @@ fun SearchScreen(
     val scopedSearchEventsSync = syncStateForScope(eventsSyncState, groupSyncScopeIds[GroupSyncSource.EVENTS], activeGroupId)
     val scopedSearchIssuesSync = syncStateForScope(issuesSyncState, groupSyncScopeIds[GroupSyncSource.ISSUES], activeGroupId)
     val scopedSearchChatSync = syncStateForScope(searchChatHistorySyncState, searchChatHistorySyncGroupId, activeGroupId)
-    val scopedSearchBooksSync = if (librarySyncGradeId == searchGradeId) librarySyncState else SyncState.Idle
+    val scopedSearchBooksSync = if (librarySyncGradeId == searchGradeId || librarySyncGradeId == 0) librarySyncState else SyncState.Idle
     val allSearchSourceStates = listOf(
         scopedSearchContentsSync,
         scopedSearchHomeworkSync,

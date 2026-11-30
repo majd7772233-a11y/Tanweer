@@ -2343,3 +2343,12 @@ When giving the user a statement about the current state, re-read GitHub if it m
 - Retain the saved HTML in app-private filesDir/simulations; never bundle the 460 MiB collection in the APK or store it as D1 BLOBs.
 - Before a public distribution, restore the PhET logo/credit and complete attribution review. The current deployed assets retain the owner-provided temporary test state; this is not a rights-clearance claim.
 - No D1 schema, API Worker, secrets, R2 or main-branch changes are required for this feature.
+
+
+### 2026-11-30 — Current PDF reader and Library implementation checkpoint
+- The PDF drawing pipeline must keep stroke coordinates in unzoomed page viewport space. Convert pointer positions through the inverse transform matching CanvasPageCurl's pan/zoom/rotation operations; render saved and live paths under the same forward Canvas transform.
+- `pageStrokesMap` values are immutable `List<DrawnStroke>` snapshots. Replace a map value for each add/erase/undo/clear; do not mutate a nested mutable list and expect Compose to recompose. Serialize all per-book drawing save/clear operations with the same mutex. Old Room drawing JSON remains valid when optional tool/line fields are absent.
+- Drawing tools: PEN/PENCIL/MARKER/HIGHLIGHTER/ERASER and SOLID/DASHED/DOTTED line profiles. Current eraser geometrically splits stroke segments around its circular footprint. If revising this code, preserve undisturbed segments and maintain the JSON backwards compatibility.
+- The PDF top action launcher is a lifecycle-bound transparent OpenGL ES 2.0 renderer (`ReaderActionOrbView`) with a Compose Canvas fallback for Robolectric; preserve lifecycle pause/resume and keep the original menu action callbacks.
+- Library entry/refresh obtains the complete multi-grade catalogue through `syncBooks(0)`. A successful grade-0 snapshot covers all grade IDs. Keep counters as `—` until an authoritative snapshot; offline/partial data must not be presented as confirmed zero. Search and Exams recognize grade-0 full-catalogue scope too.
+- Latest code: local Gradle 9.4 Kotlin compile and Staging Debug assembly pass; full unit suite is 342 tests / 340 pass / 2 existing unrelated failures (U+202F spacing and Windows/Robolectric AtomicFile). The partial-path eraser saves one page snapshot at gesture end/cancel, not on every move event. Exact-SHA CI on the new commit remains required; real-device/OpenGL/TalkBack acceptance has not been performed. Keep Phase 5 open, PR #6 Draft/Open/Unmerged and `main` untouched.

@@ -1071,7 +1071,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             }
             SubScreen.GROUPS -> syncGroups(isRefresh = true)
             SubScreen.LIBRARY, SubScreen.STORAGE_MANAGER ->
-                syncBooks(currentUser.value?.gradeId ?: 10, isRefresh = true)
+                // The Library grade strip displays counts for every grade, so fetch the
+                // complete catalogue on entry instead of only the signed-in user's grade.
+                syncBooks(0, isRefresh = true)
 
             SubScreen.TIMELINE -> {
                 syncSectionContents(groupId, isRefresh = true)

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.view.WindowManager
 import android.widget.Toast
@@ -16,6 +17,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -88,6 +91,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.sin
 
 data class PageBookmark(
     val id: String,
@@ -315,8 +320,11 @@ fun PdfReaderScreen(
     var isDrawingMode by remember { mutableStateOf(false) }
     var currentPenColor by remember { mutableStateOf(CyanAccent) }
     var currentPenWidth by remember { mutableFloatStateOf(4f) }
-    var isHighlighter by remember { mutableStateOf(false) }
-    val pageStrokesMap = remember { mutableStateMapOf<Int, MutableList<DrawnStroke>>() }
+    var currentDrawingTool by remember { mutableStateOf(DrawingToolType.PEN) }
+    var currentLineType by remember { mutableStateOf(DrawingLineType.SOLID) }
+    // Store immutable page snapshots so every add/remove/clear operation invalidates Compose immediately.
+    val pageStrokesMap = remember { mutableStateMapOf<Int, List<DrawnStroke>>() }
+    val drawingPersistenceMutex = remember(book.id) { Mutex() }
 
     // Bookmarks, Notes & Vocabulary (Persisted in Room)
     val bookmarksList = remember { mutableStateListOf<PageBookmark>() }
@@ -390,6 +398,8 @@ fun PdfReaderScreen(
             obj.put("color", stroke.color.value.toLong())
             obj.put("width", stroke.strokeWidth.toDouble())
             obj.put("isHighlighter", stroke.isHighlighter)
+            obj.put("tool", stroke.tool.name)
+            obj.put("lineType", stroke.lineType.name)
             arr.put(obj)
         }
         return arr.toString()
@@ -411,17 +421,32 @@ fun PdfReaderScreen(
                 val colorVal = obj.getLong("color")
                 val width = obj.getDouble("width").toFloat()
                 val isHighlighter = obj.optBoolean("isHighlighter", false)
-                list.add(DrawnStroke(points = pts, color = Color(colorVal.toULong()), strokeWidth = width, isHighlighter = isHighlighter))
+                val legacyTool = if (isHighlighter) DrawingToolType.HIGHLIGHTER else DrawingToolType.PEN
+                val tool = runCatching { DrawingToolType.valueOf(obj.optString("tool", legacyTool.name)) }.getOrDefault(legacyTool)
+                val lineType = runCatching { DrawingLineType.valueOf(obj.optString("lineType", DrawingLineType.SOLID.name)) }
+                    .getOrDefault(DrawingLineType.SOLID)
+                list.add(
+                    DrawnStroke(
+                        points = pts,
+                        color = Color(colorVal.toULong()),
+                        strokeWidth = width,
+                        isHighlighter = isHighlighter || tool == DrawingToolType.HIGHLIGHTER,
+                        tool = tool,
+                        lineType = lineType
+                    )
+                )
             }
         } catch (_: Exception) {}
         return list
     }
 
     fun saveCurrentPageStrokes() {
-        val strokes = pageStrokesMap[currentPageIndex] ?: emptyList()
-        val json = serializeStrokes(strokes)
+        val pageIndex = currentPageIndex
+        val json = serializeStrokes(pageStrokesMap[pageIndex].orEmpty())
         coroutineScope.launch {
-            repository.saveBookDrawing(book.id, currentPageIndex, json)
+            drawingPersistenceMutex.withLock {
+                repository.saveBookDrawing(book.id, pageIndex, json)
+            }
         }
     }
 
@@ -429,7 +454,9 @@ fun PdfReaderScreen(
         for ((pageIdx, strokes) in pageStrokesMap) {
             val json = serializeStrokes(strokes)
             coroutineScope.launch {
-                repository.saveBookDrawing(book.id, pageIdx, json)
+                drawingPersistenceMutex.withLock {
+                    repository.saveBookDrawing(book.id, pageIdx, json)
+                }
             }
         }
     }
@@ -823,7 +850,7 @@ fun PdfReaderScreen(
             val drawings = repository.getBookDrawingsSync(book.id)
             for (drawing in drawings) {
                 val strokes = deserializeStrokes(drawing.strokesJson)
-                pageStrokesMap[drawing.pageIndex] = strokes.toMutableList()
+                pageStrokesMap[drawing.pageIndex] = strokes.toList()
             }
         }
 
@@ -1084,7 +1111,8 @@ fun PdfReaderScreen(
                     currentStrokes = pageStrokesMap[currentPageIndex] ?: emptyList(),
                     currentPenColor = currentPenColor,
                     currentPenWidth = currentPenWidth,
-                    isHighlighter = isHighlighter,
+                    drawingTool = currentDrawingTool,
+                    lineType = currentLineType,
                     focusRulerY = if (isFocusRulerActive) focusRulerY ?: -1f else null,
                     isWatermarkEnabled = isWatermarkEnabled,
                     onZoomChange = { scale, pan ->
@@ -1107,10 +1135,20 @@ fun PdfReaderScreen(
                         }
                     },
                     onStrokeAdded = { stroke ->
-                        val list = pageStrokesMap.getOrPut(currentPageIndex) { mutableListOf() }
-                        list.add(stroke)
+                        pageStrokesMap[currentPageIndex] = pageStrokesMap[currentPageIndex].orEmpty() + stroke
                         saveCurrentPageStrokes()
                     },
+                    onEraseAt = { pagePoint, radius ->
+                        val existing = pageStrokesMap[currentPageIndex].orEmpty()
+                        val remaining = DrawingErasePolicy.eraseAt(existing, pagePoint, radius)
+                        if (remaining != existing) {
+                            pageStrokesMap[currentPageIndex] = remaining
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                    onEraseFinished = { saveCurrentPageStrokes() },
                     onTap = {
                         if (!isDrawingMode) {
                             isControlsVisible = !isControlsVisible
@@ -1385,26 +1423,34 @@ fun PdfReaderScreen(
                     enter = slideInHorizontally { -it } + fadeIn(),
                     exit = slideOutHorizontally { -it } + fadeOut(),
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 12.dp)
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 12.dp)
+                        .padding(bottom = if (isControlsVisible) 112.dp else 18.dp)
                 ) {
                     DrawingToolsToolbar(
                         currentColor = currentPenColor,
                         currentWidth = currentPenWidth,
-                        isHighlighter = isHighlighter,
+                        currentTool = currentDrawingTool,
+                        currentLineType = currentLineType,
                         onColorSelect = { currentPenColor = it },
                         onWidthSelect = { currentPenWidth = it },
-                        onToggleHighlighter = { isHighlighter = !isHighlighter },
+                        onToolSelect = { currentDrawingTool = it },
+                        onLineTypeSelect = { currentLineType = it },
                         onUndo = {
-                            val list = pageStrokesMap[currentPageIndex]
-                            if (!list.isNullOrEmpty()) {
-                                list.removeAt(list.size - 1)
+                            val list = pageStrokesMap[currentPageIndex].orEmpty()
+                            if (list.isNotEmpty()) {
+                                pageStrokesMap[currentPageIndex] = list.dropLast(1)
                                 saveCurrentPageStrokes()
                             }
                         },
                         onClearAll = {
-                            pageStrokesMap[currentPageIndex]?.clear()
-                            coroutineScope.launch { repository.clearBookDrawing(book.id, currentPageIndex) }
+                            val pageToClear = currentPageIndex
+                            pageStrokesMap[pageToClear] = emptyList()
+                            coroutineScope.launch {
+                                drawingPersistenceMutex.withLock {
+                                    repository.clearBookDrawing(book.id, pageToClear)
+                                }
+                            }
                             Toast.makeText(context, "تم مسح رسومات الصفحة الحالية", Toast.LENGTH_SHORT).show()
                         },
                         onCloseDrawing = { isDrawingMode = false }
@@ -1703,6 +1749,31 @@ fun TopReaderBar(
     var isToolsMenuExpanded by remember { mutableStateOf(false) }
     val backContentDescription = stringResource(R.string.pdf_reader_back_to_library)
     val moreToolsContentDescription = stringResource(R.string.pdf_reader_more_tools)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    // Robolectric has no real EGL surface; use the same visual language in its Compose preview.
+    val orbView = if (Build.FINGERPRINT.startsWith("robolectric", ignoreCase = true)) null
+        else remember(context) { ReaderActionOrbView(context) }
+
+    DisposableEffect(orbView, lifecycleOwner) {
+        if (orbView == null) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> orbView.onResume()
+                    Lifecycle.Event.ON_PAUSE -> orbView.onPause()
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) orbView.onResume()
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                orbView.onPause()
+            }
+        }
+    }
     val hrs = sessionReadingSeconds / 3600
     val mins = (sessionReadingSeconds % 3600) / 60
     val secs = sessionReadingSeconds % 60
@@ -1782,75 +1853,135 @@ fun TopReaderBar(
             }
 
             Box {
-                IconButton(
-                    onClick = { isToolsMenuExpanded = true },
-                    modifier = Modifier.size(48.dp)
-                        .semantics(mergeDescendants = true) { contentDescription = moreToolsContentDescription }
+                Box(
+                    modifier = Modifier
+                        .size(50.dp)
                         .clip(CircleShape)
-                        .background(GlassSurface)
+                        .background(Brush.radialGradient(listOf(Color(0x5537DFFF), Color(0x222D4B9A), Color.Transparent)))
+                        .border(1.dp, Brush.sweepGradient(listOf(CyanAccent, PurpleAccent, WarmAmber, CyanAccent)), CircleShape)
+                        .clickable { isToolsMenuExpanded = true }
+                        .semantics(mergeDescendants = true) { contentDescription = moreToolsContentDescription },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        Icons.Default.MoreVert,
-                        contentDescription = null,
-                        tint = TextPrimary
-                    )
+                    if (orbView != null) {
+                        AndroidView(
+                            factory = { orbView },
+                            update = { it.setExpanded(isToolsMenuExpanded) },
+                            modifier = Modifier.size(47.dp)
+                        )
+                    } else {
+                        ReaderOrbCanvasFallback(Modifier.size(47.dp))
+                    }
                 }
 
                 DropdownMenu(
                     expanded = isToolsMenuExpanded,
-                    onDismissRequest = { isToolsMenuExpanded = false }
+                    onDismissRequest = { isToolsMenuExpanded = false },
+                    modifier = Modifier.width(292.dp),
+                    shape = RoundedCornerShape(26.dp),
+                    containerColor = Color.Transparent,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 18.dp
                 ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.pdf_reader_study_tools)) },
-                        onClick = {
-                            isToolsMenuExpanded = false
-                            onOpenStudyTools()
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(if (isDrawingMode) R.string.pdf_reader_disable_drawing else R.string.pdf_reader_enable_drawing)) },
-                        onClick = {
-                            isToolsMenuExpanded = false
-                            onToggleDrawing()
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.pdf_reader_thumbnails)) },
-                        onClick = {
-                            isToolsMenuExpanded = false
-                            onOpenThumbnails()
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.pdf_reader_bookmarks)) },
-                        onClick = {
-                            isToolsMenuExpanded = false
-                            onOpenBookmarks()
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.pdf_reader_notes)) },
-                        onClick = {
-                            isToolsMenuExpanded = false
-                            onOpenNotes()
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.pdf_reader_settings)) },
-                        onClick = {
-                            isToolsMenuExpanded = false
-                            onOpenSettings()
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    )
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(Brush.linearGradient(listOf(Color(0xF51A2A43), Color(0xF70B1423), Color(0xF51E1638))))
+                            .border(1.dp, Brush.linearGradient(listOf(CyanAccent.copy(alpha = 0.8f), PurpleAccent.copy(alpha = 0.7f))), RoundedCornerShape(26.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(13.dp))
+                                    .background(Brush.linearGradient(listOf(CyanAccent.copy(alpha = 0.28f), PurpleAccent.copy(alpha = 0.24f)))),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(21.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(stringResource(R.string.pdf_reader_nexus_title), color = TextPrimary, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.pdf_reader_nexus_subtitle), color = TextSecondary, fontSize = tanweerTextSize(10f))
+                            }
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(EmeraldGreen))
+                        }
+                        HorizontalDivider(color = CyanAccent.copy(alpha = 0.2f), thickness = 1.dp)
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.AutoStories, contentDescription = null, tint = CyanAccent) },
+                            text = { Column { Text(stringResource(R.string.pdf_reader_study_tools), color = TextPrimary, fontWeight = FontWeight.SemiBold); Text(stringResource(R.string.pdf_reader_study_tools_hint), color = TextMuted, fontSize = tanweerTextSize(10f)) } },
+                            trailingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp)) },
+                            onClick = { isToolsMenuExpanded = false; onOpenStudyTools() },
+                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).heightIn(min = 56.dp)
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.Gesture, contentDescription = null, tint = PurpleAccent) },
+                            text = { Column { Text(stringResource(if (isDrawingMode) R.string.pdf_reader_disable_drawing else R.string.pdf_reader_enable_drawing), color = TextPrimary, fontWeight = FontWeight.SemiBold); Text(stringResource(R.string.pdf_reader_drawing_hint), color = TextMuted, fontSize = tanweerTextSize(10f)) } },
+                            trailingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = TextMuted, modifier = Modifier.size(16.dp)) },
+                            onClick = { isToolsMenuExpanded = false; onToggleDrawing() },
+                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).heightIn(min = 56.dp)
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.GridView, contentDescription = null, tint = WarmAmber) },
+                            text = { Text(stringResource(R.string.pdf_reader_thumbnails), color = TextPrimary, fontWeight = FontWeight.SemiBold) },
+                            onClick = { isToolsMenuExpanded = false; onOpenThumbnails() },
+                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).heightIn(min = 48.dp)
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.BookmarkBorder, contentDescription = null, tint = CyanAccent) },
+                            text = { Text(stringResource(R.string.pdf_reader_bookmarks), color = TextPrimary, fontWeight = FontWeight.SemiBold) },
+                            onClick = { isToolsMenuExpanded = false; onOpenBookmarks() },
+                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).heightIn(min = 48.dp)
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.StickyNote2, contentDescription = null, tint = PurpleAccent) },
+                            text = { Text(stringResource(R.string.pdf_reader_notes), color = TextPrimary, fontWeight = FontWeight.SemiBold) },
+                            onClick = { isToolsMenuExpanded = false; onOpenNotes() },
+                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).heightIn(min = 48.dp)
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null, tint = WarmAmber) },
+                            text = { Text(stringResource(R.string.pdf_reader_settings), color = TextPrimary, fontWeight = FontWeight.SemiBold) },
+                            onClick = { isToolsMenuExpanded = false; onOpenSettings() },
+                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).heightIn(min = 48.dp)
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReaderOrbCanvasFallback(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "reader-orb-preview")
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(5200, easing = LinearEasing)),
+        label = "reader-orb-preview-rotation"
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0.82f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
+        label = "reader-orb-preview-pulse"
+    )
+    Canvas(modifier = modifier) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val radius = size.minDimension * 0.39f
+        drawCircle(CyanAccent.copy(alpha = 0.12f), radius = radius * pulse, center = center)
+        drawCircle(CyanAccent.copy(alpha = 0.7f), radius = radius, center = center, style = androidx.compose.ui.graphics.drawscope.Stroke(1.3.dp.toPx()))
+        val radians = Math.toRadians(rotation.toDouble())
+        val purple = Offset(center.x + kotlin.math.cos(radians).toFloat() * radius, center.y + kotlin.math.sin(radians).toFloat() * radius * 0.58f)
+        val amberRadians = Math.toRadians((-rotation * 0.74f + 125f).toDouble())
+        val amber = Offset(center.x + kotlin.math.cos(amberRadians).toFloat() * radius * 0.84f, center.y + kotlin.math.sin(amberRadians).toFloat() * radius * 0.78f)
+        drawCircle(PurpleAccent, radius = 3.2.dp.toPx(), center = purple)
+        drawCircle(WarmAmber, radius = 2.8.dp.toPx(), center = amber)
+        drawCircle(Color.White, radius = 4.8.dp.toPx(), center = center)
     }
 }
 
@@ -2543,111 +2674,157 @@ fun StudyToolsHubSheet(
 fun DrawingToolsToolbar(
     currentColor: Color,
     currentWidth: Float,
-    isHighlighter: Boolean,
+    currentTool: DrawingToolType,
+    currentLineType: DrawingLineType,
     onColorSelect: (Color) -> Unit,
     onWidthSelect: (Float) -> Unit,
-    onToggleHighlighter: () -> Unit,
+    onToolSelect: (DrawingToolType) -> Unit,
+    onLineTypeSelect: (DrawingLineType) -> Unit,
     onUndo: () -> Unit,
     onClearAll: () -> Unit,
     onCloseDrawing: () -> Unit
 ) {
+    var isPaletteExpanded by remember { mutableStateOf(false) }
+    var areBrushSettingsExpanded by remember { mutableStateOf(false) }
     val penColors = listOf(
-        CyanAccent,
-        Color(0xFFFFD54F), // Yellow
-        Color(0xFF00E676), // Emerald
-        Color(0xFFFF5252), // Coral Red
-        Color(0xFFE040FB), // Neon Purple
-        Color.White
+        Color(0xFF00D8FF), Color(0xFF2563EB), Color(0xFF7C3AED), Color(0xFFEC4899),
+        Color(0xFFEF4444), Color(0xFFF97316), Color(0xFFFACC15), Color(0xFF22C55E),
+        Color(0xFF14B8A6), Color(0xFF111827), Color.White
+    )
+    val toolLabels = mapOf(
+        DrawingToolType.PEN to R.string.pdf_drawing_pen,
+        DrawingToolType.PENCIL to R.string.pdf_drawing_pencil,
+        DrawingToolType.MARKER to R.string.pdf_drawing_marker,
+        DrawingToolType.HIGHLIGHTER to R.string.pdf_drawing_highlighter,
+        DrawingToolType.ERASER to R.string.pdf_drawing_eraser
+    )
+    val toolIcons = mapOf(
+        DrawingToolType.PEN to Icons.Default.Create,
+        DrawingToolType.PENCIL to Icons.Default.Edit,
+        DrawingToolType.MARKER to Icons.Default.Brush,
+        DrawingToolType.HIGHLIGHTER to Icons.Default.Highlight,
+        DrawingToolType.ERASER to Icons.Default.Backspace
     )
 
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xF00D131F))
-            .border(1.dp, CyanGlow, RoundedCornerShape(20.dp))
-            .padding(8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .widthIn(max = 520.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Brush.linearGradient(listOf(Color(0xF8121C2B), Color(0xEE08111F), Color(0xF0182338))))
+            .border(1.dp, Brush.linearGradient(listOf(CyanAccent.copy(alpha = 0.8f), PurpleAccent.copy(alpha = 0.65f))), RoundedCornerShape(24.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Close Drawing Mode
-        IconButton(onClick = onCloseDrawing, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Default.Close, contentDescription = "إغلاق وضع الرسم", tint = TextSecondary, modifier = Modifier.size(18.dp))
-        }
-
-        Divider(modifier = Modifier.width(24.dp), color = GlassBorderSubtle)
-
-        // Pen Colors
-        penColors.forEach { color ->
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(color)
-                    .border(if (currentColor == color) 2.dp else 0.dp, Color.White, CircleShape)
-                    .clickable { onColorSelect(color) }
-            )
-        }
-
-        Divider(modifier = Modifier.width(24.dp), color = GlassBorderSubtle)
-
-        // Highlighter Toggle
-        IconButton(
-            onClick = onToggleHighlighter,
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(if (isHighlighter) WarmAmber else GlassSurface)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Icon(
-                Icons.Default.Highlight,
-                contentDescription = "قلم التمييز",
-                tint = if (isHighlighter) TextOnAccent else TextPrimary,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-
-        // Width Selectors
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(if (currentWidth == 2f) CyanAccent else GlassSurface)
-                    .clickable { onWidthSelect(2f) },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(modifier = Modifier.size(2.dp).background(Color.White, CircleShape))
+            IconButton(onClick = onCloseDrawing, modifier = Modifier.size(36.dp).clip(CircleShape).background(GlassSurface)) {
+                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.pdf_drawing_close), tint = TextSecondary, modifier = Modifier.size(17.dp))
             }
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(if (currentWidth == 4f) CyanAccent else GlassSurface)
-                    .clickable { onWidthSelect(4f) },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(modifier = Modifier.size(4.dp).background(Color.White, CircleShape))
-            }
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(if (currentWidth == 8f) CyanAccent else GlassSurface)
-                    .clickable { onWidthSelect(8f) },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(modifier = Modifier.size(8.dp).background(Color.White, CircleShape))
+            VerticalDivider(modifier = Modifier.height(24.dp), color = GlassBorderSubtle)
+            DrawingToolType.entries.forEach { tool ->
+                IconButton(
+                    onClick = { onToolSelect(tool) },
+                    modifier = Modifier.size(36.dp).clip(CircleShape)
+                        .background(if (currentTool == tool) CyanAccent.copy(alpha = 0.24f) else Color.Transparent)
+                        .border(if (currentTool == tool) 1.dp else 0.dp, if (currentTool == tool) CyanAccent else Color.Transparent, CircleShape)
+                ) {
+                    Icon(
+                        imageVector = toolIcons.getValue(tool),
+                        contentDescription = stringResource(toolLabels.getValue(tool)),
+                        tint = if (currentTool == tool) CyanAccent else TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
 
-        // Undo
-        IconButton(onClick = onUndo, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "تراجع", tint = TextSecondary, modifier = Modifier.size(18.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            IconButton(
+                onClick = { isPaletteExpanded = !isPaletteExpanded; areBrushSettingsExpanded = false },
+                modifier = Modifier.size(36.dp).clip(CircleShape).background(if (isPaletteExpanded) PurpleAccent.copy(alpha = 0.2f) else GlassSurface)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Palette, contentDescription = stringResource(R.string.pdf_drawing_colors), tint = TextPrimary, modifier = Modifier.size(18.dp))
+                    Box(Modifier.align(Alignment.BottomEnd).padding(end = 2.dp, bottom = 1.dp).size(9.dp).clip(CircleShape).background(currentColor).border(1.dp, Color.White, CircleShape))
+                }
+            }
+            IconButton(
+                onClick = { areBrushSettingsExpanded = !areBrushSettingsExpanded; isPaletteExpanded = false },
+                modifier = Modifier.size(36.dp).clip(CircleShape).background(if (areBrushSettingsExpanded) PurpleAccent.copy(alpha = 0.2f) else GlassSurface)
+            ) {
+                Icon(Icons.Default.Tune, contentDescription = stringResource(R.string.pdf_drawing_brush_settings), tint = TextPrimary, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onUndo, modifier = Modifier.size(36.dp).clip(CircleShape).background(GlassSurface)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.pdf_drawing_undo), tint = TextSecondary, modifier = Modifier.size(17.dp))
+            }
+            IconButton(onClick = onClearAll, modifier = Modifier.size(36.dp).clip(CircleShape).background(RubyRed.copy(alpha = 0.12f))) {
+                Icon(Icons.Default.DeleteOutline, contentDescription = stringResource(R.string.pdf_drawing_clear_page), tint = RubyRed, modifier = Modifier.size(17.dp))
+            }
         }
 
-        // Clear All
-        IconButton(onClick = onClearAll, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Default.DeleteOutline, contentDescription = "مسح الرسومات", tint = RubyRed, modifier = Modifier.size(18.dp))
+        AnimatedVisibility(visible = isPaletteExpanded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(stringResource(R.string.pdf_drawing_colors), color = TextSecondary, fontSize = tanweerTextSize(10f), fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    penColors.forEach { color ->
+                        Box(
+                            modifier = Modifier.size(27.dp).clip(CircleShape).background(color)
+                                .border(if (currentColor == color) 2.dp else 1.dp, if (currentColor == color) Color.White else GlassBorderSubtle, CircleShape)
+                                .clickable { onColorSelect(color) }
+                        )
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = areBrushSettingsExpanded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(stringResource(R.string.pdf_drawing_stroke_width), color = TextSecondary, fontSize = tanweerTextSize(10f))
+                    Slider(
+                        value = currentWidth.coerceIn(1f, 18f),
+                        onValueChange = onWidthSelect,
+                        valueRange = 1f..18f,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(String.format(Locale.US, "%.0f", currentWidth), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(11f))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(stringResource(R.string.pdf_drawing_line_type), color = TextSecondary, fontSize = tanweerTextSize(10f))
+                    FilterChip(
+                        selected = currentLineType == DrawingLineType.SOLID,
+                        onClick = { onLineTypeSelect(DrawingLineType.SOLID) },
+                        label = { Text(stringResource(R.string.pdf_drawing_line_solid)) }
+                    )
+                    FilterChip(
+                        selected = currentLineType == DrawingLineType.DASHED,
+                        onClick = { onLineTypeSelect(DrawingLineType.DASHED) },
+                        label = { Text(stringResource(R.string.pdf_drawing_line_dashed)) }
+                    )
+                    FilterChip(
+                        selected = currentLineType == DrawingLineType.DOTTED,
+                        onClick = { onLineTypeSelect(DrawingLineType.DOTTED) },
+                        label = { Text(stringResource(R.string.pdf_drawing_line_dotted)) }
+                    )
+                }
+            }
         }
     }
 }

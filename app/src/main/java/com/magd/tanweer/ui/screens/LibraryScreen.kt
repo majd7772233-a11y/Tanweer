@@ -61,6 +61,7 @@ fun LibraryScreen(
     val isSyncing by viewModel.isSyncingBooks.collectAsStateWithLifecycle()
     val librarySyncState by viewModel.librarySyncState.collectAsStateWithLifecycle()
     val librarySyncGradeId by viewModel.librarySyncGradeId.collectAsStateWithLifecycle()
+    val isFullCatalogScopeActive = isFullGradeCatalogScopeActive(librarySyncGradeId, librarySyncState)
     val libraryNavigationRequest by viewModel.libraryNavigationRequest.collectAsStateWithLifecycle()
     val pdfManager = remember { PdfBookManager(context) }
 
@@ -86,9 +87,8 @@ fun LibraryScreen(
         searchQuery = ""
         selectedSubjectFilter = request.subjectId?.let(LibrarySubjectFilterPolicy::canonicalSubjectId)
         includeSubSubjects = false
-        if (request.gradeId != (currentUser?.gradeId ?: 10)) {
-            viewModel.syncBooks(request.gradeId, isRefresh = true)
-        }
+        // The destination entry hook already fetched the all-grades catalogue. Do not
+        // race it with a second grade-scoped request that would replace its coverage marker.
         viewModel.consumeLibraryNavigationRequest(request.requestId)
     }
 
@@ -177,7 +177,7 @@ fun LibraryScreen(
         bookCount = gradeBooks.size,
         syncState = librarySyncState,
     )
-    val selectedGradeSyncState = if (librarySyncGradeId == selectedGradeId) librarySyncState else SyncState.Idle
+    val selectedGradeSyncState = if (librarySyncGradeId == selectedGradeId || librarySyncGradeId == 0) librarySyncState else SyncState.Idle
 
     Box(
         modifier = Modifier
@@ -265,7 +265,7 @@ fun LibraryScreen(
                         // Refresh/Sync Button
                         IconButton(
                             onClick = {
-                                viewModel.syncBooks(selectedGradeId, isRefresh = true) { _, msg ->
+                                viewModel.syncBooks(0, isRefresh = true) { _, msg ->
                                     refreshTrigger++
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 }
@@ -299,6 +299,8 @@ fun LibraryScreen(
                         items(gradesList) { (gid, gName) ->
                             val isSelected = gid == selectedGradeId
                             val count = allBooks.count { it.gradeId == gid }
+                            val isCountVerified = librarySyncState is SyncState.Success &&
+                                (librarySyncGradeId == 0 || librarySyncGradeId == gid)
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(14.dp))
@@ -313,12 +315,14 @@ fun LibraryScreen(
                                             selectedGradeId = gid
                                             selectedSubjectFilter = null
                                             includeSubSubjects = false
-                                            viewModel.syncBooks(
-                                                gradeId = gid,
-                                                onResult = { success, message ->
-                                                    if (!success) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                                                }
-                                            )
+                                            if (!isFullCatalogScopeActive) {
+                                                viewModel.syncBooks(
+                                                    gradeId = gid,
+                                                    onResult = { success, message ->
+                                                        if (!success) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -340,7 +344,7 @@ fun LibraryScreen(
                                             .padding(horizontal = 6.dp, vertical = 2.dp)
                                     ) {
                                         Text(
-                                            text = "$count",
+                                            text = if (isCountVerified) count.toString() else "—",
                                             fontSize = tanweerTextSize(10f),
                                             fontWeight = FontWeight.Bold,
                                             color = if (isSelected) TextOnAccent else TextSecondary
@@ -461,7 +465,7 @@ fun LibraryScreen(
                     EmptyGradeBooksView(
                         gradeName = currentGradeName,
                         onSyncClick = {
-                            viewModel.syncBooks(selectedGradeId, isRefresh = true) { _, msg ->
+                            viewModel.syncBooks(0, isRefresh = true) { _, msg ->
                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         }

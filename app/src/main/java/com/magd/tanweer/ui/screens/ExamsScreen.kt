@@ -83,7 +83,7 @@ fun ExamsScreen(
     val librarySyncState by viewModel.librarySyncState.collectAsStateWithLifecycle()
     val librarySyncGradeId by viewModel.librarySyncGradeId.collectAsStateWithLifecycle()
     val examBookGradeId = currentUser?.gradeId ?: 10
-    val hasAuthoritativeBookCatalog = librarySyncGradeId == examBookGradeId && librarySyncState is SyncState.Success
+    val hasAuthoritativeBookCatalog = (librarySyncGradeId == examBookGradeId || librarySyncGradeId == 0) && librarySyncState is SyncState.Success
 
     val gradeSubjects = remember(currentUser?.gradeId) {
         viewModel.getScheduleSubjectsForCurrentGrade()

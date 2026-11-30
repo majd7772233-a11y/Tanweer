@@ -1057,3 +1057,15 @@ These were source-audited and CI-green as of the 2026-11-07 checkpoint. The user
 - Staging Debug APK: app/build/outputs/apk/staging/debug/app-staging-debug.apk, 33,780,270 bytes, SHA-256 8847958B6358B746CACB8318DB4D84E03DA8BA66C452D036D812CB33A892E075.
 - Cloudflare static URL is public even though the GitHub source repository and Release are private. Current PhET source assets retain the owner's temporary logo/credit suppression; owner must restore the logo and in-app attribution before public product distribution.
 - No API Worker/D1/DO/secret change, no main-branch update, no PR merge, no release signing or device acceptance claimed. Phase 5 device/visual/TalkBack acceptance remains open.
+
+
+## 2026-11-30 — PDF drawing / Library counters continuation
+
+- Work is on `work/release-readiness`, based on `5fb5d67a326c0f5526d299167f6cc4e2b210a7e2`; do not touch `main`.
+- Implementation: inverse transform for zoom/pan/rotation drawing input; immutable per-page drawing snapshots; mutex-ordered Room save/clear; backward-compatible `tool`/`lineType` JSON; pen/pencil/marker/highlighter; partial-path eraser that updates the UI while dragging and persists once at gesture end/cancel; palette/width/line type controls; GL ES 2.0 orbital action launcher with Compose fallback for Robolectric; redesigned command menu.
+- Library: `syncBooks(0)` fetches the full all-grade book catalogue at Library/Storage entry and refresh. Grade 0 is a successful full-catalogue scope in grade snapshot policies, Search and Exams. Grade counters stay `—` until a successful snapshot rather than displaying a misleading early zero.
+- Local Gradle 9.4 results on the latest eraser gesture-persistence code: Kotlin compile PASS; `assembleStagingDebug` PASS; full unit suite 342 total / 340 passed / 2 known existing unrelated failures: `ChatMessageTimelinePresentationTest` U+202F spacing and `StudentNotebookManagerTest` AtomicFile round trip on Windows/Robolectric. The final focused regression task passed 38/38 (6 drawing-style, 5 drawing-interaction, 24 phase-four UI policy and 3 PDF controls tests). Gradle 9.3.1 local launch hit a UDP FileLockContentionHandler bind conflict; require exact-SHA GitHub Actions using the checked-in wrapper before declaring CI green.
+- Final APK path: `app/build/outputs/apk/staging/debug/app-staging-debug.apk`; size 32,494,786; SHA-256 `ab0d31cd0b80b863a5eeea709e4912031a593bf031e27e19d87cb12dd1be7f7b`.
+- After final review: commit code + tests + docs together, push only `work/release-readiness`, verify Android and Server workflows on the resulting exact SHA, collect the Debug artifact. Keep PR #6 Open + Draft + Unmerged; no merge or main update.
+- Physical acceptance is NOT done: verify zoom/pan/rotation drawing alignment, erase portions, clear-now/reopen persistence, old saved drawing compatibility, OpenGL EGL overlay/lifecycle/frame performance, compact screen layout and TalkBack. Do not claim these as passed.
+- No Worker deployment, D1/schema change, secret change, Release signing, device install/launch or live data mutation occurred. Keep the WebGPT task token RUNNING unless the user explicitly asks to end it.

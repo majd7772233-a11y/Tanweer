@@ -16,6 +16,10 @@ fun hasAuthoritativeSnapshot(syncState: SyncState): Boolean =
     syncState is SyncState.Success
 
 
+/** A full-catalogue request owns the Library grade strip while loading or after success. */
+fun isFullGradeCatalogScopeActive(syncedGradeId: Int?, syncState: SyncState): Boolean =
+    syncedGradeId == 0 && (syncState.isBusy() || hasAuthoritativeSnapshot(syncState))
+
 /** An empty catalogue is confirmed only for the exact grade whose sync succeeded. */
 fun shouldShowConfirmedGradeEmptyState(
     selectedGradeId: Int,
@@ -23,7 +27,7 @@ fun shouldShowConfirmedGradeEmptyState(
     bookCount: Int,
     syncState: SyncState,
 ): Boolean = bookCount == 0 &&
-    selectedGradeId == syncedGradeId &&
+    (selectedGradeId == syncedGradeId || syncedGradeId == 0) &&
     hasAuthoritativeSnapshot(syncState)
 
 /**
@@ -56,13 +60,13 @@ fun syncStateForScope(
 fun isSnapshotForScope(snapshotScopeId: String?, requestedScopeId: String): Boolean =
     requestedScopeId.isNotBlank() && snapshotScopeId == requestedScopeId
 
-/** A grade-specific empty result needs a successful snapshot for that exact grade. */
+/** A grade snapshot is valid for its exact grade or a successful full-catalogue snapshot (grade 0). */
 fun hasAuthoritativeGradeSnapshot(
     selectedGradeId: Int?,
     syncedGradeId: Int?,
     syncState: SyncState
 ): Boolean = selectedGradeId != null &&
-    selectedGradeId == syncedGradeId &&
+    (selectedGradeId == syncedGradeId || syncedGradeId == 0) &&
     hasAuthoritativeSnapshot(syncState)
 
 /** Hide retained rows until the current requested group has its own confirmed snapshot. */

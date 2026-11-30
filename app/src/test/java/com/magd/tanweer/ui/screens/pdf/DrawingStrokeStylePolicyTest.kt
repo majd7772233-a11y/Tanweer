@@ -76,4 +76,28 @@ class DrawingStrokeStylePolicyTest {
         assertEquals(13f, capturedAtStrokeStart.strokeWidth, 0.001f)
         assertTrue(capturedAtStrokeStart.isHighlighter)
     }
+
+    @Test
+    fun pencilAndMarkerUseDistinctPersistableStrokeProfiles() {
+        val color = Color(0xFF008577)
+        val pencil = DrawingStrokeStylePolicy.capture(color, 4f, DrawingToolType.PENCIL, DrawingLineType.DASHED)
+        val marker = DrawingStrokeStylePolicy.capture(color, 4f, DrawingToolType.MARKER, DrawingLineType.DOTTED)
+
+        assertEquals(DrawingToolType.PENCIL, pencil.tool)
+        assertEquals(3.12f, pencil.strokeWidth, 0.001f)
+        assertEquals(0.78f, pencil.color.alpha, 0.001f)
+        assertEquals(DrawingLineType.DASHED, pencil.lineType)
+        assertEquals(DrawingToolType.MARKER, marker.tool)
+        assertEquals(6.6f, marker.strokeWidth, 0.001f)
+        assertEquals(0.72156864f, marker.color.alpha, 0.001f)
+        assertEquals(DrawingLineType.DOTTED, marker.lineType)
+    }
+
+    @Test
+    fun eraserDoesNotCreateVisiblePersistedInk() {
+        val style = DrawingStrokeStylePolicy.capture(Color.Red, 8f, DrawingToolType.ERASER, DrawingLineType.DASHED)
+        assertEquals(DrawingToolType.ERASER, style.tool)
+        assertEquals(Color.Transparent, style.color)
+        assertFalse(style.isHighlighter)
+    }
 }

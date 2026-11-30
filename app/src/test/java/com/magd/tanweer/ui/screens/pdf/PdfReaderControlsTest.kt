@@ -145,4 +145,51 @@ class PdfReaderControlsTest {
             assertEquals(1, rotateCount)
         }
     }
+
+    @Test
+    fun drawingToolbarExposesEraserPaletteAndStrokeProfiles() {
+        val selectedTool = mutableStateOf(DrawingToolType.PEN)
+        val selectedLineType = mutableStateOf(DrawingLineType.SOLID)
+        val selectedWidth = mutableStateOf(4f)
+        var undoCount = 0
+        var clearCount = 0
+
+        composeRule.setContent {
+            TanweerTheme {
+                Box(Modifier.width(360.dp)) {
+                    DrawingToolsToolbar(
+                        currentColor = androidx.compose.ui.graphics.Color.Cyan,
+                        currentWidth = selectedWidth.value,
+                        currentTool = selectedTool.value,
+                        currentLineType = selectedLineType.value,
+                        onColorSelect = {},
+                        onWidthSelect = { selectedWidth.value = it },
+                        onToolSelect = { selectedTool.value = it },
+                        onLineTypeSelect = { selectedLineType.value = it },
+                        onUndo = { undoCount++ },
+                        onClearAll = { clearCount++ },
+                        onCloseDrawing = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription(localizedString(R.string.pdf_drawing_eraser)).performClick()
+        composeRule.runOnIdle { assertEquals(DrawingToolType.ERASER, selectedTool.value) }
+
+        composeRule.onNodeWithContentDescription(localizedString(R.string.pdf_drawing_colors)).performClick()
+        composeRule.onNodeWithText(localizedString(R.string.pdf_drawing_colors)).assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription(localizedString(R.string.pdf_drawing_brush_settings)).performClick()
+        composeRule.onNodeWithText(localizedString(R.string.pdf_drawing_line_dashed)).assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertEquals(DrawingLineType.DASHED, selectedLineType.value) }
+
+        composeRule.onNodeWithContentDescription(localizedString(R.string.pdf_drawing_undo)).performClick()
+        composeRule.onNodeWithContentDescription(localizedString(R.string.pdf_drawing_clear_page)).performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, undoCount)
+            assertEquals(1, clearCount)
+        }
+    }
+
 }
