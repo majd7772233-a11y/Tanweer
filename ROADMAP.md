@@ -1598,3 +1598,15 @@
 - **Local/device limitation:** WebGPT terminal unavailable; no local Gradle/npm commands, emulator, or phone interaction claimed. The exact-SHA GitHub Actions checks are the automated evidence; Phase 5 visual/device acceptance remains open.
 - **Governance:** PR #6 remains Open + Draft + Unmerged; `main` unchanged. No Worker deployment, D1 migration/apply/write, production/staging data writes, secrets change or release signing.
 - **Next roadmap item:** P2-27 — preserve source screen/context when returning from PDF and group navigation. Re-prove each reported path on current HEAD. The search-to-results return observation remains unconfirmed and must not be treated as a defect without confirming intended UX.
+
+
+## 2026-11-30 - Interactive science simulations integration
+
+- Implemented a separate static delivery repository and Cloudflare Worker for the existing 129-simulation collection. Release v1.0.0 is published in the private Tanweer-Simulations repository.
+- Cloudflare Worker tanweer-simulations deployed version 9e0848c2-f37e-4e69-8745-e5f1154f7b08; live catalog lists 129 simulations and the sample HTML/thumbnail respond HTTP 200.
+- Added the Academic Hub entry, a searchable/category-filtered simulations screen, remote WebView launch, explicit offline save/delete, catalog caching, and size/SHA-256 verification for each downloaded HTML.
+- The feature uses app-private files storage; it adds no simulation assets to the APK and no D1/API Worker/R2 dependency.
+- Before the final hub-search localization refinement, Kotlin compilation and Staging Debug APK assembly passed. The full unit suite executed 334 tests: 332 passed, 2 failed, 0 skipped; SimulationAssetPathPolicyTest passed. Existing unrelated failures: ChatMessageTimelinePresentationTest compares an ASCII space with a JDK narrow no-break space (U+202F), and StudentNotebookManagerTest fails its AtomicFile round-trip on this Windows/Robolectric environment. The final refinement replaced raw Arabic search text with localized string resources. Subsequent Gradle retries failed before task execution because the Windows JVM could not bind Gradle's FileLockContentionHandler UDP socket (Address already in use); validate the final pushed SHA with CI. Device acceptance remains pending.
+- Public-access boundary: GitHub source/Release is private, but the deployed workers.dev asset URL is public. Do not treat it as access-controlled.
+- Attribution follow-up remains owner-owned: the source collection is the temporary test copy with PhET logo/credit suppression; restore the logo and complete the in-app attribution before treating this as a public distribution.
+- This work does not alter main, merge PR #6, or modify the existing Tanweer API Worker/D1 data.

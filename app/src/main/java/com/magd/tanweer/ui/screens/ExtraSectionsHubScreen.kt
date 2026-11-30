@@ -64,12 +64,17 @@ fun ExtraSectionsHubScreen(
         ExtraSectionsHubSearchPolicy.matches(searchQuery, searchableText)
     }
     val showLibraryCard = matchesHubSearch("مكتبة الكتب المناهج pdf دراسية تحميل تخزين")
+    val showSimulationsCard = matchesHubSearch(
+        stringResource(R.string.simulations_hub_title) + " " +
+            stringResource(R.string.simulations_hub_description) +
+            " PhET simulations interactive lab physics chemistry mathematics biology"
+    )
     val showCatchUpCard = matchesHubSearch("ماذا فاتني غياب واجبات دروس سابقة استدراك")
     val showScheduleCard = matchesHubSearch("جدول حصص أسبوعي مواعيد مقترحات")
     val showTimelineCard = matchesHubSearch("رحلة المادة خط زمني دروس مستودع معرفة")
     val showArchiveCard = matchesHubSearch("أرشيف أكاديمي سجل سنوي سنوات سابقة")
     val showAcademicSection = (selectedCategoryFilter == "ALL" || selectedCategoryFilter == "ACADEMIC") &&
-        (showLibraryCard || showCatchUpCard || showScheduleCard || showTimelineCard || showArchiveCard)
+        (showLibraryCard || showSimulationsCard || showCatchUpCard || showScheduleCard || showTimelineCard || showArchiveCard)
 
     val showDecisionsCard = matchesHubSearch("قرارات تصويت جماعي حوكمة ديمقراطية نصاب")
     val showGroupsCard = matchesHubSearch("مجموعات شعب دردشة حية صف أعضاء")
@@ -219,6 +224,18 @@ fun ExtraSectionsHubScreen(
                             icon = Icons.Default.LocalLibrary,
                             accentColor = CyanAccent,
                             onClick = { viewModel.setSubScreen(SubScreen.LIBRARY) }
+                        )
+                    }
+
+                    if (showSimulationsCard) {
+                        HubActionCard(
+                            title = stringResource(R.string.simulations_hub_title),
+                            subtitle = stringResource(R.string.simulations_hub_description),
+                            badge = stringResource(R.string.simulations_hub_badge),
+                            badgeColor = PurpleAccent,
+                            icon = Icons.Default.Science,
+                            accentColor = PurpleAccent,
+                            onClick = { viewModel.setSubScreen(SubScreen.SIMULATIONS) }
                         )
                     }
 

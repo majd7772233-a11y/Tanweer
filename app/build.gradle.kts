@@ -40,6 +40,7 @@ android {
     create("production") {
       dimension = "environment"
       buildConfigField("String", "API_BASE_URL", "\"https://tanweer.magd.workers.dev/\"")
+      buildConfigField("String", "SIMULATIONS_BASE_URL", "\"https://tanweer-simulations.magd.workers.dev/\"")
     }
 
     create("staging") {
@@ -47,6 +48,7 @@ android {
       applicationIdSuffix = ".staging"
       versionNameSuffix = "-staging"
       buildConfigField("String", "API_BASE_URL", "\"https://tanweer-staging.magd.workers.dev/\"")
+      buildConfigField("String", "SIMULATIONS_BASE_URL", "\"https://tanweer-simulations.magd.workers.dev/\"")
     }
   }
 

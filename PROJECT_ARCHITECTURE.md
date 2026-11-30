@@ -233,3 +233,18 @@ P2-32 covers PDF reader toolbar layout and touch targets only; it does not alter
 - Android CI run 45815000928 passed unit tests, Staging Debug assembly and Debug artifact upload. Artifact 15114707135 SHA-256 850b9bc592faebda80f3650dacd852dc8ed5e9b54879fb9555ab5480e9ffdeb3.
 - Server CI run 45815000929 passed dependency baseline, TypeScript, tests and Wrangler bundle validation.
 - No production/staging deployments or D1 mutations were performed. Physical-device visual/TalkBack acceptance remains Phase 5.
+
+
+## Interactive simulations static delivery (2026-11-30)
+
+The interactive science library is distributed independently from the Android package and Tanweer API:
+
+- Private source and release repository: majd7772233-a11y/Tanweer-Simulations.
+- Static origin: https://tanweer-simulations.magd.workers.dev (Worker tanweer-simulations).
+- The catalog is /catalog.json; versioned assets live below /simulations/v<version>/<category>/<slug>/.
+- Android obtains the origin from SIMULATIONS_BASE_URL; it is independent of the production/staging API endpoints.
+- SimulationRepository validates the catalog and safe asset paths, stores a local catalog copy, downloads a selected HTML file to a temporary file, verifies byte count and SHA-256, then promotes it into app-private storage.
+- SimulationsScreen exposes search/category filtering, online launch, explicit offline save, and deletion. The library is not packaged in the APK.
+- The static Worker is intentionally separate from the API Worker and has no D1/DO bindings. No application database migration is needed.
+
+The GitHub source repository is private, but the Cloudflare workers.dev static URL is publicly reachable. Treat the current rollout as a test deployment until the owner restores the original PhET logo and in-app attribution in the source collection.

@@ -332,6 +332,7 @@ fun TanweerApp(
                                 SubScreen.COMMUNITY_DECISIONS -> CommunityDecisionsScreen(viewModel = viewModel)
                                 SubScreen.EVENTS -> EventsScreen(viewModel = viewModel)
                                 SubScreen.VERSION_CHECK -> VersionCheckScreen(viewModel = viewModel)
+                                SubScreen.SIMULATIONS -> SimulationsScreen()
                                 else -> HomeScreen(viewModel = viewModel)
                             }
                         }

@@ -1043,3 +1043,17 @@ These were source-audited and CI-green as of the 2026-11-07 checkpoint. The user
 - main remains 64143994070bcdc410cf044379fe2801da8f9a3c; PR #6 remains Open + Draft + Unmerged. No Worker deploy, D1 write/migration, secret change, live data mutation or merge.
 - No local Gradle build or physical-device install / visual / TalkBack acceptance is claimed. Signed Release steps were skipped; Phase 5 stays open.
 - Next roadmap item after these is the subsequent pending P2 item; re-read ROADMAP before starting to confirm it is unchanged.
+
+
+## 2026-11-30 - Interactive simulations integration checkpoint
+
+- Branch work/release-readiness; starting HEAD 4d3bfbd9d473de6cf6eea47406512c603c308124; main remains unchanged and PR #6 remains Open + Draft + Unmerged.
+- Published private source Release Tanweer-Simulations v1.0.0: ZIP size 164,233,936 bytes; SHA-256 3518ef42dedc5d75b75ae828d1052ea575284918c862a9b13135452f363666e8.
+- Deployed independent Cloudflare static Worker tanweer-simulations at https://tanweer-simulations.magd.workers.dev; deployed version 9e0848c2-f37e-4e69-8745-e5f1154f7b08; 389 assets uploaded; catalog version 1 reports 129 simulations.
+- Live HTTP checks: /catalog.json valid UTF-8 without BOM; sample buoyancy HTML HTTP 200 (5,986,311 bytes); sample thumbnail HTTP 200 image/png. Catalog is cached 5 minutes; versioned simulation assets are immutable for one year.
+- App integration adds SubScreen.SIMULATIONS, Academic Hub entry, SimulationRepository, SimulationsScreen, and SIMULATIONS_BASE_URL. The repository uses app-private storage and per-file size/SHA-256 verification; no D1, API Worker, R2 or APK asset bundle.
+- Local checks completed: :app:compileStagingDebugKotlin PASS; targeted SimulationAssetPathPolicyTest PASS; release-builder smoke test PASS with BOM-free catalog, versioned URLs and cache headers; full Staging Debug APK assembly PASS.
+- Before the final hub-search localization refinement, :app:testStagingDebugUnitTest :app:assembleStagingDebug completed with APK assembly PASS and unit tests 334 total / 332 passed / 2 failed / 0 skipped. SimulationAssetPathPolicyTest passed. Existing unrelated failures: ChatMessageTimelinePresentationTest expected an ASCII space but the local JDK returned U+202F; StudentNotebookManagerTest failed its AtomicFile round-trip on Windows/Robolectric. The final hub-search edit replaces raw Arabic text with stringResource-backed Arabic/English labels. Two Gradle retries after that edit failed before task execution with a Windows UDP bind error in FileLockContentionHandler; final SHA validation must come from CI. Do not label the full unit suite green.
+- Staging Debug APK: app/build/outputs/apk/staging/debug/app-staging-debug.apk, 33,780,270 bytes, SHA-256 8847958B6358B746CACB8318DB4D84E03DA8BA66C452D036D812CB33A892E075.
+- Cloudflare static URL is public even though the GitHub source repository and Release are private. Current PhET source assets retain the owner's temporary logo/credit suppression; owner must restore the logo and in-app attribution before public product distribution.
+- No API Worker/D1/DO/secret change, no main-branch update, no PR merge, no release signing or device acceptance claimed. Phase 5 device/visual/TalkBack acceptance remains open.

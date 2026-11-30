@@ -59,7 +59,8 @@ enum class SubScreen {
     COMMUNITY_DECISIONS,
     EVENTS,
     VERSION_CHECK,
-    STORAGE_MANAGER
+    STORAGE_MANAGER,
+    SIMULATIONS
 }
 
 class TanweerViewModel(application: Application) : AndroidViewModel(application) {
@@ -1137,7 +1138,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 repository.getSystemVersion()
             }
 
-            SubScreen.PDF_VIEWER -> Unit
+            SubScreen.PDF_VIEWER, SubScreen.SIMULATIONS -> Unit
         }
     }
 
@@ -1221,7 +1222,8 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             SubScreen.COMMUNITY_DECISIONS,
             SubScreen.EVENTS,
             SubScreen.VERSION_CHECK,
-            SubScreen.STORAGE_MANAGER -> {
+            SubScreen.STORAGE_MANAGER,
+            SubScreen.SIMULATIONS -> {
                 _subScreen.value = SubScreen.EXTRA_SECTIONS_HUB
             }
             SubScreen.NOTIFICATIONS -> {

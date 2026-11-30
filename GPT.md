@@ -2333,3 +2333,13 @@ When giving the user a statement about the current state, re-read GitHub if it m
 - Android CI 45815000928 PASS; Server CI 45815000929 PASS.
 - Debug artifact 15114707135; 31,412,284 bytes; SHA-256 850b9bc592faebda80f3650dacd852dc8ed5e9b54879fb9555ab5480e9ffdeb3.
 - No local/device acceptance, signed release, deployment, D1 mutation or PR merge. Phase 5 remains open.
+
+
+## Interactive simulations delivery (2026-11-30)
+
+- Keep the PhET simulation library outside the APK and Tanweer D1. The dedicated static Worker is tanweer-simulations at https://tanweer-simulations.magd.workers.dev; the Android base URL is the separate SIMULATIONS_BASE_URL build field.
+- Keep the source repository private. The deployed workers.dev static URL is public; private GitHub visibility does not protect the static URL.
+- Catalog schema is version 1. Each HTML URL is immutable and versioned. Download a selected simulation only, verify exact size and SHA-256, and promote only after successful verification.
+- Retain the saved HTML in app-private filesDir/simulations; never bundle the 460 MiB collection in the APK or store it as D1 BLOBs.
+- Before a public distribution, restore the PhET logo/credit and complete attribution review. The current deployed assets retain the owner-provided temporary test state; this is not a rights-clearance claim.
+- No D1 schema, API Worker, secrets, R2 or main-branch changes are required for this feature.
