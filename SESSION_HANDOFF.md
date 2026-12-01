@@ -6,9 +6,9 @@
 - Repository: majd7772233-a11y/Tanweer
 - Worktree: D:\MyApps\Tanweer
 - Branch: work/release-readiness
-- Current HEAD and origin/work/release-readiness: 6bd9955633e936f2525a9f5a5f00371b632125201b
+- Attendance implementation source commit: c76395b8dc9ee1fd7bd50dab3f36c92fce13b2b7 (pushed).
 - main and origin/main remain 64143994070bcdc410cf044379fe2801da8f9a3c.
-- Phase 4 is implemented locally but not committed or pushed. Do not claim PR #6 includes it.
+- Phase 4 implementation commit c76395b8dc9ee1fd7bd50dab3f36c92fce13b2b7 is committed and pushed to work/release-readiness; PR #6 includes it and remains OPEN + DRAFT + UNMERGED, base main. The subsequent closeout commit changes documentation only.
 - WebGPT task 214b5ac4-d6a7-46b4-b46c-40bdc45328fe remains RUNNING. Do not submit/close/terminate unless explicitly requested.
 
 ### Phase 4 implementation
@@ -28,13 +28,15 @@
 - APK size: 34,701,421 bytes.
 - APK SHA-256: E9988B6B260BBC9150CE8779C308D3651FB759598E1D12F136D329476D754702.
 - Android unit suite: 388 total / 386 passed / 2 failed. The same unrelated baseline failures remain: ChatMessageTimelinePresentationTest (AM spacing U+0020/U+202F) and StudentNotebookManagerTest (AtomicFile round-trip mismatch). No tests were excluded.
+- Exact-SHA GitHub CI passed on c76395b8dc9ee1fd7bd50dab3f36c92fce13b2b7: Server push run 46678037237 and Server PR run 46678053583 passed typecheck, tests and Wrangler validation. Android PR run 46678053481 passed unit tests, Staging Debug APK assembly and Debug artifact upload.
+- GitHub artifact ID 15505146461, name Tanweer-debug-b44a09015d42fa3ec4a30b6be3642df4b61d5808, size 31,868,201 bytes, archive SHA-256 7625a52bfd3caa7071853666221a1aa32781d8efe5d390738db5d50ee9504100; expires 8 December 2026. PR Draft release-signing steps were skipped as expected.
 - SQLite validation applied all 37 migration files through 0039_attendance.sql; attendance tables/indexes exist and foreign-key check is empty. A separate seeded upgrade check preserved an existing active membership, created a default-disabled setting, and rejected duplicate attendance for the same class/student/date.
 
 ### Not done / do not imply
 - No install/launch on emulator or physical device; TalkBack and real attendance flow remain to be tested in Phase 5.
 - APK built only; not installed or distributed.
 - No migration applied to remote D1. No Worker deploy. No live database writes.
-- No commit or push. Preserve main; push only to work/release-readiness after final review and authorization.
+- No merge or close. Preserve main; no remote D1 migration, Worker deploy, or live database writes occurred.
 
 ### Recommended next actions
 1. Inspect the complete git diff, especially TanweerViewModel.kt, server attendance routing and permission checks; run git diff --check.
