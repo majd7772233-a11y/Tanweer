@@ -18,4 +18,20 @@ class TypographyScaleTest {
         assertEquals(1.0f, normalizeTanweerFontScale(Float.NaN), 0.001f)
         assertEquals(1.0f, normalizeTanweerFontScale(Float.POSITIVE_INFINITY), 0.001f)
     }
+
+    @Test
+    fun textRolesMapToStableSemanticSizes() {
+        assertEquals(10f, tanweerTextSize(10f).value, 0.001f)
+        assertEquals(12f, tanweerTextSize(12f).value, 0.001f)
+        assertEquals(14f, tanweerTextSize(14f).value, 0.001f)
+        assertEquals(16f, tanweerTextSize(18f).value, 0.001f)
+        assertEquals(18f, tanweerTextSize(24f).value, 0.001f)
+    }
+
+    @Test
+    fun lineHeightsKeepTheSharedThreeSpSpacing() {
+        assertEquals(15f, tanweerLineHeight(12f).value, 0.001f)
+        assertEquals(17f, tanweerLineHeight(14f).value, 0.001f)
+        assertEquals(19f, tanweerLineHeight(18f).value, 0.001f)
+    }
 }

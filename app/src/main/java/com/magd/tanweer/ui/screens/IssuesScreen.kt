@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magd.tanweer.data.model.IssueCommentItem
 import com.magd.tanweer.data.model.IssueItem
 import com.magd.tanweer.data.model.SubjectItem
+import com.magd.tanweer.data.repository.SyncResult
 import com.magd.tanweer.R
 import com.magd.tanweer.ui.GroupSyncSource
 import com.magd.tanweer.ui.TanweerViewModel
@@ -40,6 +41,7 @@ import com.magd.tanweer.ui.theme.*
 import com.magd.tanweer.util.IssueFilter
 import com.magd.tanweer.util.IssueStatus
 import com.magd.tanweer.util.IssueStatusPolicy
+import com.magd.tanweer.util.IssueOwnershipPolicy
 
 
 private val IssueFilter.icon: String
@@ -348,7 +350,7 @@ fun IssueListItemCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (issue.createdByUserId.isNotBlank() && issue.createdByUserId == currentUserId) {
+                    text = if (IssueOwnershipPolicy.isOwner(issue.createdByUserId, currentUserId)) {
                         stringResource(R.string.issue_asked_by_you)
                     } else {
                         stringResource(R.string.issue_asked_by, issue.authorName)
@@ -386,22 +388,18 @@ fun IssueDetailView(
 ) {
     BackHandler { onBack() }
 
-    var detailsSyncState by remember(issueId) { mutableStateOf("LOADING") }
+    var detailsSyncState by remember(issueId) { mutableStateOf(IssueDetailsSyncState.LOADING) }
     var detailsSyncMessage by remember(issueId) { mutableStateOf<String?>(null) }
     var detailsRetryNonce by remember(issueId) { mutableIntStateOf(0) }
     LaunchedEffect(issueId, detailsRetryNonce) {
-        detailsSyncState = "LOADING"
+        detailsSyncState = IssueDetailsSyncState.LOADING
         detailsSyncMessage = null
-        when (val result = viewModel.refreshIssueDetails(issueId)) {
-            is com.magd.tanweer.data.repository.SyncResult.Success -> detailsSyncState = "SUCCESS"
-            is com.magd.tanweer.data.repository.SyncResult.Offline -> {
-                detailsSyncState = "OFFLINE"
-                detailsSyncMessage = result.reason
-            }
-            is com.magd.tanweer.data.repository.SyncResult.Error -> {
-                detailsSyncState = "ERROR"
-                detailsSyncMessage = result.message
-            }
+        val result = viewModel.refreshIssueDetails(issueId)
+        detailsSyncState = IssueDetailsPresentationPolicy.stateFor(result)
+        detailsSyncMessage = when (result) {
+            is SyncResult.Success -> null
+            is SyncResult.Offline -> result.reason
+            is SyncResult.Error -> result.message
         }
     }
 
@@ -411,6 +409,7 @@ fun IssueDetailView(
     val comments by viewModel.repository.getIssueComments(issueId)
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
+    val detailsPresentation = IssueDetailsPresentationPolicy.resolve(detailsSyncState, comments.isNotEmpty())
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val currentRole = currentUser?.role?.trim()?.uppercase().orEmpty()
     var isApprovedGroupTeacher by remember(issueId) { mutableStateOf(false) }
@@ -422,7 +421,7 @@ fun IssueDetailView(
         val hasGlobalApproval = currentRole in setOf(
             "TEACHER", "VERIFIED_TEACHER", "ADMIN", "ADMINISTRATOR", "SYSTEM_OWNER", "OWNER"
         )
-        val isIssueAuthor = issue?.createdByUserId?.isNotBlank() == true && issue?.createdByUserId == userId
+        val isIssueAuthor = IssueOwnershipPolicy.isOwner(issue?.createdByUserId, userId)
         if (hasGlobalApproval || isIssueAuthor) return@LaunchedEffect
 
         viewModel.repository.getGroupMembers(groupId).onSuccess { response ->
@@ -435,11 +434,11 @@ fun IssueDetailView(
     }
 
     val canApproveBestAnswer =
-        (issue?.createdByUserId?.isNotBlank() == true && issue?.createdByUserId == currentUser?.id) ||
+        IssueOwnershipPolicy.isOwner(issue?.createdByUserId, currentUser?.id) ||
             isApprovedGroupTeacher ||
             currentRole in setOf("TEACHER", "VERIFIED_TEACHER", "ADMIN", "ADMINISTRATOR", "SYSTEM_OWNER", "OWNER")
     val context = LocalContext.current
-    val canDeleteIssue = issue?.createdByUserId?.isNotBlank() == true && issue?.createdByUserId == currentUser?.id
+    val canDeleteIssue = IssueOwnershipPolicy.isOwner(issue?.createdByUserId, currentUser?.id)
     var showDeleteConfirmation by remember(issueId) { mutableStateOf(false) }
     var replyText by remember(issueId) { mutableStateOf("") }
 
@@ -566,7 +565,7 @@ fun IssueDetailView(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = if (issue!!.createdByUserId.isNotBlank() && issue!!.createdByUserId == currentUser?.id) {
+                                        text = if (IssueOwnershipPolicy.isOwner(issue!!.createdByUserId, currentUser?.id)) {
                                             stringResource(R.string.issue_asked_by_you)
                                         } else {
                                             stringResource(R.string.issue_asked_by, issue!!.authorName)
@@ -647,10 +646,10 @@ fun IssueDetailView(
                     }
                 }
 
-                if (comments.isNotEmpty() && detailsSyncState in setOf("LOADING", "OFFLINE", "ERROR")) {
+                if (detailsPresentation.showCachedCommentsNotice) {
                     item(key = "issue_details_refresh_status") {
                         Text(
-                            text = if (detailsSyncState == "LOADING") stringResource(R.string.issue_answers_refreshing_cache) else stringResource(R.string.issue_answers_showing_cache),
+                            text = if (detailsSyncState == IssueDetailsSyncState.LOADING) stringResource(R.string.issue_answers_refreshing_cache) else stringResource(R.string.issue_answers_showing_cache),
                             fontSize = tanweerTextSize(10f),
                             color = TextMuted
                         )
@@ -670,8 +669,8 @@ fun IssueDetailView(
 
                 if (otherComments.isEmpty() && bestComment == null) {
                     item(key = "issue_comments_state_$detailsSyncState") {
-                        when (detailsSyncState) {
-                            "LOADING" -> Column(
+                        when (detailsPresentation.bodyState) {
+                            IssueDetailsBodyState.LOADING -> Column(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -679,18 +678,18 @@ fun IssueDetailView(
                                 CircularProgressIndicator(color = CyanAccent)
                                 Text(stringResource(R.string.issue_answers_loading), color = TextSecondary)
                             }
-                            "SUCCESS" -> EmptyStateGlass(
+                            IssueDetailsBodyState.EMPTY -> EmptyStateGlass(
                                 title = stringResource(R.string.issue_answers_empty_title),
                                 subtitle = stringResource(R.string.issue_answers_empty_description),
                                 icon = "\uD83D\uDCA1"
                             )
-                            else -> Column(
+                            IssueDetailsBodyState.OFFLINE, IssueDetailsBodyState.ERROR -> Column(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = if (detailsSyncState == "OFFLINE") stringResource(R.string.issue_answers_offline) else stringResource(R.string.issue_answers_load_failed),
+                                    text = if (detailsPresentation.bodyState == IssueDetailsBodyState.OFFLINE) stringResource(R.string.issue_answers_offline) else stringResource(R.string.issue_answers_load_failed),
                                     color = WarmAmber,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -703,6 +702,7 @@ fun IssueDetailView(
                                     Text(stringResource(R.string.issue_answers_retry))
                                 }
                             }
+                            IssueDetailsBodyState.CACHED_COMMENTS -> Unit
                         }
                     }
                 } else {
