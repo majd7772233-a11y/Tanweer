@@ -112,6 +112,11 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
         contentPadding = PaddingValues(top = 8.dp, bottom = 64.dp)
     ) {
         item {
+            AttendanceDashboardEntryCard(isAdmin = true) {
+                viewModel.setSubScreen(com.magd.tanweer.ui.SubScreen.ATTENDANCE)
+            }
+        }
+        item {
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 backgroundColor = MidnightSurface,

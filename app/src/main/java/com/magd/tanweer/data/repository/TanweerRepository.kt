@@ -2426,6 +2426,92 @@ class TanweerRepository(
         }
     }
  
+    suspend fun getMyAttendanceStatus(): Result<com.magd.tanweer.data.model.MyAttendanceStatusResponse> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getMyAttendanceStatus()
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) Result.success(body)
+            else Result.failure(Exception(body?.error?.message ?: "تعذر تحميل حالة الحضور"))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    suspend fun checkInAttendance(): Result<com.magd.tanweer.data.model.AttendanceActionResponse> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.checkInAttendance()
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) Result.success(body)
+            else Result.failure(Exception(body?.error?.message ?: "تعذر تسجيل الحضور"))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    suspend fun getAttendanceGroups(): Result<List<com.magd.tanweer.data.model.AttendanceGroup>> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getAttendanceGroups()
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) Result.success(body.groups)
+            else Result.failure(Exception(body?.error?.message ?: "تعذر تحميل شعب الحضور"))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    suspend fun updateAttendanceSetting(
+        groupId: String,
+        enabled: Boolean
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.updateAttendanceSetting(
+                groupId,
+                com.magd.tanweer.data.model.AttendanceGroupSettingRequest(enabled)
+            )
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) Result.success(Unit)
+            else Result.failure(Exception(body?.message ?: "تعذر تحديث إعداد الحضور"))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    suspend fun getAttendanceRoster(
+        groupId: String,
+        fromDate: String,
+        toDate: String
+    ): Result<com.magd.tanweer.data.model.AttendanceRosterResponse> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getAttendanceRoster(groupId, fromDate, toDate)
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) Result.success(body)
+            else Result.failure(Exception(body?.error?.message ?: "تعذر تحميل سجل الحضور"))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    suspend fun correctAttendanceRecord(
+        groupId: String,
+        studentId: String,
+        attendanceDate: String,
+        status: String,
+        reason: String
+    ): Result<com.magd.tanweer.data.model.AttendanceActionResponse> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.correctAttendanceRecord(
+                groupId,
+                studentId,
+                attendanceDate,
+                com.magd.tanweer.data.model.AttendanceCorrectionRequest(status, reason)
+            )
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) Result.success(body)
+            else Result.failure(Exception(body?.error?.message ?: "تعذر تصحيح سجل الحضور"))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
     suspend fun updateSchoolStudentStatus(userId: String, status: String): Result<String> = withContext(Dispatchers.IO) {
         try {
             val response = api.updateSchoolStudentStatus(

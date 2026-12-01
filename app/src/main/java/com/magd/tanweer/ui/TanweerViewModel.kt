@@ -59,6 +59,7 @@ enum class SubScreen {
     COMMUNITY_DECISIONS,
     EVENTS,
     BUG_REPORT,
+    ATTENDANCE,
     VERSION_CHECK,
     STORAGE_MANAGER,
     SIMULATIONS
@@ -817,6 +818,23 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         _moderatorDashboardError.value = null
         _adminDashboard.value = null
         _adminDashboardError.value = null
+        attendanceStatusRequestGeneration++
+        attendanceCheckInRequestGeneration++
+        attendanceGroupsRequestGeneration++
+        attendanceRosterRequestGeneration++
+        attendanceMutationRequestGeneration++
+        _myAttendanceStatus.value = null
+        _attendanceStatusLoading.value = false
+        _attendanceCheckInLoading.value = false
+        _attendanceStatusError.value = null
+        _attendanceGroups.value = emptyList()
+        _attendanceGroupsLoading.value = false
+        _attendanceGroupsError.value = null
+        _attendanceRoster.value = null
+        _attendanceRosterLoading.value = false
+        _attendanceRosterError.value = null
+        _attendanceSelectedGroupId.value = null
+        _attendanceMutationLoading.value = false
         _groupCorrectionsError.value = null
         _communityDecisionsError.value = null
         _isGroupCorrectionsLoading.value = false
@@ -995,6 +1013,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             "ADMIN" -> {
                 val requestId = ++adminDashboardRequestGeneration
                 _adminDashboardError.value = null
+
                 _isAdminDashboardLoading.value = true
                 tasks += async(Dispatchers.IO) { runAdminDashboardRequest(user, requestId) }
             }
@@ -1104,6 +1123,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
 
             SubScreen.ACADEMIC_HISTORY -> syncAcademicArchive(isRefresh = true)
             SubScreen.BUG_REPORT -> Unit
+            SubScreen.ATTENDANCE -> loadAttendanceScreen()
 
             SubScreen.SEARCH -> {
                 syncSectionContents(groupId, isRefresh = true)
@@ -1291,6 +1311,13 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 }
                 SubScreen.BUG_REPORT -> {
                     _subScreen.value = SubScreen.PROFILE
+                }
+                SubScreen.ATTENDANCE -> {
+                    _subScreen.value = if (currentUser.value?.role.equals("ADMIN", ignoreCase = true)) {
+                        SubScreen.ADMIN_DASHBOARD
+                    } else {
+                        SubScreen.TEACHER_DASHBOARD
+                    }
                 }
                 SubScreen.LIBRARY,
                 SubScreen.SCHEDULE,
@@ -1993,6 +2020,38 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     private val _adminDashboardError = MutableStateFlow<String?>(null)
     val adminDashboardError: StateFlow<String?> = _adminDashboardError.asStateFlow()
 
+    // Attendance state is account-scoped; each request validates the active user before publishing.
+    @Volatile private var attendanceStatusRequestGeneration = 0
+    @Volatile private var attendanceCheckInRequestGeneration = 0
+    @Volatile private var attendanceGroupsRequestGeneration = 0
+    @Volatile private var attendanceRosterRequestGeneration = 0
+    @Volatile private var attendanceMutationRequestGeneration = 0
+    private val _myAttendanceStatus = MutableStateFlow<MyAttendanceStatusResponse?>(null)
+    val myAttendanceStatus: StateFlow<MyAttendanceStatusResponse?> = _myAttendanceStatus.asStateFlow()
+    private val _attendanceStatusLoading = MutableStateFlow(false)
+    val attendanceStatusLoading: StateFlow<Boolean> = _attendanceStatusLoading.asStateFlow()
+    private val _attendanceCheckInLoading = MutableStateFlow(false)
+    val attendanceCheckInLoading: StateFlow<Boolean> = _attendanceCheckInLoading.asStateFlow()
+    private val _attendanceStatusError = MutableStateFlow<String?>(null)
+    val attendanceStatusError: StateFlow<String?> = _attendanceStatusError.asStateFlow()
+
+    private val _attendanceGroups = MutableStateFlow<List<AttendanceGroup>>(emptyList())
+    val attendanceGroups: StateFlow<List<AttendanceGroup>> = _attendanceGroups.asStateFlow()
+    private val _attendanceGroupsLoading = MutableStateFlow(false)
+    val attendanceGroupsLoading: StateFlow<Boolean> = _attendanceGroupsLoading.asStateFlow()
+    private val _attendanceGroupsError = MutableStateFlow<String?>(null)
+    val attendanceGroupsError: StateFlow<String?> = _attendanceGroupsError.asStateFlow()
+
+    private val _attendanceRoster = MutableStateFlow<AttendanceRosterResponse?>(null)
+    val attendanceRoster: StateFlow<AttendanceRosterResponse?> = _attendanceRoster.asStateFlow()
+    private val _attendanceRosterLoading = MutableStateFlow(false)
+    val attendanceRosterLoading: StateFlow<Boolean> = _attendanceRosterLoading.asStateFlow()
+    private val _attendanceRosterError = MutableStateFlow<String?>(null)
+    val attendanceRosterError: StateFlow<String?> = _attendanceRosterError.asStateFlow()
+    private val _attendanceSelectedGroupId = MutableStateFlow<String?>(null)
+    val attendanceSelectedGroupId: StateFlow<String?> = _attendanceSelectedGroupId.asStateFlow()
+    private val _attendanceMutationLoading = MutableStateFlow(false)
+    val attendanceMutationLoading: StateFlow<Boolean> = _attendanceMutationLoading.asStateFlow()
     private val _myNotifications = MutableStateFlow<List<AppNotification>>(emptyList())
     val myNotifications: StateFlow<List<AppNotification>> = _myNotifications.asStateFlow()
     private val _myArchivedNotifications = MutableStateFlow<List<AppNotification>>(emptyList())
@@ -2126,6 +2185,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             val requestId = ++adminDashboardRequestGeneration
             _isAdminDashboardLoading.value = true
             _adminDashboardError.value = null
+
             runAdminDashboardRequest(user, requestId)
         }
     }
@@ -2979,6 +3039,212 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 .onFailure { error ->
                     if (currentUser.value?.id == userId) onResult(false, error.message ?: "???? ??? ??????")
                 }
+        }
+    }
+
+    fun loadAttendanceScreen() {
+        val role = currentUser.value?.role?.uppercase(Locale.ROOT) ?: return
+        when (role) {
+            "ADMIN", "TEACHER" -> loadAttendanceGroups()
+            "STUDENT", "MODERATOR" -> loadMyAttendanceStatus()
+        }
+    }
+
+    fun loadMyAttendanceStatus() {
+        val user = currentUser.value ?: return
+        if (!user.role.equals("STUDENT", true) && !user.role.equals("MODERATOR", true)) return
+        val requestId = ++attendanceStatusRequestGeneration
+        _attendanceStatusLoading.value = true
+        _attendanceStatusError.value = null
+        viewModelScope.launch {
+            repository.getMyAttendanceStatus()
+                .onSuccess { status ->
+                    if (currentUser.value?.id == user.id && requestId == attendanceStatusRequestGeneration) {
+                        _myAttendanceStatus.value = status
+                    }
+                }
+                .onFailure { error ->
+                    if (currentUser.value?.id == user.id && requestId == attendanceStatusRequestGeneration) {
+                        _attendanceStatusError.value = error.message ?: "تعذر تحميل حالة الحضور"
+                    }
+                }
+            if (currentUser.value?.id == user.id && requestId == attendanceStatusRequestGeneration) {
+                _attendanceStatusLoading.value = false
+            }
+        }
+    }
+
+    fun checkInAttendance(onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        val user = currentUser.value ?: return
+        if (!user.role.equals("STUDENT", true) && !user.role.equals("MODERATOR", true)) return
+        if (_attendanceCheckInLoading.value) return
+        if (_myAttendanceStatus.value?.enabled != true) return
+        val requestId = ++attendanceCheckInRequestGeneration
+        _attendanceCheckInLoading.value = true
+        viewModelScope.launch {
+            repository.checkInAttendance()
+                .onSuccess { result ->
+                    if (currentUser.value?.id == user.id && requestId == attendanceCheckInRequestGeneration) {
+                        loadMyAttendanceStatus()
+                        onResult(true, if (result.alreadyRecorded) "ALREADY_RECORDED" else "CHECKED_IN")
+                    }
+                }
+                .onFailure { error ->
+                    if (currentUser.value?.id == user.id && requestId == attendanceCheckInRequestGeneration) {
+                        onResult(false, error.message ?: "تعذر تسجيل الحضور")
+                        loadMyAttendanceStatus()
+                    }
+                }
+            if (currentUser.value?.id == user.id && requestId == attendanceCheckInRequestGeneration) {
+                _attendanceCheckInLoading.value = false
+            }
+        }
+    }
+
+    fun loadAttendanceGroups() {
+        val user = currentUser.value ?: return
+        if (!user.role.equals("ADMIN", true) && !user.role.equals("TEACHER", true)) return
+        val requestId = ++attendanceGroupsRequestGeneration
+        _attendanceGroupsLoading.value = true
+        _attendanceGroupsError.value = null
+        viewModelScope.launch {
+            repository.getAttendanceGroups()
+                .onSuccess { groups ->
+                    if (currentUser.value?.id == user.id && requestId == attendanceGroupsRequestGeneration) {
+                        _attendanceGroups.value = groups
+                        val selected = _attendanceSelectedGroupId.value
+                        val next = groups.firstOrNull { it.groupId == selected } ?: groups.firstOrNull()
+                        _attendanceSelectedGroupId.value = next?.groupId
+
+                    }
+                }
+                .onFailure { error ->
+                    if (currentUser.value?.id == user.id && requestId == attendanceGroupsRequestGeneration) {
+                        _attendanceGroupsError.value = error.message ?: "تعذر تحميل شعب الحضور"
+                    }
+                }
+            if (currentUser.value?.id == user.id && requestId == attendanceGroupsRequestGeneration) {
+                _attendanceGroupsLoading.value = false
+            }
+        }
+    }
+
+    fun selectAttendanceGroup(groupId: String) {
+        if (_attendanceGroups.value.none { it.groupId == groupId }) return
+        _attendanceSelectedGroupId.value = groupId
+    }
+
+    fun loadAttendanceRoster(groupId: String, fromDate: String, toDate: String) {
+        val user = currentUser.value ?: return
+        if (!user.role.equals("ADMIN", true) && !user.role.equals("TEACHER", true)) return
+        if (_attendanceGroups.value.none { it.groupId == groupId }) return
+        if (_attendanceSelectedGroupId.value != groupId) return
+
+        val requestId = ++attendanceRosterRequestGeneration
+        _attendanceRosterLoading.value = true
+        _attendanceRosterError.value = null
+        viewModelScope.launch {
+            repository.getAttendanceRoster(groupId, fromDate, toDate)
+                .onSuccess { roster ->
+                    if (
+                        currentUser.value?.id == user.id &&
+                        _attendanceSelectedGroupId.value == groupId &&
+                        requestId == attendanceRosterRequestGeneration
+                    ) {
+                        _attendanceRoster.value = roster
+                    }
+                }
+                .onFailure { error ->
+                    if (
+                        currentUser.value?.id == user.id &&
+                        _attendanceSelectedGroupId.value == groupId &&
+                        requestId == attendanceRosterRequestGeneration
+                    ) {
+                        _attendanceRosterError.value = error.message ?: ""
+                    }
+                }
+            if (
+                currentUser.value?.id == user.id &&
+                _attendanceSelectedGroupId.value == groupId &&
+                requestId == attendanceRosterRequestGeneration
+            ) {
+                _attendanceRosterLoading.value = false
+            }
+        }
+    }
+    fun updateAttendanceSetting(groupId: String, enabled: Boolean, onResult: (Boolean, String) -> Unit) {
+        val user = currentUser.value ?: return
+        if (!user.role.equals("ADMIN", true) || _attendanceMutationLoading.value) return
+        if (_attendanceGroups.value.none { it.groupId == groupId }) return
+        val requestId = ++attendanceMutationRequestGeneration
+        _attendanceMutationLoading.value = true
+        viewModelScope.launch {
+            repository.updateAttendanceSetting(groupId, enabled)
+                .onSuccess {
+                    if (currentUser.value?.id == user.id && requestId == attendanceMutationRequestGeneration) {
+                        _attendanceGroups.value = _attendanceGroups.value.map {
+                            if (it.groupId == groupId) it.copy(enabled = enabled) else it
+                        }
+                        if (!enabled && _attendanceSelectedGroupId.value == groupId) {
+                            _attendanceRoster.value = null
+                            _attendanceRosterError.value = null
+                        }
+                        onResult(true, if (enabled) "ENABLED" else "DISABLED")
+                        loadAttendanceGroups()
+                    }
+                }
+                .onFailure { error ->
+                    if (currentUser.value?.id == user.id && requestId == attendanceMutationRequestGeneration) {
+                        onResult(false, error.message ?: "تعذر تحديث إعداد الحضور")
+                    }
+                }
+            if (currentUser.value?.id == user.id && requestId == attendanceMutationRequestGeneration) {
+                _attendanceMutationLoading.value = false
+            }
+        }
+    }
+
+    fun correctAttendanceRecord(
+        groupId: String,
+        studentId: String,
+        attendanceDate: String,
+        status: String,
+        reason: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val user = currentUser.value ?: return
+        if ((!user.role.equals("ADMIN", true) && !user.role.equals("TEACHER", true)) ||
+            _attendanceMutationLoading.value
+        ) return
+        val requestId = ++attendanceMutationRequestGeneration
+        _attendanceMutationLoading.value = true
+        viewModelScope.launch {
+            repository.correctAttendanceRecord(groupId, studentId, attendanceDate, status, reason)
+                .onSuccess {
+                    if (
+                        currentUser.value?.id == user.id &&
+                        _attendanceSelectedGroupId.value == groupId &&
+                        requestId == attendanceMutationRequestGeneration
+                    ) {
+                        val currentRoster = _attendanceRoster.value?.takeIf {
+                            it.group?.groupId == groupId
+                        }
+                        if (currentRoster != null) {
+                            loadAttendanceRoster(groupId, currentRoster.fromDate, currentRoster.toDate)
+                        }
+                        onResult(true, "UPDATED")
+                    } else if (currentUser.value?.id == user.id && requestId == attendanceMutationRequestGeneration) {
+                        onResult(true, "UPDATED")
+                    }
+                }
+                .onFailure { error ->
+                    if (currentUser.value?.id == user.id && requestId == attendanceMutationRequestGeneration) {
+                        onResult(false, error.message ?: "تعذر تصحيح سجل الحضور")
+                    }
+                }
+            if (currentUser.value?.id == user.id && requestId == attendanceMutationRequestGeneration) {
+                _attendanceMutationLoading.value = false
+            }
         }
     }
 

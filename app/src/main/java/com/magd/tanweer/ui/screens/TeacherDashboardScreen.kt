@@ -53,6 +53,12 @@ fun TeacherDashboardScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
         contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp)
     ) {
+        item {
+            AttendanceDashboardEntryCard(isAdmin = false) {
+                viewModel.setSubScreen(SubScreen.ATTENDANCE)
+            }
+        }
+
         // Teacher Hero Header
         item {
             GlassCard(

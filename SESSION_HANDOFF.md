@@ -1,5 +1,49 @@
 # Tanweer — Session Handoff
 
+## Latest local checkpoint — Phase 4 Attendance (1 December 2026)
+
+### Repository state
+- Repository: majd7772233-a11y/Tanweer
+- Worktree: D:\MyApps\Tanweer
+- Branch: work/release-readiness
+- Current HEAD and origin/work/release-readiness: 6bd9955633e936f2525a9f5a5f00371b632125201b
+- main and origin/main remain 64143994070bcdc410cf044379fe2801da8f9a3c.
+- Phase 4 is implemented locally but not committed or pushed. Do not claim PR #6 includes it.
+- WebGPT task 214b5ac4-d6a7-46b4-b46c-40bdc45328fe remains RUNNING. Do not submit/close/terminate unless explicitly requested.
+
+### Phase 4 implementation
+- Server migration 0039_attendance.sql creates class-scoped settings, setting history, and unique per-student/per-day attendance records. New/existing classes default to disabled; timezone defaults to Asia/Aden.
+- Server API routes cover student daily status/check-in, teacher/admin class discovery, admin setting toggles, teacher/admin roster retrieval, and reason-required audited corrections.
+- Server-side guards verify student membership, live teacher assignments, administrator role, current-day midnight cutoff, and historical setting state before allowing absence corrections.
+- Android includes Attendance DTOs, Retrofit/repository methods, account-scoped ViewModel state, the Attendance Observatory Compose screen, Canvas + OpenGL ES 2.0 decoration with fallback, weekly/monthly history matrix, search and correction dialog, a student Home check-in card, and Teacher/Admin dashboard entries.
+- Arabic and English attendance resources are present. Weekly ranges begin on Sunday.
+
+### Verified results
+- Server tests: npm test -- --run — 53 files / 390 tests passed.
+- Server TypeScript lint: npm run lint — passed.
+- Attendance focused tests: 16/16 passed.
+- Android Kotlin compile: :app:compileStagingDebugKotlin — passed.
+- Android APK: :app:assembleStagingDebug — passed.
+- APK path: app\build\outputs\apk\staging\debug\app-staging-debug.apk
+- APK size: 34,701,421 bytes.
+- APK SHA-256: E9988B6B260BBC9150CE8779C308D3651FB759598E1D12F136D329476D754702.
+- Android unit suite: 388 total / 386 passed / 2 failed. The same unrelated baseline failures remain: ChatMessageTimelinePresentationTest (AM spacing U+0020/U+202F) and StudentNotebookManagerTest (AtomicFile round-trip mismatch). No tests were excluded.
+- SQLite validation applied all 37 migration files through 0039_attendance.sql; attendance tables/indexes exist and foreign-key check is empty. A separate seeded upgrade check preserved an existing active membership, created a default-disabled setting, and rejected duplicate attendance for the same class/student/date.
+
+### Not done / do not imply
+- No install/launch on emulator or physical device; TalkBack and real attendance flow remain to be tested in Phase 5.
+- APK built only; not installed or distributed.
+- No migration applied to remote D1. No Worker deploy. No live database writes.
+- No commit or push. Preserve main; push only to work/release-readiness after final review and authorization.
+
+### Recommended next actions
+1. Inspect the complete git diff, especially TanweerViewModel.kt, server attendance routing and permission checks; run git diff --check.
+2. Re-run npm test -- --run, npm run lint, :app:compileStagingDebugKotlin, and :app:assembleStagingDebug after any further edits.
+3. Complete docs/closeout and confirm PR #6 status/Main SHA before committing. Do not deploy or apply 0039 to remote D1.
+4. Phase 5: real device/emulator acceptance for Student, Teacher, and School Admin roles; test disabled/enabled states, local midnight boundaries, duplicates, history, corrections, accessibility, GL fallback and account switching.
+
+---
+
 ## Current verified state — 2026-11-25 (supersedes older handoff below)
 
 ### Repository / PR

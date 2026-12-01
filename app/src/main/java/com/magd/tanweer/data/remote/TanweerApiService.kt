@@ -663,6 +663,35 @@ interface TanweerApiService {
         @Body req: com.magd.tanweer.data.model.VoteDecisionRequest
     ): Response<GenericResponse>
 
+    @GET("api/v1/attendance/me")
+    suspend fun getMyAttendanceStatus(): Response<MyAttendanceStatusResponse>
+
+    @POST("api/v1/attendance/check-in")
+    suspend fun checkInAttendance(): Response<AttendanceActionResponse>
+
+    @GET("api/v1/attendance/groups")
+    suspend fun getAttendanceGroups(): Response<AttendanceGroupsResponse>
+
+    @PATCH("api/v1/attendance/groups/{groupId}/settings")
+    suspend fun updateAttendanceSetting(
+        @Path("groupId") groupId: String,
+        @Body request: AttendanceGroupSettingRequest
+    ): Response<GenericResponse>
+
+    @GET("api/v1/attendance/groups/{groupId}/roster")
+    suspend fun getAttendanceRoster(
+        @Path("groupId") groupId: String,
+        @Query("from") fromDate: String,
+        @Query("to") toDate: String
+    ): Response<AttendanceRosterResponse>
+
+    @PATCH("api/v1/attendance/groups/{groupId}/students/{studentId}/{attendanceDate}")
+    suspend fun correctAttendanceRecord(
+        @Path("groupId") groupId: String,
+        @Path("studentId") studentId: String,
+        @Path("attendanceDate") attendanceDate: String,
+        @Body request: AttendanceCorrectionRequest
+    ): Response<AttendanceActionResponse>
     @GET("api/v1/dashboards/teacher")
     suspend fun getTeacherDashboard(): Response<com.magd.tanweer.data.model.TeacherDashboardResponse>
 

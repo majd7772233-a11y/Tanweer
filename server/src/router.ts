@@ -59,6 +59,7 @@ import { handleGetMyDevices, handleRevokeMyDevice, handleLogoutCurrentDevice } f
 import { handleCreateRoleRequest, handleGetMyRoleRequests, handleGetRoleMetadata, handleRedeemRoleCode } from './services/roleRequests';
 import { handleCreateBugReport, handleGetMyBugReports } from './services/bugReports';
 import { handleCreateProfileChangeRequest, handleGetMyProfileChangeRequests, handleGetProfileChangeInbox, handleDecideProfileChangeRequest } from './services/profileRequests';
+import { handleGetMyAttendanceStatus, handleStudentAttendanceCheckIn, handleGetAttendanceGroups, handleUpdateAttendanceSetting, handleGetAttendanceRoster, handleCorrectAttendanceRecord } from './services/attendance';
 
 async function handleUnifiedScheduleProposalVote(
   proposalId: string,
@@ -594,6 +595,35 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
     return handleVoteCommunityDecision(decisionId, user, request, env);
   }
 
+  // Class attendance: the API revalidates role, class membership and teacher assignment.
+  if (path === '/api/v1/attendance/me' && method === 'GET') {
+    return handleGetMyAttendanceStatus(user, env);
+  }
+  if (path === '/api/v1/attendance/check-in' && method === 'POST') {
+    return handleStudentAttendanceCheckIn(user, env);
+  }
+  if (path === '/api/v1/attendance/groups' && method === 'GET') {
+    return handleGetAttendanceGroups(user, env);
+  }
+  const attendanceSettingMatch = path.match(/^\/api\/v1\/attendance\/groups\/([^/]+)\/settings$/);
+  if (attendanceSettingMatch && method === 'PATCH') {
+    return handleUpdateAttendanceSetting(decodeURIComponent(attendanceSettingMatch[1]), user, request, env);
+  }
+  const attendanceRosterMatch = path.match(/^\/api\/v1\/attendance\/groups\/([^/]+)\/roster$/);
+  if (attendanceRosterMatch && method === 'GET') {
+    return handleGetAttendanceRoster(decodeURIComponent(attendanceRosterMatch[1]), user, request, env);
+  }
+  const attendanceCorrectionMatch = path.match(/^\/api\/v1\/attendance\/groups\/([^/]+)\/students\/([^/]+)\/([^/]+)$/);
+  if (attendanceCorrectionMatch && method === 'PATCH') {
+    return handleCorrectAttendanceRecord(
+      decodeURIComponent(attendanceCorrectionMatch[1]),
+      decodeURIComponent(attendanceCorrectionMatch[2]),
+      decodeURIComponent(attendanceCorrectionMatch[3]),
+      user,
+      request,
+      env
+    );
+  }
   // Private account notifications and self-service recovery-code rotation.
   const notificationActionMatch = path.match(/^\/api\/v1\/notifications\/([^/]+)\/(read|archive|restore)$/);
   if (notificationActionMatch && method === 'POST') {

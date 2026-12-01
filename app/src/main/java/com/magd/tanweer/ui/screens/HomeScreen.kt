@@ -219,6 +219,9 @@ fun HomeScreen(
         contentPadding = PaddingValues(top = 14.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        item {
+            StudentAttendanceHomeCard(viewModel)
+        }
         // Hero Command Center Header
         item {
             GlassCard(

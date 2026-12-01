@@ -292,6 +292,7 @@ fun TanweerApp(
                                         SubScreen.TIMELINE -> "رحلة المادة"
                                         SubScreen.PROFILE -> "ملف الطالب والمساهمات"
                                         SubScreen.BUG_REPORT -> context.getString(R.string.bug_report_title)
+                                        SubScreen.ATTENDANCE -> context.getString(R.string.attendance_title)
                                         SubScreen.NOTIFICATIONS -> context.getString(R.string.notifications_title)
                                         SubScreen.SETTINGS -> "إعدادات التطبيق"
                                         SubScreen.WHAT_DID_I_MISS -> "ماذا فاتني؟"
@@ -323,6 +324,7 @@ fun TanweerApp(
                                 SubScreen.TIMELINE -> SubjectTimelineScreen(viewModel = viewModel)
                                 SubScreen.PROFILE -> ProfileScreen(viewModel = viewModel)
                                 SubScreen.BUG_REPORT -> BugReportScreen(viewModel = viewModel)
+                                SubScreen.ATTENDANCE -> AttendanceScreen(viewModel = viewModel)
                                 SubScreen.NOTIFICATIONS -> NotificationsScreen(viewModel = viewModel)
                                 SubScreen.SETTINGS -> SettingsScreen(viewModel = viewModel)
                                 SubScreen.WHAT_DID_I_MISS -> WhatDidIMissScreen(viewModel = viewModel)

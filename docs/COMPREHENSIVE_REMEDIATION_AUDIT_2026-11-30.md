@@ -816,3 +816,37 @@
 - PR #6 يبقى Open + Draft + Unmerged، وmain دون تغيير. قبول Phase 5 على جهاز فعلي ما زال مفتوحاً.
 
 التفاصيل التنفيذية الكاملة: docs/PHASE3_PROFILE_APPROVALS_BUG_REPORTS_2026-12-01.md.
+
+## 19. Attendance / Daily Check-in — 1 December 2026
+
+### 19.1 Server and database
+- Added migration 0039_attendance.sql with attendance_settings, attendance_setting_events, and attendance_records, including per-class enablement, setting history, record uniqueness, supporting indexes, and foreign keys.
+- Existing classes receive the default disabled setting. The setting timezone defaults to Asia/Aden.
+- Added authenticated endpoints for a student's daily status/check-in, teacher/admin class discovery, administrator class toggles, roster history, and audited record corrections.
+- The service revalidates active student membership, current teacher assignment, and administrator role server-side. Student retries are idempotent; the database unique constraint remains the final duplicate barrier.
+- Absence is not accepted for the current day before the local midnight cutoff. Historical absence correction is rejected when attendance was disabled at that day's cutoff; historical correction is allowed when the feature was enabled. Corrections require a reason and write an audit record.
+- CORS now advertises PATCH, used by the attendance settings and correction endpoints.
+
+### 19.2 Android
+- Added Moshi DTOs, Retrofit endpoints, repository methods, and account-scoped ViewModel state/request generations.
+- Added the Attendance Observatory screen: per-class admin switches, assigned-class teacher roster, weekly and monthly ranges, a horizontally scrollable attendance matrix with a fixed student-name column, status cells, search, summary metrics, and reason-required correction dialog.
+- Added a Canvas glass/aura background and an OpenGL ES 2.0 animated overlay. The GL layer is skipped on low-RAM/unsupported devices; the Canvas treatment remains as the fallback.
+- Added the student Home check-in card, shown only when the server reports the feature enabled. The card renders Present/Absent/Excused state and offers a check-in action only while no attendance record exists.
+- Added Teacher and School Admin dashboard entry cards and a dedicated app route. All new attendance UI copy has Arabic and English resources.
+- Weekly ranges begin on Sunday to match the school's Sunday–Thursday school week and Friday/Saturday weekend.
+
+### 19.3 Validation
+- Server full suite: 53 test files / 390 tests passed.
+- Server TypeScript npm run lint (tsc --noEmit): passed.
+- Attendance focused suite: 16/16 passed, including current-day cutoff, disabled historical dates, enabled historical corrections, assignment/role guards, audit and idempotent check-in behavior.
+- Android :app:compileStagingDebugKotlin: passed.
+- Android :app:assembleStagingDebug: passed. APK: app/build/outputs/apk/staging/debug/app-staging-debug.apk, 34,701,421 bytes, SHA-256 E9988B6B260BBC9150CE8779C308D3651FB759598E1D12F136D329476D754702.
+- Android unit tests: 388 total / 386 passed / 2 failed. The two failing tests are the known unrelated baseline failures: ChatMessageTimelinePresentationTest (U+0020 vs U+202F before AM) and StudentNotebookManagerTest (Windows/Robolectric AtomicFile round-trip mismatch). No tests were disabled or excluded.
+- SQLite in-memory validation applied all 37 migration files through 0039_attendance.sql; all three attendance tables and their three indexes were created and PRAGMA foreign_key_check returned no violations. A separate seeded-upgrade check verified pre-existing membership preservation, default-disabled settings, and duplicate-record rejection.
+
+### 19.4 Remaining acceptance and deployment constraints
+- No physical-device/emulator install, launch, TalkBack pass, or real-time attendance session has been performed. These remain Phase 5 acceptance items.
+- The staging APK was built but not installed or distributed.
+- Migration 0039 has not been applied to any remote D1 database. No Worker deployment or production/staging data write occurred.
+- The code remains local and uncommitted on work/release-readiness, based on 6bd9955633e936f2525a9f5a5f00371b632125201b. main and origin/main remain 64143994070bcdc410cf044379fe2801da8f9a3c. PR #6 has not been changed by this local work.
+- The WebGPT task remains open; do not submit or terminate it unless explicitly instructed.
