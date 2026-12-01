@@ -3262,6 +3262,9 @@ export function renderDashboardHtml(): Response {
       <button type="button" class="nav-item" data-tab="issues" aria-controls="tab-issues" onclick="switchTab('issues')">
         <span>❓</span> <span>Issues & Q&A (الاستفسارات)</span>
       </button>
+      <button type="button" class="nav-item" data-tab="bug-reports" aria-controls="tab-bug-reports" onclick="switchTab('bug-reports')">
+        <span>🧯</span> <span>بلاغات التطبيق</span>
+      </button>
       <button type="button" class="nav-item" data-tab="schedules" aria-controls="tab-schedules" onclick="switchTab('schedules')">
         <span>📅</span> <span>Schedules (جداول الحصص)</span>
       </button>
@@ -3764,6 +3767,38 @@ export function renderDashboardHtml(): Response {
             </table>
           </div>
           <div id="issuesPagination" style="display:flex; justify-content:space-between; align-items:center; margin-top:1rem;"></div>
+        </div>
+      </section>
+
+      <!-- Application Bug Reports: separate from academic Q&A Issues -->
+      <section id="tab-bug-reports" style="display:none;">
+        <div class="section-card">
+          <div class="section-header" style="flex-wrap:wrap; gap:0.75rem;">
+            <div>
+              <h2 style="font-size:1.1rem; font-weight:800;">🧯 بلاغات أعطال التطبيق</h2>
+              <div style="font-size:0.8rem; color:var(--text-sec);">بلاغات خاصة يرسلها المستخدمون؛ هذا القسم مستقل عن بنك الأسئلة والاستفسارات الأكاديمية.</div>
+            </div>
+            <div class="filter-bar" style="flex-wrap:wrap;">
+              <select class="search-input" id="bugReportStatusFilter" aria-label="تصفية البلاغات حسب الحالة" onchange="loadOwnerBugReports(0)">
+                <option value="ALL">كل الحالات</option>
+                <option value="NEW">جديد</option>
+                <option value="TRIAGED">تمت المراجعة الأولية</option>
+                <option value="INVESTIGATING">قيد التحقيق</option>
+                <option value="NEEDS_INFO">بحاجة إلى معلومات</option>
+                <option value="FIXED">تم الإصلاح</option>
+                <option value="VERIFIED">تم التحقق</option>
+                <option value="CLOSED">مغلق</option>
+                <option value="DUPLICATE">مكرر</option>
+              </select>
+              <input class="search-input" id="bugReportSearch" placeholder="ابحث بالعنوان أو المستخدم أو رقم البلاغ" aria-label="البحث في بلاغات التطبيق">
+              <button class="action-btn" onclick="loadOwnerBugReports(0)">تحديث 🔄</button>
+            </div>
+          </div>
+          <div id="bugReportsCount" style="font-size:0.8rem; color:var(--text-sec); margin-bottom:0.8rem;"></div>
+          <div id="bugReportsList" style="display:grid; gap:1rem;">
+            <div class="empty-state">افتح التبويب لتحميل بلاغات الأعطال.</div>
+          </div>
+          <div id="bugReportsPagination" style="display:flex; justify-content:space-between; align-items:center; margin-top:1rem;"></div>
         </div>
       </section>
 
@@ -4487,7 +4522,7 @@ export function renderDashboardHtml(): Response {
       const tabs = [
         'overview', 'users', 'roles', 'teachers', 'moderators', 'admins', 'groups', 
         'requests', 'academic', 'contents', 'homeworks', 'exams', 'events', 'holidays',
-        'issues', 'schedules', 'decisions', 'chat', 'corrections', 'sql', 'audit', 'system'
+        'issues', 'bug-reports', 'schedules', 'decisions', 'chat', 'corrections', 'sql', 'audit', 'system'
       ];
       tabs.forEach(t => {
         const el = document.getElementById('tab-' + t);
@@ -4509,7 +4544,8 @@ export function renderDashboardHtml(): Response {
         exams: 'سجل الاختبارات والتقييمات',
         events: 'الأحداث والمناسبات المدرسية',
         holidays: 'إدارة الإجازات المدرسية الرسمية',
-        issues: 'بلاغات ومشاكل الطلاب والمحتوى',
+        issues: 'بنك الأسئلة والاستفسارات الأكاديمية',
+        'bug-reports': 'بلاغات أعطال التطبيق ومتابعتها',
         schedules: 'الجداول المعتمدة وتوزيع الحصص',
         decisions: 'القرارات الجماعية والتصويتات (Governance)',
         chat: 'رسائل نقاش الشعب والساحات',
@@ -4541,6 +4577,7 @@ export function renderDashboardHtml(): Response {
       if (tabId === 'events') loadEvents(0);
       if (tabId === 'holidays') loadHolidays();
       if (tabId === 'issues') loadIssues(0);
+      if (tabId === 'bug-reports') loadOwnerBugReports(0);
       if (tabId === 'schedules') loadSchedules();
       if (tabId === 'decisions') loadDecisions();
       if (tabId === 'chat') { loadGroupsForChat(); loadChatMessages(0); }
@@ -5917,6 +5954,211 @@ export function renderDashboardHtml(): Response {
         \`).join('');
       } catch (e) {
         tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--ruby);">فشل تحميل البلاغات</td></tr>';
+      }
+    }
+
+
+    let ownerBugReportsOffset = 0;
+    let ownerBugReportAssignees = [];
+    const OWNER_BUG_REPORTS_PAGE_SIZE = 20;
+
+    function bugReportStatusLabel(status) {
+      const labels = {
+        NEW: 'جديد',
+        TRIAGED: 'تمت المراجعة الأولية',
+        INVESTIGATING: 'قيد التحقيق',
+        NEEDS_INFO: 'بحاجة إلى معلومات',
+        FIXED: 'تم الإصلاح',
+        VERIFIED: 'تم التحقق',
+        CLOSED: 'مغلق',
+        DUPLICATE: 'مكرر'
+      };
+      return labels[status] || status;
+    }
+
+    function bugReportCategoryLabel(category) {
+      const labels = {
+        CRASH: 'انهيار التطبيق',
+        UI: 'مشكلة واجهة',
+        PERFORMANCE: 'بطء أو أداء',
+        DATA_SYNC: 'مزامنة البيانات',
+        LOGIN: 'تسجيل الدخول',
+        OTHER: 'أخرى'
+      };
+      return labels[category] || category;
+    }
+
+    function bugReportSeverityLabel(severity) {
+      const labels = { LOW: 'منخفضة', NORMAL: 'عادية', HIGH: 'مرتفعة', CRITICAL: 'حرجة' };
+      return labels[severity] || severity;
+    }
+
+    function renderBugReportMetadata(metadata) {
+      if (!metadata || typeof metadata !== 'object') return '';
+      const fields = [
+        ['appVersion', 'إصدار التطبيق'],
+        ['buildNumber', 'رقم البناء'],
+        ['manufacturer', 'الشركة المصنعة'],
+        ['model', 'الجهاز'],
+        ['androidVersion', 'Android'],
+        ['locale', 'اللغة والمنطقة'],
+        ['screenName', 'الشاشة'],
+        ['occurredAt', 'وقت حدوث المشكلة']
+      ];
+      const visible = fields.filter(item => metadata[item[0]] !== undefined && metadata[item[0]] !== null && metadata[item[0]] !== '');
+      if (!visible.length) return '<p style="color:var(--text-sec);">لم تُرفق بيانات جهاز.</p>';
+      return '<div class="bug-meta-grid">' + visible.map(item => {
+        const value = item[0] === 'occurredAt'
+          ? new Date(Number(metadata[item[0]])).toLocaleString('ar-YE')
+          : metadata[item[0]];
+        return '<div><small>' + escapeHtml(item[1]) + '</small><strong>' + escapeHtml(String(value)) + '</strong></div>';
+      }).join('') + '</div>';
+    }
+
+    function renderOwnerBugReport(report) {
+      const card = document.createElement('article');
+      card.className = 'section-card';
+      card.dataset.bugReportCard = 'true';
+      card.dataset.reportId = report.id;
+      const created = new Date(report.createdAt).toLocaleString('ar-YE');
+      const attachments = Array.isArray(report.attachments) && report.attachments.length
+        ? '<div class="bug-attachments">' + report.attachments.map(item =>
+            '<a href="' + escapeHtml(item.url) + '" target="_blank" rel="noopener noreferrer">' +
+            '<img src="' + escapeHtml(item.url) + '" loading="lazy" alt="صورة مرفقة بالبلاغ">' +
+            '<span>فتح الصورة المرفقة</span></a>'
+          ).join('') + '</div>'
+        : '<p style="color:var(--text-sec);">لا توجد صورة مرفقة.</p>';
+
+      const assigneeOptions = '<option value="">غير مسند</option>' + ownerBugReportAssignees.map(person =>
+        '<option value="' + escapeHtml(String(person.id)) + '"' +
+          (report.assignedTo === person.id ? ' selected' : '') + '>' +
+          escapeHtml(person.fullName || person.id) + ' — ' +
+          escapeHtml(person.role === 'VERIFIED_TEACHER' ? 'أستاذ معتمد' : person.role === 'TEACHER' ? 'أستاذ' : 'إدارة') +
+        '</option>'
+      ).join('');
+      card.innerHTML =
+        '<div class="section-header" style="align-items:flex-start; gap:0.75rem;">' +
+          '<div style="min-width:0; flex:1;">' +
+            '<div style="display:flex; flex-wrap:wrap; gap:0.4rem; align-items:center;">' +
+              '<span class="badge">' + escapeHtml(bugReportCategoryLabel(report.category)) + '</span>' +
+              '<span class="badge">' + escapeHtml(bugReportSeverityLabel(report.severity)) + '</span>' +
+              '<span class="badge">' + escapeHtml(bugReportStatusLabel(report.status)) + '</span>' +
+            '</div>' +
+            '<h3 style="margin:0.65rem 0 0.25rem;">' + escapeHtml(report.title) + '</h3>' +
+            '<div style="font-size:0.78rem; color:var(--text-sec);">رقم البلاغ: ' + escapeHtml(report.id) + ' • ' + escapeHtml(created) + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="bug-report-grid">' +
+          '<div><small>صاحب البلاغ</small><strong>' + escapeHtml(report.reporter?.fullName || '') + '</strong><span>' + escapeHtml(report.reporter?.phoneNumber || '') + '</span></div>' +
+          '<div><small>الدور / الصف / الشعبة</small><strong>' + escapeHtml(report.reporter?.role || '') + '</strong><span>' + escapeHtml(String(report.reporter?.gradeId || '—')) + ' / ' + escapeHtml(report.reporter?.sectionId || '—') + '</span></div>' +
+        '</div>' +
+        '<div style="margin-top:0.8rem;"><strong>وصف المشكلة</strong><p style="white-space:pre-wrap; overflow-wrap:anywhere;">' + escapeHtml(report.description) + '</p></div>' +
+        '<div style="margin-top:0.8rem;"><strong>خطوات إعادة المشكلة</strong><p style="white-space:pre-wrap; overflow-wrap:anywhere;">' + escapeHtml(report.reproductionSteps || 'لم يحدد المستخدم خطوات إعادة المشكلة.') + '</p></div>' +
+        '<div style="margin-top:0.8rem;"><strong>بيانات الجهاز المسموح بها</strong>' + renderBugReportMetadata(report.metadata) + '</div>' +
+        '<div style="margin-top:0.8rem;"><strong>المرفقات</strong>' + attachments + '</div>' +
+        '<div class="bug-report-controls">' +
+          '<label>الحالة<select class="search-input" data-bug-status>' +
+            ['NEW','TRIAGED','INVESTIGATING','NEEDS_INFO','FIXED','VERIFIED','CLOSED','DUPLICATE'].map(value =>
+              '<option value="' + value + '"' + (report.status === value ? ' selected' : '') + '>' + bugReportStatusLabel(value) + '</option>'
+            ).join('') +
+          '</select></label>' +
+          '<label>درجة الخطورة<select class="search-input" data-bug-severity>' +
+            ['LOW','NORMAL','HIGH','CRITICAL'].map(value =>
+              '<option value="' + value + '"' + (report.severity === value ? ' selected' : '') + '>' + bugReportSeverityLabel(value) + '</option>'
+            ).join('') +
+          '</select></label>' +
+          '<label>مسؤول المتابعة<select class="search-input" data-bug-assignee>' + assigneeOptions + '</select></label>' +
+          '<label>ملاحظات داخلية (لا تظهر للمستخدم)<textarea class="search-input" rows="3" maxlength="2500" data-bug-notes placeholder="ملاحظات فريق المتابعة">' + escapeHtml(report.ownerNotes || '') + '</textarea></label>' +
+          '<div style="display:flex; justify-content:flex-end; align-items:center; gap:0.6rem;">' +
+            '<span style="font-size:0.75rem; color:var(--text-sec);">' + escapeHtml(report.assignedToName || 'غير مسند') + '</span>' +
+            '<button type="button" class="action-btn" data-bug-save>حفظ المتابعة</button>' +
+          '</div>' +
+        '</div>';
+
+      card.querySelector('[data-bug-save]')?.addEventListener('click', () => updateOwnerBugReport(card));
+      return card;
+    }
+
+    async function loadOwnerBugReports(offset = 0) {
+      ownerBugReportsOffset = Math.max(0, offset);
+      const list = document.getElementById('bugReportsList');
+      const count = document.getElementById('bugReportsCount');
+      const paginationEl = document.getElementById('bugReportsPagination');
+      if (!list) return;
+      list.innerHTML = '<div class="empty-state">جاري تحميل بلاغات التطبيق...</div>';
+      const status = document.getElementById('bugReportStatusFilter')?.value || 'ALL';
+      const query = document.getElementById('bugReportSearch')?.value || '';
+      const params = new URLSearchParams({
+        status,
+        q: query,
+        offset: String(ownerBugReportsOffset),
+        limit: String(OWNER_BUG_REPORTS_PAGE_SIZE)
+      });
+      try {
+        const response = await fetch('/api/dashboard/bug-reports?' + params.toString());
+        const data = await response.json();
+        if (!response.ok || data?.success !== true || !Array.isArray(data.reports)) {
+          list.innerHTML = '<div class="empty-state" style="color:var(--ruby);">' + escapeHtml(data?.message || 'تعذر تحميل بلاغات التطبيق.') + '</div>';
+          if (count) count.textContent = '';
+          if (paginationEl) paginationEl.innerHTML = '';
+          return;
+        }
+        ownerBugReportAssignees = Array.isArray(data.assignees) ? data.assignees : [];
+        if (count) count.textContent = 'عدد البلاغات المطابقة: ' + Number(data.totalCount || 0);
+        list.innerHTML = '';
+        if (data.reports.length === 0) {
+          list.innerHTML = '<div class="empty-state">لا توجد بلاغات ضمن المرشح الحالي.</div>';
+        } else {
+          data.reports.forEach(report => list.appendChild(renderOwnerBugReport(report)));
+        }
+        renderPaginationControls(
+          'bugReportsPagination',
+          data.offset || 0,
+          data.limit || OWNER_BUG_REPORTS_PAGE_SIZE,
+          data.reports.length,
+          data.totalCount || 0,
+          'loadOwnerBugReports'
+        );
+      } catch (error) {
+        list.innerHTML = '<div class="empty-state" style="color:var(--ruby);">تعذر الاتصال لتحميل البلاغات.</div>';
+        if (paginationEl) paginationEl.innerHTML = '';
+      }
+    }
+
+    async function updateOwnerBugReport(card) {
+      const reportId = card?.dataset?.reportId;
+      if (!reportId) return;
+      const button = card.querySelector('[data-bug-save]');
+      if (button) {
+        button.disabled = true;
+        button.textContent = 'جارٍ الحفظ...';
+      }
+      const payload = {
+        status: card.querySelector('[data-bug-status]')?.value,
+        severity: card.querySelector('[data-bug-severity]')?.value,
+        ownerNotes: card.querySelector('[data-bug-notes]')?.value || '',
+        assignedTo: card.querySelector('[data-bug-assignee]')?.value || null
+      };
+      try {
+        const response = await fetch('/api/dashboard/bug-reports/' + encodeURIComponent(reportId) + '/status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await response.json();
+        if (!response.ok || data?.success !== true) {
+          alert(data?.message || 'تعذر حفظ تحديث البلاغ.');
+          return;
+        }
+        if (typeof showToast === 'function') showToast('تم حفظ تحديث البلاغ');
+        await loadOwnerBugReports(ownerBugReportsOffset);
+      } catch (error) {
+        alert('تعذر الاتصال لحفظ تحديث البلاغ.');
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = 'حفظ المتابعة';
+        }
       }
     }
 

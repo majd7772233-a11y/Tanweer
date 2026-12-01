@@ -57,6 +57,8 @@ import { handleGetProfile, handleUpdateProfile, handleUpdateSchoolStudentStatus,
 import { handleGetMedia, handleUploadMedia } from './services/media';
 import { handleGetMyDevices, handleRevokeMyDevice, handleLogoutCurrentDevice } from './services/devices';
 import { handleCreateRoleRequest, handleGetMyRoleRequests, handleGetRoleMetadata, handleRedeemRoleCode } from './services/roleRequests';
+import { handleCreateBugReport, handleGetMyBugReports } from './services/bugReports';
+import { handleCreateProfileChangeRequest, handleGetMyProfileChangeRequests, handleGetProfileChangeInbox, handleDecideProfileChangeRequest } from './services/profileRequests';
 
 async function handleUnifiedScheduleProposalVote(
   proposalId: string,
@@ -242,12 +244,35 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
     return handleRedeemRoleCode(user, request, env);
   }
 
+  // Profile change requests (separate from role-upgrade requests).
+  if (path === '/api/v1/profile-change-requests' && method === 'POST') {
+    return handleCreateProfileChangeRequest(user, request, env);
+  }
+  if (path === '/api/v1/profile-change-requests/my' && method === 'GET') {
+    return handleGetMyProfileChangeRequests(user, env);
+  }
+  if (path === '/api/v1/profile-change-requests/inbox' && method === 'GET') {
+    return handleGetProfileChangeInbox(user, env);
+  }
+  if (path.startsWith('/api/v1/profile-change-requests/') && path.endsWith('/decision') && method === 'POST') {
+    const requestId = path.split('/')[4];
+    return handleDecideProfileChangeRequest(requestId, user, request, env);
+  }
+
   // User Profile
   if ((path === '/api/v1/me' || path === '/api/v1/profile') && method === 'GET') {
     return handleGetProfile(user, env);
   }
   if ((path === '/api/v1/me' || path === '/api/v1/profile') && (method === 'PATCH' || method === 'PUT' || method === 'POST')) {
     return handleUpdateProfile(user, request, env);
+  }
+
+  // Private application bug reports (kept separate from academic issues/Q&A).
+  if (path === '/api/v1/bug-reports' && method === 'POST') {
+    return handleCreateBugReport(user, request, env);
+  }
+  if (path === '/api/v1/bug-reports/my' && method === 'GET') {
+    return handleGetMyBugReports(user, env);
   }
 
   // Groups

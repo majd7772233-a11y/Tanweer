@@ -5,6 +5,7 @@ import { errorResponse, jsonResponse } from './lib/response';
 import { getUserFromToken } from './middleware/auth';
 import { requireGroupMember } from './middleware/permissions';
 import { getGroupChatSendPermission } from './services/chat';
+import { handleGetOwnerBugReports, handleUpdateOwnerBugReport } from './services/bugReports';
 import {
   renderLoginHtml,
   renderDashboardHtml,
@@ -242,6 +243,14 @@ export default {
       if (url.pathname.startsWith('/api/dashboard/events/') && request.method === 'DELETE') {
         const eventId = url.pathname.split('/')[4];
         return handleDeleteDashboardEvent(eventId, auth.ownerId, env);
+      }
+      // Owner-only application bug reports; intentionally separate from academic Issues.
+      if (url.pathname === '/api/dashboard/bug-reports' && request.method === 'GET') {
+        return handleGetOwnerBugReports(request, env);
+      }
+      if (url.pathname.startsWith('/api/dashboard/bug-reports/') && url.pathname.endsWith('/status') && request.method === 'POST') {
+        const reportId = url.pathname.split('/')[4];
+        return handleUpdateOwnerBugReport(reportId, auth.ownerId, request, env);
       }
       if (url.pathname === '/api/dashboard/issues' && request.method === 'GET') {
         return handleGetDashboardIssues(request, env);

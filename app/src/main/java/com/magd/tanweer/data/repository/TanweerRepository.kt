@@ -261,23 +261,22 @@ class TanweerRepository(
         gradeId: Int?,
         sectionId: String?
     ): Result<User> = withContext(Dispatchers.IO) {
+        if (gradeId != null || sectionId != null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("????? ???? ?? ?????? ??? ?? ??? ??? ??? ????? ????????")
+            )
+        }
         val currentUserEntity = db.userDao().getUserSync()
             ?: return@withContext Result.failure(Exception("لا يوجد مستخدم مسجل حالياً"))
 
         val newFullName = fullName ?: currentUserEntity.fullName
-        val newGradeId = gradeId ?: currentUserEntity.gradeId
-        val newSectionId = sectionId ?: currentUserEntity.sectionId
-        val newGroupId = if (newGradeId != null && newSectionId != null) "class_${newGradeId}_${newSectionId.uppercase()}" else currentUserEntity.defaultGroupId
-
-        val gradeToUpdate = if (gradeId != null && gradeId != currentUserEntity.gradeId) gradeId else null
-        val sectionToUpdate = if (sectionId != null && sectionId.uppercase() != currentUserEntity.sectionId?.uppercase()) sectionId.uppercase() else null
 
         try {
             val res = api.updateProfile(
                 UpdateProfileRequest(
                     fullName = fullName?.trim()?.takeIf { it.isNotBlank() },
-                    gradeId = gradeToUpdate,
-                    sectionId = sectionToUpdate
+                    gradeId = null,
+                    sectionId = null
                 )
             )
             if (!res.isSuccessful || res.body()?.success != true || res.body()?.user == null) {
@@ -300,9 +299,6 @@ class TanweerRepository(
                     token = currentUserEntity.token
                 )
             )
-
-            // If class changed, re-sync groups to reflect current membership from server
-            syncGroups()
 
             Result.success(updatedUser)
         } catch (e: Exception) {
@@ -1967,6 +1963,133 @@ class TanweerRepository(
             }
         } catch (_: Exception) {
             emptyList()
+        }
+    }
+
+    suspend fun submitProfileChangeRequest(
+        request: ProfileChangeRequestBody
+    ): Result<ProfileChangeSubmitResult> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.submitProfileChangeRequest(request)
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true && body.request != null) {
+                Result.success(body.request)
+            } else {
+                Result.failure(Exception(
+                    body?.message ?: body?.error?.message ?: response.errorBody()?.string()
+                    ?: "?? ??? ????? ????? ??? ????? ????????"
+                ))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception("???? ????? ??? ????? ????????. ???? ?? ????? ???????? ?? ???? ??????.", error))
+        }
+    }
+
+    suspend fun getMyProfileChangeRequests(): Result<List<ProfileChangeRequestItem>> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getMyProfileChangeRequests()
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(body.requests)
+            } else {
+                Result.failure(Exception(body?.message ?: response.errorBody()?.string() ?: "???? ????? ????? ????? ????????"))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception("???? ??????? ?????? ????? ????? ????????", error))
+        }
+    }
+
+    suspend fun getProfileChangeInbox(): Result<List<ProfileChangeRequestItem>> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getProfileChangeInbox()
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(body.requests)
+            } else {
+                Result.failure(Exception(body?.message ?: response.errorBody()?.string() ?: "???? ????? ????? ????????"))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception("???? ??????? ?????? ????? ????????", error))
+        }
+    }
+
+    suspend fun decideProfileChangeRequest(
+        requestId: String,
+        decision: String,
+        reason: String?
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.decideProfileChangeRequest(
+                requestId,
+                ProfileChangeDecisionRequest(decision = decision, reason = reason)
+            )
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(body.message ?: "?? ??? ???? ????????")
+            } else {
+                Result.failure(Exception(body?.error?.message ?: body?.message ?: response.errorBody()?.string() ?: "???? ??? ???? ????????"))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception("???? ??????? ???? ???? ????????", error))
+        }
+    }
+
+    suspend fun createBugReport(
+        request: CreateBugReportRequest,
+        screenshotFile: File? = null
+    ): Result<BugReportSubmitResponse> = withContext(Dispatchers.IO) {
+        try {
+            var mediaId = request.mediaId
+            if (screenshotFile != null) {
+                if (!screenshotFile.exists() || screenshotFile.length() <= 0L || screenshotFile.length() > 1_800_000L) {
+                    return@withContext Result.failure(Exception("??? ?? ???? ???? ?????? ??? ?? 1.8 ????????"))
+                }
+                val mimeType = when (screenshotFile.extension.lowercase()) {
+                    "png" -> "image/png"
+                    "webp" -> "image/webp"
+                    else -> "image/jpeg"
+                }
+                val fileBody = screenshotFile.asRequestBody(mimeType.toMediaTypeOrNull())
+                val part = MultipartBody.Part.createFormData("file", screenshotFile.name, fileBody)
+                val upload = api.uploadMedia(part)
+                val uploadBody = upload.body()
+                if (!isConfirmedServerWrite(upload.isSuccessful, uploadBody?.success) ||
+                    uploadBody?.id.isNullOrBlank()
+                ) {
+                    return@withContext Result.failure(Exception(
+                        uploadBody?.error?.message ?: uploadBody?.message
+                        ?: "???? ??? ???? ??????"
+                    ))
+                }
+                mediaId = uploadBody!!.id
+            }
+
+            val response = api.createBugReport(request.copy(mediaId = mediaId))
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true && body.report != null) {
+                Result.success(body)
+            } else {
+                Result.failure(Exception(
+                    body?.error?.message ?: body?.message ?: response.errorBody()?.string()
+                    ?: "?? ???? ?????? ??? ??????"
+                ))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception("???? ????? ???? ?????. ????? ??????? ????? ?????? ??? ???? ???????.", error))
+        }
+    }
+
+    suspend fun getMyBugReports(): Result<List<BugReportItem>> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getMyBugReports()
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(body.reports)
+            } else {
+                Result.failure(Exception(body?.error?.message ?: body?.message ?: response.errorBody()?.string() ?: "???? ????? ?????? ???????"))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception("???? ??????? ?????? ?????? ???????", error))
         }
     }
 

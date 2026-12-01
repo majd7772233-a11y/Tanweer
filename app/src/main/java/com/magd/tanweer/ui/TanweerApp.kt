@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import com.magd.tanweer.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -290,6 +291,7 @@ fun TanweerApp(
                                         SubScreen.SCHEDULE -> "جدول الحصص المدرسي"
                                         SubScreen.TIMELINE -> "رحلة المادة"
                                         SubScreen.PROFILE -> "ملف الطالب والمساهمات"
+                                        SubScreen.BUG_REPORT -> context.getString(R.string.bug_report_title)
                                         SubScreen.NOTIFICATIONS -> context.getString(R.string.notifications_title)
                                         SubScreen.SETTINGS -> "إعدادات التطبيق"
                                         SubScreen.WHAT_DID_I_MISS -> "ماذا فاتني؟"
@@ -320,6 +322,7 @@ fun TanweerApp(
                                 SubScreen.SCHEDULE -> ScheduleScreen(viewModel = viewModel)
                                 SubScreen.TIMELINE -> SubjectTimelineScreen(viewModel = viewModel)
                                 SubScreen.PROFILE -> ProfileScreen(viewModel = viewModel)
+                                SubScreen.BUG_REPORT -> BugReportScreen(viewModel = viewModel)
                                 SubScreen.NOTIFICATIONS -> NotificationsScreen(viewModel = viewModel)
                                 SubScreen.SETTINGS -> SettingsScreen(viewModel = viewModel)
                                 SubScreen.WHAT_DID_I_MISS -> WhatDidIMissScreen(viewModel = viewModel)
@@ -451,6 +454,7 @@ fun GlassBottomNavigationBar(
         SubScreen.MODERATOR_DASHBOARD -> "الإشراف" to Icons.Default.Shield
         SubScreen.ADMIN_DASHBOARD -> "الإدارة" to Icons.Default.AdminPanelSettings
         SubScreen.PROFILE -> "الملف الشخصي" to Icons.Default.Person
+        SubScreen.BUG_REPORT -> stringResource(R.string.bug_report_nav_label) to Icons.Default.BugReport
         SubScreen.NOTIFICATIONS -> "الإشعارات" to Icons.Default.Notifications
         SubScreen.SETTINGS -> "الإعدادات" to Icons.Default.Settings
         SubScreen.ACADEMIC_HISTORY -> "الأرشيف" to Icons.Default.Archive

@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -30,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.Intent
 import android.net.Uri
 import com.magd.tanweer.data.model.Role
+import com.magd.tanweer.data.model.ProfileChangeRequestBody
 import com.magd.tanweer.R
 import com.magd.tanweer.data.model.SyncState
 import com.magd.tanweer.data.model.UserStats
@@ -75,6 +77,8 @@ fun ProfileScreen(
     val context = LocalContext.current
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val currentUserId = currentUser?.id.orEmpty()
+    val isProfileRequestRole = currentUser?.getRoleEnum() == Role.STUDENT ||
+        currentUser?.getRoleEnum() == Role.MODERATOR
     var isDataSaverEnabled by remember { mutableStateOf(true) }
     var isEditProfileDialogOpen by remember { mutableStateOf(false) }
     var verifiedProfileStats by remember(currentUserId) { mutableStateOf<UserStats?>(null) }
@@ -90,8 +94,15 @@ fun ProfileScreen(
     var editSectionId by remember { mutableStateOf(currentUser?.sectionId ?: "A") }
     var editErrorMessage by remember { mutableStateOf<String?>(null) }
     var isSavingProfile by remember { mutableStateOf(false) }
+    var editRequestReason by remember { mutableStateOf("") }
+    var showGradeSelector by remember { mutableStateOf(false) }
+    var showSectionSelector by remember { mutableStateOf(false) }
+
 
     val myRoleRequests by viewModel.myRoleRequests.collectAsStateWithLifecycle()
+    val myProfileChangeRequests by viewModel.myProfileChangeRequests.collectAsStateWithLifecycle()
+    val isProfileChangeLoading by viewModel.isProfileChangeRequestsLoading.collectAsStateWithLifecycle()
+
     val myNotifications by viewModel.myNotifications.collectAsStateWithLifecycle()
     var isRecoveryCodeVisible by remember { mutableStateOf(false) }
     var isGeneratingRecoveryCode by remember { mutableStateOf(false) }
@@ -104,6 +115,14 @@ fun ProfileScreen(
     LaunchedEffect(Unit) {
         viewModel.loadMyRoleRequests()
         viewModel.loadMyNotifications()
+    }
+
+    LaunchedEffect(currentUserId) {
+        if (currentUser?.getRoleEnum() == Role.STUDENT ||
+            currentUser?.getRoleEnum() == Role.MODERATOR
+        ) {
+            viewModel.loadMyProfileChangeRequests()
+        }
     }
 
     LaunchedEffect(currentUserId, profileStatsRetryCount) {
@@ -250,6 +269,9 @@ fun ProfileScreen(
                                 editGradeId = currentUser?.gradeId ?: 11
                                 editSectionId = currentUser?.sectionId ?: "A"
                                 editErrorMessage = null
+                                editRequestReason = ""
+                                showGradeSelector = false
+                                showSectionSelector = false
                                 isEditProfileDialogOpen = true
                             },
                             modifier = Modifier.height(38.dp)
@@ -811,6 +833,148 @@ fun ProfileScreen(
             }
         }
 
+        if (isProfileRequestRole) {
+            item {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    backgroundColor = MidnightSurface
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                stringResource(R.string.profile_change_my_requests),
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            GlassPill(
+                                text = myProfileChangeRequests.size.toString(),
+                                color = CyanAccent,
+                                bgColor = CyanAccent.copy(alpha = 0.12f)
+                            )
+                        }
+                        if (isProfileChangeLoading && myProfileChangeRequests.isEmpty()) {
+                            CircularProgressIndicator(color = CyanAccent)
+                        } else if (myProfileChangeRequests.isEmpty()) {
+                            Text(
+                                stringResource(R.string.profile_change_no_requests),
+                                color = TextMuted
+                            )
+                        } else {
+                            myProfileChangeRequests.take(5).forEach { request ->
+                                val statusLabel = when (request.status) {
+                                    "PENDING_TEACHER" -> stringResource(R.string.profile_change_status_pending_teacher)
+                                    "PENDING_ADMIN" -> stringResource(R.string.profile_change_status_pending_admin)
+                                    "APPLYING" -> stringResource(R.string.profile_change_status_applying)
+                                    "APPLIED" -> stringResource(R.string.profile_change_status_applied)
+                                    "REJECTED" -> stringResource(R.string.profile_change_status_rejected)
+                                    else -> request.status
+                                }
+                                val statusColor = when (request.status) {
+                                    "APPLIED" -> EmeraldGreen
+                                    "REJECTED" -> RubyRed
+                                    else -> WarmAmber
+                                }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (request.requestType == "ACADEMIC_TRANSFER")
+                                                stringResource(R.string.profile_change_request_transfer)
+                                            else stringResource(R.string.profile_change_request_personal),
+                                            color = TextSecondary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        GlassPill(
+                                            text = statusLabel,
+                                            color = statusColor,
+                                            bgColor = statusColor.copy(alpha = 0.14f)
+                                        )
+                                    }
+                                    Text(request.reason, color = TextMuted)
+                                    request.approvals.forEach { approval ->
+                                        Text(
+                                            text = approval.stage + " • " + approval.decision +
+                                                (approval.approverName.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""),
+                                            color = TextMuted,
+                                            fontSize = tanweerTextSize(10f)
+                                        )
+                                    }
+                                    if (!request.finalNote.isNullOrBlank()) {
+                                        Text(request.finalNote.orEmpty(), color = statusColor)
+                                    }
+                                }
+                                if (request.id != myProfileChangeRequests.take(5).lastOrNull()?.id) {
+                                    HorizontalDivider(color = GlassBorderSubtle)
+                                }
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                viewModel.loadMyProfileChangeRequests()
+                                editFullName = currentUser?.fullName.orEmpty()
+                                editGradeId = currentUser?.gradeId ?: 11
+                                editSectionId = currentUser?.sectionId ?: "A"
+                                editRequestReason = ""
+                                editErrorMessage = null
+                                isEditProfileDialogOpen = true
+                            }
+                        ) {
+                            Text(stringResource(R.string.profile_change_submit))
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                backgroundColor = GlassSurface
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.BugReport,
+                            contentDescription = null,
+                            tint = WarmAmber,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                stringResource(R.string.bug_report_entry_title),
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                stringResource(R.string.bug_report_entry_body),
+                                color = TextSecondary,
+                                fontSize = tanweerTextSize(11f)
+                            )
+                        }
+                    }
+                    GlassButton(
+                        text = stringResource(R.string.bug_report_title),
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { viewModel.setSubScreen(SubScreen.BUG_REPORT) }
+                    )
+                }
+            }
+        }
+
         // Logout
         item {
             GlassOutlinedButton(
@@ -904,6 +1068,89 @@ fun ProfileScreen(
                         }
                     }
 
+                    if (isProfileRequestRole) {
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            backgroundColor = GlassSurfaceLight
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    stringResource(R.string.profile_change_proposed_values),
+                                    color = WarmAmber,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                OutlinedButton(
+                                    onClick = { showGradeSelector = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        stringResource(R.string.profile_change_grade) + ": " +
+                                            SchoolHierarchy.getGradeName(editGradeId)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showGradeSelector,
+                                    onDismissRequest = { showGradeSelector = false }
+                                ) {
+                                    SchoolHierarchy.grades.forEach { grade ->
+                                        DropdownMenuItem(
+                                            text = { Text(SchoolHierarchy.getGradeName(grade.id)) },
+                                            onClick = {
+                                                editGradeId = grade.id
+                                                showGradeSelector = false
+                                            }
+                                        )
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { showSectionSelector = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        stringResource(R.string.profile_change_section) + ": " +
+                                            SchoolHierarchy.getSectionArabicName(editSectionId)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showSectionSelector,
+                                    onDismissRequest = { showSectionSelector = false }
+                                ) {
+                                    selectedGradeInfo.allowedSections.forEach { section ->
+                                        DropdownMenuItem(
+                                            text = { Text(SchoolHierarchy.getSectionArabicName(section)) },
+                                            onClick = {
+                                                editSectionId = section
+                                                showSectionSelector = false
+                                            }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    stringResource(R.string.profile_change_reason),
+                                    color = TextSecondary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                OutlinedTextField(
+                                    value = editRequestReason,
+                                    onValueChange = { if (it.length <= 500) editRequestReason = it },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    placeholder = { Text(stringResource(R.string.profile_change_reason_hint)) },
+                                    minLines = 2,
+                                    supportingText = {
+                                        Text(editRequestReason.length.toString() + "/500")
+                                    }
+                                )
+                                Text(
+                                    stringResource(R.string.profile_change_teacher_review),
+                                    color = TextMuted,
+                                    fontSize = tanweerTextSize(11f)
+                                )
+                            }
+                        }
+                    } else {
                     // Academic Affiliation Card (Locked - requires admin approval)
                     GlassCard(
                         modifier = Modifier.fillMaxWidth(),
@@ -960,6 +1207,8 @@ fun ProfileScreen(
                         }
                     }
 
+                    }
+
                     AnimatedVisibility(visible = editErrorMessage != null) {
                         Text(
                             text = editErrorMessage ?: "",
@@ -972,31 +1221,71 @@ fun ProfileScreen(
             },
             confirmButton = {
                 GlassButton(
-                    text = if (isSavingProfile) "جاري الحفظ..." else "حفظ التعديلات",
-                    enabled = !isSavingProfile,
+                    text = if (isSavingProfile) "جاري الحفظ..." else if (isProfileRequestRole)
+                        stringResource(R.string.profile_change_submit) else "حفظ الاسم",
+                    enabled = !isSavingProfile && (!isProfileRequestRole || editRequestReason.trim().length >= 10),
                     onClick = {
-                        val nameVal = ArabicNameValidator.validate(editFullName)
-                        if (!nameVal.isValid) {
-                            editErrorMessage = nameVal.errorMessage
-                            return@GlassButton
+                        val currentName = currentUser?.fullName.orEmpty()
+                        val proposedName = editFullName.trim()
+                        val nameChanged = proposedName != currentName
+                        if (nameChanged) {
+                            val nameVal = ArabicNameValidator.validate(proposedName)
+                            if (!nameVal.isValid) {
+                                editErrorMessage = nameVal.errorMessage
+                                return@GlassButton
+                            }
                         }
 
-                        isSavingProfile = true
-                        editErrorMessage = null
-                        viewModel.updateProfile(
-                            fullName = editFullName.trim(),
-                            gradeId = null,
-                            sectionId = null,
-                            onSuccess = {
-                                isSavingProfile = false
-                                isEditProfileDialogOpen = false
-                                Toast.makeText(context, "تم حفظ وتحديث الاسم بنجاح ✨", Toast.LENGTH_SHORT).show()
-                            },
-                            onError = { err ->
-                                isSavingProfile = false
-                                editErrorMessage = err
+                        if (isProfileRequestRole) {
+                            val academicChanged =
+                                editGradeId != (currentUser?.gradeId ?: editGradeId) ||
+                                    editSectionId != (currentUser?.sectionId ?: editSectionId)
+                            if (!nameChanged && !academicChanged) {
+                                editErrorMessage = context.getString(R.string.profile_change_no_requests)
+                                return@GlassButton
                             }
-                        )
+                            if (editRequestReason.trim().length < 10) {
+                                editErrorMessage = context.getString(R.string.profile_change_reason_required)
+                                return@GlassButton
+                            }
+
+                            isSavingProfile = true
+                            editErrorMessage = null
+                            viewModel.submitProfileChangeRequest(
+                                ProfileChangeRequestBody(
+                                    fullName = proposedName.takeIf { nameChanged },
+                                    gradeId = editGradeId.takeIf { academicChanged },
+                                    sectionId = editSectionId.takeIf { academicChanged },
+                                    reason = editRequestReason.trim()
+                                )
+                            ) { success, message ->
+                                isSavingProfile = false
+                                if (success) {
+                                    isEditProfileDialogOpen = false
+                                    editRequestReason = ""
+                                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                } else {
+                                    editErrorMessage = message
+                                }
+                            }
+                        } else {
+                            isSavingProfile = true
+                            editErrorMessage = null
+                            viewModel.updateProfile(
+                                fullName = proposedName,
+                                gradeId = null,
+                                sectionId = null,
+                                onSuccess = {
+                                    isSavingProfile = false
+                                    isEditProfileDialogOpen = false
+                                    Toast.makeText(context, "تم حفظ وتحديث الاسم بنجاح ✨", Toast.LENGTH_SHORT).show()
+                                },
+                                onError = { err ->
+                                    isSavingProfile = false
+                                    editErrorMessage = err
+                                }
+                            )
+                        }
                     }
                 )
             },

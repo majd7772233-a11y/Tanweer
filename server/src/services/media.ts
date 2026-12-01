@@ -369,8 +369,8 @@ export async function handleGetMedia(mediaId: string, request: Request, env: Env
 
   // 2. Check if the media blob exists
   const row = await env.DB.prepare(
-    `SELECT mime_type, data FROM media_blobs WHERE id = ? LIMIT 1`
-  ).bind(cleanId).first<{ mime_type: string; data: ArrayBuffer | number[] | Uint8Array }>();
+    `SELECT mime_type, data, uploaded_by FROM media_blobs WHERE id = ? LIMIT 1`
+  ).bind(cleanId).first<{ mime_type: string; data: ArrayBuffer | number[] | Uint8Array; uploaded_by: string | null }>();
 
   if (!row || !row.data) {
     return errorResponse('NOT_FOUND', 'الصورة غير موجودة', 404);
@@ -379,8 +379,15 @@ export async function handleGetMedia(mediaId: string, request: Request, env: Env
   // 3. Enforce Content Linkage & Group Membership Verification
   const userRole = normalizeRole(user.role);
   const isPrivileged = userRole === Role.ADMIN || userRole === Role.SYSTEM_OWNER;
+  let canReadOwnBugAttachment = false;
+  if (!isPrivileged && row.uploaded_by === user.userId) {
+    const attachment = await env.DB.prepare(
+      'SELECT 1 FROM bug_report_attachments a JOIN bug_reports r ON r.id = a.report_id WHERE a.media_id = ? AND a.uploaded_by = ? AND r.reporter_id = ? LIMIT 1'
+    ).bind(cleanId, user.userId, user.userId).first();
+    canReadOwnBugAttachment = !!attachment;
+  }
 
-  if (!isPrivileged) {
+  if (!isPrivileged && !canReadOwnBugAttachment) {
     let linkedGroupIds: Set<string>;
     try {
       linkedGroupIds = await getMediaLinkedGroupIds(cleanId, env.DB);

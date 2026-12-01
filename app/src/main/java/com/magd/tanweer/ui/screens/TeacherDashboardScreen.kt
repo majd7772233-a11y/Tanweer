@@ -176,6 +176,11 @@ fun TeacherDashboardScreen(
             }
         }
 
+        // Assigned profile-change requests are shown before teaching actions.
+        item {
+            ProfileChangeInboxSection(viewModel)
+        }
+
         // Action Buttons Row
         item {
             Row(

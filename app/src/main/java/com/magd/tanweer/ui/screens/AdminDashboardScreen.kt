@@ -202,6 +202,10 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
             }
         }
 
+        item {
+            ProfileChangeInboxSection(viewModel)
+        }
+
         val schoolTeachers = dashboardData?.teachers.orEmpty()
         val schoolModerators = dashboardData?.moderators.orEmpty()
         val schoolAdmins = dashboardData?.admins.orEmpty()

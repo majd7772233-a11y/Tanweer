@@ -432,6 +432,31 @@ interface TanweerApiService {
     @POST("api/v1/profile")
     suspend fun updateProfile(@Body req: UpdateProfileRequest): Response<ProfileResponse>
 
+    @POST("api/v1/profile-change-requests")
+    suspend fun submitProfileChangeRequest(
+        @Body req: com.magd.tanweer.data.model.ProfileChangeRequestBody
+    ): Response<com.magd.tanweer.data.model.ProfileChangeSubmitResponse>
+
+    @GET("api/v1/profile-change-requests/my")
+    suspend fun getMyProfileChangeRequests(): Response<com.magd.tanweer.data.model.ProfileChangeRequestsResponse>
+
+    @GET("api/v1/profile-change-requests/inbox")
+    suspend fun getProfileChangeInbox(): Response<com.magd.tanweer.data.model.ProfileChangeRequestsResponse>
+
+    @POST("api/v1/profile-change-requests/{id}/decision")
+    suspend fun decideProfileChangeRequest(
+        @Path("id") requestId: String,
+        @Body req: com.magd.tanweer.data.model.ProfileChangeDecisionRequest
+    ): Response<GenericResponse>
+
+    @POST("api/v1/bug-reports")
+    suspend fun createBugReport(
+        @Body req: com.magd.tanweer.data.model.CreateBugReportRequest
+    ): Response<com.magd.tanweer.data.model.BugReportSubmitResponse>
+
+    @GET("api/v1/bug-reports/my")
+    suspend fun getMyBugReports(): Response<com.magd.tanweer.data.model.BugReportsResponse>
+
     @POST("api/v1/me/recovery-code")
     suspend fun generateMyRecoveryCode(): Response<RecoveryCodeResponse>
 

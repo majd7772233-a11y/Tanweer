@@ -58,6 +58,7 @@ enum class SubScreen {
     ADMIN_DASHBOARD,
     COMMUNITY_DECISIONS,
     EVENTS,
+    BUG_REPORT,
     VERSION_CHECK,
     STORAGE_MANAGER,
     SIMULATIONS
@@ -833,6 +834,11 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         _communityDecisions.value = emptyList()
         _communityDecisionsSnapshotGroupId.value = null
         _myRoleRequests.value = emptyList()
+        _myProfileChangeRequests.value = emptyList()
+        _profileChangeInbox.value = emptyList()
+        _profileChangeRequestsError.value = null
+        _myBugReports.value = emptyList()
+        _bugReportsError.value = null
         _groupSyncScopeIds.value = emptyMap()
     }
 
@@ -1097,6 +1103,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             }
 
             SubScreen.ACADEMIC_HISTORY -> syncAcademicArchive(isRefresh = true)
+            SubScreen.BUG_REPORT -> Unit
 
             SubScreen.SEARCH -> {
                 syncSectionContents(groupId, isRefresh = true)
@@ -1281,6 +1288,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     groupsReturnDestination = null
                     _currentTab.value = returnDestination.currentTab
                     _subScreen.value = returnDestination.subScreen
+                }
+                SubScreen.BUG_REPORT -> {
+                    _subScreen.value = SubScreen.PROFILE
                 }
                 SubScreen.LIBRARY,
                 SubScreen.SCHEDULE,
@@ -2864,6 +2874,159 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
 
     private val _myRoleRequests = MutableStateFlow<List<RoleRequestItem>>(emptyList())
     val myRoleRequests: StateFlow<List<RoleRequestItem>> = _myRoleRequests.asStateFlow()
+    private val _myProfileChangeRequests = MutableStateFlow<List<ProfileChangeRequestItem>>(emptyList())
+    val myProfileChangeRequests: StateFlow<List<ProfileChangeRequestItem>> = _myProfileChangeRequests.asStateFlow()
+    private val _profileChangeInbox = MutableStateFlow<List<ProfileChangeRequestItem>>(emptyList())
+    val profileChangeInbox: StateFlow<List<ProfileChangeRequestItem>> = _profileChangeInbox.asStateFlow()
+    private val _isProfileChangeRequestsLoading = MutableStateFlow(false)
+    val isProfileChangeRequestsLoading: StateFlow<Boolean> = _isProfileChangeRequestsLoading.asStateFlow()
+    private val _profileChangeRequestsError = MutableStateFlow<String?>(null)
+    val profileChangeRequestsError: StateFlow<String?> = _profileChangeRequestsError.asStateFlow()
+    private val _isProfileChangeSubmitting = MutableStateFlow(false)
+    val isProfileChangeSubmitting: StateFlow<Boolean> = _isProfileChangeSubmitting.asStateFlow()
+
+    private val _myBugReports = MutableStateFlow<List<BugReportItem>>(emptyList())
+    val myBugReports: StateFlow<List<BugReportItem>> = _myBugReports.asStateFlow()
+    private val _isBugReportsLoading = MutableStateFlow(false)
+    val isBugReportsLoading: StateFlow<Boolean> = _isBugReportsLoading.asStateFlow()
+    private val _isBugReportSubmitting = MutableStateFlow(false)
+    val isBugReportSubmitting: StateFlow<Boolean> = _isBugReportSubmitting.asStateFlow()
+    private val _bugReportsError = MutableStateFlow<String?>(null)
+    val bugReportsError: StateFlow<String?> = _bugReportsError.asStateFlow()
+
+    fun loadMyProfileChangeRequests() {
+        val userId = currentUser.value?.id ?: return
+        viewModelScope.launch {
+            _isProfileChangeRequestsLoading.value = true
+            _profileChangeRequestsError.value = null
+            repository.getMyProfileChangeRequests()
+                .onSuccess { requests ->
+                    if (currentUser.value?.id == userId) _myProfileChangeRequests.value = requests
+                }
+                .onFailure { error ->
+                    if (currentUser.value?.id == userId) _profileChangeRequestsError.value =
+                        error.message ?: "???? ????? ????? ????? ????????"
+                }
+            _isProfileChangeRequestsLoading.value = false
+        }
+    }
+
+    fun loadProfileChangeInbox() {
+        val userId = currentUser.value?.id ?: return
+        viewModelScope.launch {
+            _isProfileChangeRequestsLoading.value = true
+            _profileChangeRequestsError.value = null
+            repository.getProfileChangeInbox()
+                .onSuccess { requests ->
+                    if (currentUser.value?.id == userId) _profileChangeInbox.value = requests
+                }
+                .onFailure { error ->
+                    if (currentUser.value?.id == userId) _profileChangeRequestsError.value =
+                        error.message ?: "???? ????? ????? ????????"
+                }
+            _isProfileChangeRequestsLoading.value = false
+        }
+    }
+
+    fun submitProfileChangeRequest(
+        request: ProfileChangeRequestBody,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (_isProfileChangeSubmitting.value) return
+        val userId = currentUser.value?.id ?: run {
+            onResult(false, "?? ???? ???? ???")
+            return
+        }
+        _isProfileChangeSubmitting.value = true
+        viewModelScope.launch {
+            repository.submitProfileChangeRequest(request)
+                .onSuccess { result ->
+                    if (currentUser.value?.id == userId) {
+                        loadMyProfileChangeRequests()
+                        onResult(
+                            true,
+                            if (result.status == "PENDING_TEACHER")
+                                "?? ????? ????? ??? ?????? ??????? ???????? ??????"
+                            else "?? ????? ????? ??? ????? ??????? ????????"
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    if (currentUser.value?.id == userId) onResult(false, error.message ?: "???? ????? ?????")
+                }
+            _isProfileChangeSubmitting.value = false
+        }
+    }
+
+    fun decideProfileChangeRequest(
+        requestId: String,
+        decision: String,
+        reason: String?,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val userId = currentUser.value?.id ?: run {
+            onResult(false, "?? ???? ???? ???")
+            return
+        }
+        viewModelScope.launch {
+            repository.decideProfileChangeRequest(requestId, decision, reason)
+                .onSuccess { message ->
+                    if (currentUser.value?.id == userId) {
+                        loadProfileChangeInbox()
+                        onResult(true, message)
+                    }
+                }
+                .onFailure { error ->
+                    if (currentUser.value?.id == userId) onResult(false, error.message ?: "???? ??? ??????")
+                }
+        }
+    }
+
+    fun loadMyBugReports() {
+        val userId = currentUser.value?.id ?: return
+        viewModelScope.launch {
+            _isBugReportsLoading.value = true
+            _bugReportsError.value = null
+            repository.getMyBugReports()
+                .onSuccess { reports ->
+                    if (currentUser.value?.id == userId) _myBugReports.value = reports
+                }
+                .onFailure { error ->
+                    if (currentUser.value?.id == userId) _bugReportsError.value =
+                        error.message ?: "???? ????? ?????? ???????"
+                }
+            _isBugReportsLoading.value = false
+        }
+    }
+
+    fun submitBugReport(
+        request: CreateBugReportRequest,
+        screenshot: java.io.File?,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (_isBugReportSubmitting.value) return
+        val userId = currentUser.value?.id ?: run {
+            onResult(false, "?? ???? ???? ???")
+            return
+        }
+        _isBugReportSubmitting.value = true
+        viewModelScope.launch {
+            repository.createBugReport(request, screenshot)
+                .onSuccess { response ->
+                    if (currentUser.value?.id == userId) {
+                        loadMyBugReports()
+                        onResult(true, response.message ?: "?? ?????? ?????")
+                    }
+                }
+                .onFailure { error ->
+                    if (currentUser.value?.id == userId) onResult(
+                        false,
+                        error.message ?: "???? ????? ???? ?????"
+                    )
+                }
+            _isBugReportSubmitting.value = false
+        }
+    }
 
     fun loadMyRoleRequests() {
         viewModelScope.launch {

@@ -673,9 +673,11 @@ describe('Owner Dashboard keyboard navigation semantics', () => {
     const nav = html.slice(navStart, navEnd + 6);
     const buttons = nav.match(/<button type="button" class="nav-item/g) || [];
 
-    expect(buttons).toHaveLength(17);
+    expect(buttons).toHaveLength(18);
     expect(nav).not.toContain('<div class="nav-item');
     expect(nav).toContain('data-tab="overview"');
+    expect(nav).toContain('data-tab="bug-reports"');
+    expect(nav).toContain('aria-controls="tab-bug-reports"');
     expect(nav).toContain('aria-controls="tab-overview"');
     expect(nav).toContain('aria-current="page"');
     expect(html).toContain('.nav-item:focus-visible');

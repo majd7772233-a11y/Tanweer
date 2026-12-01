@@ -1,9 +1,7 @@
 import { Env, UserContext } from '../env';
-import { validateArabicFullName, isValidGradeSection } from '../lib/validation';
+import { validateArabicFullName } from '../lib/validation';
 import { errorResponse, jsonResponse } from '../lib/response';
-import { getCurrentAcademicYearId } from '../lib/school';
 import { Role, normalizeRole, sanitizePublicRole } from '../lib/roles';
-import { Permission, hasPermission } from '../lib/permissions';
 
 export async function handleGetProfile(user: UserContext, env: Env): Promise<Response> {
   const contributions = await env.DB.prepare(
@@ -50,122 +48,56 @@ export async function handleGetProfile(user: UserContext, env: Env): Promise<Res
 }
 
 export async function handleUpdateProfile(user: UserContext, request: Request, env: Env): Promise<Response> {
-  const body = await request.json() as {
-    fullName?: string;
-    gradeId?: number;
-    sectionId?: string;
-  };
+  let body: { fullName?: unknown; gradeId?: unknown; sectionId?: unknown; [key: string]: unknown };
+  try {
+    body = await request.json() as typeof body;
+  } catch {
+    return errorResponse('INVALID_REQUEST_BODY', 'محتوى الطلب غير صالح أو غير مكتمل.');
+  }
 
-  const newFullName = body.fullName ? body.fullName.trim().replace(/\s+/g, ' ') : user.fullName;
-  const gradeChanged = body.gradeId !== undefined && body.gradeId !== user.gradeId;
-  const sectionChanged = body.sectionId !== undefined && body.sectionId.toUpperCase() !== user.sectionId;
-  if (normalizeRole(user.role) === Role.ADMIN && (gradeChanged || sectionChanged)) {
+  // Academic scope is never mutable through the legacy self-profile endpoint.
+  // Student/Moderator name changes must use the review workflow; Teacher/Admin name edits remain direct.
+  if (body.gradeId != null || body.sectionId != null) {
     return errorResponse(
-      'ADMIN_CLASS_ASSIGNMENT_NOT_ALLOWED',
-      'حساب مدير المدرسة مستقل عن الصفوف والشعب ولا يمكن إسناده إلى شعبة من هذا الملف.',
+      'PROFILE_CHANGE_REQUEST_REQUIRED',
+      'تغيير الصف أو الشعبة يتطلب إرسال طلب تعديل بيانات للمراجعة والاعتماد.',
       403
     );
   }
 
-  if (body.fullName) {
-    const valName = validateArabicFullName(newFullName);
-    if (!valName.isValid) {
-      return errorResponse('INVALID_NAME', valName.error || 'الاسم الثلاثي غير صالح');
+  const role = normalizeRole(user.role);
+  if (body.fullName !== undefined && body.fullName !== null &&
+      role !== Role.TEACHER && role !== Role.ADMIN) {
+    return errorResponse(
+      'PROFILE_CHANGE_REQUEST_REQUIRED',
+      'تعديل الاسم لهذا الحساب يتطلب تقديم طلب ومراجعته قبل الاعتماد.',
+      403
+    );
+  }
+
+  const newFullName = typeof body.fullName === 'string'
+    ? body.fullName.trim().replace(/\s+/g, ' ')
+    : user.fullName;
+
+  if (body.fullName !== undefined && body.fullName !== null) {
+    const validation = validateArabicFullName(newFullName);
+    if (!validation.isValid) {
+      return errorResponse('INVALID_NAME', validation.error || 'الاسم الثلاثي غير صالح.', 422);
     }
   }
 
-  // Academic transfer (Grade or Section change) must be authorized by School Admin / Supervisor
-  if (gradeChanged || sectionChanged) {
-    const canManageUsers = user.role === Role.ADMIN || 
-      user.role === Role.SYSTEM_OWNER || 
-      await hasPermission(user, Permission.MANAGE_USERS);
-
-    if (!canManageUsers) {
-      return errorResponse(
-        'FORBIDDEN_ACADEMIC_TRANSFER',
-        'تغيير الصف أو الشعبة يتطلب موافقة إدارة المدرسة أو اعتماد المشرف المخول'
-      );
-    }
-
-    const newGradeId = body.gradeId !== undefined ? body.gradeId : user.gradeId;
-    const newSectionId = body.sectionId ? body.sectionId.toUpperCase() : user.sectionId;
-
-    if (!isValidGradeSection(newGradeId, newSectionId)) {
-      return errorResponse('INVALID_SECTION', 'الشعبة غير متوافقة مع الصف المحدد');
-    }
-
-    const now = Date.now();
-    const classGroupId = `class_${newGradeId}_${newSectionId}`;
-    const oldClassGroupId = `class_${user.gradeId}_${user.sectionId}`;
-
-    const gradeNameMap: Record<number, string> = {
-      7: 'الصف السابع',
-      8: 'الصف الثامن',
-      9: 'الصف التاسع',
-      10: 'الأول الثانوي',
-      11: 'الثاني الثانوي',
-      12: 'الثالث الثانوي'
-    };
-    const groupName = `${gradeNameMap[newGradeId]} — شعبة (${newSectionId})`;
-    const academicYear = await getCurrentAcademicYearId(env.DB);
-
-    const targetGroupRole = (user.role === Role.TEACHER)
-      ? Role.TEACHER
-      : (user.role === Role.MODERATOR ? Role.MODERATOR : Role.STUDENT);
-
-    // Atomic batch update of user record and group memberships
-    const userUpdateStmts = [
-      env.DB.prepare(
-        `UPDATE users SET full_name = ?, grade_id = ?, section_id = ?, updated_at = ? WHERE id = ?`
-      ).bind(newFullName, newGradeId, newSectionId, now, user.userId),
-      env.DB.prepare(
-        `INSERT OR IGNORE INTO groups (id, name, type, description, academic_year_id, created_at)
-         VALUES (?, ?, 'CLASS', ?, ?, ?)`
-      ).bind(classGroupId, groupName, `المجموعة الدراسية الرسمية لـ ${groupName}`, academicYear, now),
-      env.DB.prepare(
-        `INSERT OR IGNORE INTO group_sections (group_id, grade_id, section_id)
-         VALUES (?, ?, ?)`
-      ).bind(classGroupId, newGradeId, newSectionId),
-      env.DB.prepare(
-        `DELETE FROM group_members
-         WHERE user_id = ?
-           AND (group_id = ? OR group_id IN (SELECT id FROM groups WHERE type = 'CLASS' AND id != ?))`
-      ).bind(user.userId, oldClassGroupId, classGroupId),
-      env.DB.prepare(
-        `INSERT OR IGNORE INTO group_members (group_id, user_id, role, status, joined_at)
-         VALUES (?, ?, ?, 'ACTIVE', ?)`
-      ).bind(classGroupId, user.userId, targetGroupRole, now)
-    ];
-
-    if (typeof env.DB.batch === 'function') {
-      await env.DB.batch(userUpdateStmts);
-    } else {
-      for (const stmt of userUpdateStmts) {
-        await stmt.run();
-      }
-    }
-
-    return jsonResponse({
-      success: true,
-      message: 'تم تحديث بيانات الحساب والانتقال الأكاديمي بنجاح',
-      user: {
-        id: user.userId,
-        fullName: newFullName,
-        phoneNumber: user.phoneNumber,
-        gradeId: newGradeId,
-        gradeName: gradeNameMap[newGradeId] || `الصف ${newGradeId}`,
-        sectionId: newSectionId,
-        role: sanitizePublicRole(user.role),
-        defaultGroupId: classGroupId,
-      },
-    });
-  }
-
-  // Self-update of name only
   const now = Date.now();
-  await env.DB.prepare(
-    `UPDATE users SET full_name = ?, updated_at = ? WHERE id = ?`
-  ).bind(newFullName, now, user.userId).run();
+  try {
+    const result = await env.DB.prepare(
+      'UPDATE users SET full_name = ?, updated_at = ? WHERE id = ?'
+    ).bind(newFullName, now, user.userId).run();
+    if (result.meta?.changes !== 1) {
+      return errorResponse('PROFILE_UPDATE_NOT_CONFIRMED', 'لم يتم تأكيد حفظ بيانات الملف الشخصي.', 409);
+    }
+  } catch (error) {
+    console.error('Failed to update personal profile:', error);
+    return errorResponse('PROFILE_UPDATE_FAILED', 'تعذر تحديث بيانات الملف الشخصي حالياً.', 503);
+  }
 
   const gradeNameMap: Record<number, string> = {
     7: 'الصف السابع',
@@ -178,20 +110,19 @@ export async function handleUpdateProfile(user: UserContext, request: Request, e
 
   return jsonResponse({
     success: true,
-    message: 'تم تحديث الاسم بنجاح',
+    message: 'تم تحديث الاسم بنجاح.',
     user: {
       id: user.userId,
       fullName: newFullName,
       phoneNumber: user.phoneNumber,
-      gradeId: normalizeRole(user.role) === Role.ADMIN ? null : user.gradeId,
-      gradeName: normalizeRole(user.role) === Role.ADMIN ? 'الإدارة المدرسية' : (gradeNameMap[user.gradeId] || `الصف ${user.gradeId}`),
-      sectionId: normalizeRole(user.role) === Role.ADMIN ? null : user.sectionId,
+      gradeId: role === Role.ADMIN ? null : user.gradeId,
+      gradeName: role === Role.ADMIN ? 'الإدارة المدرسية' : (gradeNameMap[user.gradeId] || 'الصف ' + user.gradeId),
+      sectionId: role === Role.ADMIN ? null : user.sectionId,
       role: sanitizePublicRole(user.role),
-      defaultGroupId: normalizeRole(user.role) === Role.ADMIN ? '' : `class_${user.gradeId}_${user.sectionId}`,
+      defaultGroupId: role === Role.ADMIN ? '' : 'class_' + user.gradeId + '_' + user.sectionId,
     },
   });
 }
-
 /**
  * Resolve the highest active school role for one account, across its global role and
  * all active group memberships. This mirrors the ranking used by the admin directory.
