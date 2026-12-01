@@ -1,7 +1,6 @@
 package com.magd.tanweer.ui.screens
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,7 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -68,7 +66,7 @@ private fun AssignmentTypePill(homework: HomeworkItem) {
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun WhatDidIMissScreen(
     viewModel: TanweerViewModel
@@ -148,9 +146,6 @@ fun WhatDidIMissScreen(
 
     val totalCatchupItems = missedLessons.size + missedHomeworks.size + upcomingHomeworks.size + missedExams.size + upcomingExams.size + missedEvents.size + upcomingEvents.size
 
-    BackHandler {
-        viewModel.navigateBack()
-    }
 
     LazyColumn(
         modifier = Modifier
@@ -231,57 +226,27 @@ fun WhatDidIMissScreen(
             }
         }
 
-        // Summary Statistics Row
+        // Summary Statistics Grid: two readable columns on phones.
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                StatPillCard(
-                    icon = "📝",
-                    count = missedLessons.size,
-                    label = "دروس موثقة",
-                    color = CyanAccent,
-                    modifier = Modifier.weight(1f),
-                    isSelected = selectedCategoryFilter == CatchupCategoryFilter.LESSONS,
-                    onClick = {
-                        selectedCategoryFilter = if (selectedCategoryFilter == CatchupCategoryFilter.LESSONS) CatchupCategoryFilter.ALL else CatchupCategoryFilter.LESSONS
-                    }
-                )
-                StatPillCard(
-                    icon = "📋",
-                    count = missedHomeworks.size,
-                    label = stringResource(R.string.homework_and_projects_label),
-                    color = WarmAmber,
-                    modifier = Modifier.weight(1f),
-                    isSelected = selectedCategoryFilter == CatchupCategoryFilter.HOMEWORK,
-                    onClick = {
-                        selectedCategoryFilter = if (selectedCategoryFilter == CatchupCategoryFilter.HOMEWORK) CatchupCategoryFilter.ALL else CatchupCategoryFilter.HOMEWORK
-                    }
-                )
-                StatPillCard(
-                    icon = "🔴",
-                    count = missedExams.size + upcomingExams.size,
-                    label = "اختبارات",
-                    color = RubyRed,
-                    modifier = Modifier.weight(1f),
-                    isSelected = selectedCategoryFilter == CatchupCategoryFilter.EXAMS,
-                    onClick = {
-                        selectedCategoryFilter = if (selectedCategoryFilter == CatchupCategoryFilter.EXAMS) CatchupCategoryFilter.ALL else CatchupCategoryFilter.EXAMS
-                    }
-                )
-                StatPillCard(
-                    icon = "🎪",
-                    count = missedEvents.size + upcomingEvents.size,
-                    label = "فعاليات",
-                    color = EmeraldGreen,
-                    modifier = Modifier.weight(1f),
-                    isSelected = selectedCategoryFilter == CatchupCategoryFilter.EVENTS,
-                    onClick = {
-                        selectedCategoryFilter = if (selectedCategoryFilter == CatchupCategoryFilter.EVENTS) CatchupCategoryFilter.ALL else CatchupCategoryFilter.EVENTS
-                    }
-                )
-            }
+            CatchupStatsGrid(
+                items = listOf(
+                    CatchupStatItem("LESSONS", "??", missedLessons.size, "???? ?????", CyanAccent,
+                        selectedCategoryFilter == CatchupCategoryFilter.LESSONS),
+                    CatchupStatItem("HOMEWORK", "??", missedHomeworks.size,
+                        stringResource(R.string.homework_and_projects_label), WarmAmber,
+                        selectedCategoryFilter == CatchupCategoryFilter.HOMEWORK),
+                    CatchupStatItem("EXAMS", "??", missedExams.size + upcomingExams.size,
+                        "????????", RubyRed, selectedCategoryFilter == CatchupCategoryFilter.EXAMS),
+                    CatchupStatItem("EVENTS", "??", missedEvents.size + upcomingEvents.size,
+                        "???????", EmeraldGreen, selectedCategoryFilter == CatchupCategoryFilter.EVENTS)
+                ),
+                onItemClick = { key ->
+                    val category = CatchupCategoryFilter.values().firstOrNull { it.name == key }
+                        ?: CatchupCategoryFilter.ALL
+                    selectedCategoryFilter =
+                        if (selectedCategoryFilter == category) CatchupCategoryFilter.ALL else category
+                }
+            )
         }
 
         if (totalCatchupItems == 0) {
@@ -351,22 +316,23 @@ fun WhatDidIMissScreen(
                     onClick = { activeTranscriptionContent = lesson }
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            GlassPill(
-                                text = lesson.subjectName,
-                                color = CyanAccent,
-                                bgColor = CyanGlow
-                            )
-                            Text(
-                                text = "📅 ${lesson.studyDate}",
-                                fontSize = tanweerTextSize(11f),
-                                color = TextMuted
-                            )
-                        }
+                        GlassMetadataBlock(
+                            badges = {
+                                GlassPill(
+                                    text = lesson.subjectName,
+                                    color = CyanAccent,
+                                    bgColor = CyanGlow
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    text = "📅 " + lesson.studyDate,
+                                    fontSize = tanweerTextSize(11f),
+                                    color = TextMuted,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = lesson.title,
@@ -433,43 +399,45 @@ fun WhatDidIMissScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                GlassPill(
-                                    text = hw.subjectName,
-                                    color = WarmAmber,
-                                    bgColor = WarmAmber.copy(alpha = 0.15f)
-                                )
-                                AssignmentTypePill(hw)
-                                val isDueInWindow = hw.dueDate in startDateStr..endDateStr
-                                val isAssignedInWindow = hw.studyDate in startDateStr..endDateStr
-                                if (isDueInWindow && !isAssignedInWindow) {
+                            GlassMetadataBlock(
+                                badges = {
                                     GlassPill(
-                                        text = "يستحق خلال الغياب ⚠️",
-                                        color = RubyRed,
-                                        bgColor = RubyRed.copy(alpha = 0.15f)
-                                    )
-                                } else if (isDueInWindow && isAssignedInWindow) {
-                                    GlassPill(
-                                        text = "كُلّف واستحق أثناء الغياب 📌",
+                                        text = hw.subjectName,
                                         color = WarmAmber,
                                         bgColor = WarmAmber.copy(alpha = 0.15f)
                                     )
-                                } else if (isAssignedInWindow) {
-                                    GlassPill(
-                                        text = "كُلّف خلال فترة الغياب 📝",
-                                        color = CyanAccent,
-                                        bgColor = CyanGlow
+                                    AssignmentTypePill(hw)
+                                    val isDueInWindow = hw.dueDate in startDateStr..endDateStr
+                                    val isAssignedInWindow = hw.studyDate in startDateStr..endDateStr
+                                    if (isDueInWindow && !isAssignedInWindow) {
+                                        GlassPill(
+                                            text = "يستحق خلال الغياب ⚠️",
+                                            color = RubyRed,
+                                            bgColor = RubyRed.copy(alpha = 0.15f)
+                                        )
+                                    } else if (isDueInWindow && isAssignedInWindow) {
+                                        GlassPill(
+                                            text = "كُلّف واستحق أثناء الغياب 📌",
+                                            color = WarmAmber,
+                                            bgColor = WarmAmber.copy(alpha = 0.15f)
+                                        )
+                                    } else if (isAssignedInWindow) {
+                                        GlassPill(
+                                            text = "كُلّف خلال فترة الغياب 📝",
+                                            color = CyanAccent,
+                                            bgColor = CyanGlow
+                                        )
+                                    }
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = "تاريخ الحصة: " + hw.studyDate,
+                                        fontSize = tanweerTextSize(11f),
+                                        color = TextMuted,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
-                                Text(
-                                    text = "تاريخ الحصة: ${hw.studyDate}",
-                                    fontSize = tanweerTextSize(11f),
-                                    color = TextMuted
-                                )
-                            }
+                            )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = hw.title,
@@ -571,27 +539,29 @@ fun WhatDidIMissScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                GlassPill(
-                                    text = hw.subjectName,
-                                    color = CyanAccent,
-                                    bgColor = CyanGlow
-                                )
-                                AssignmentTypePill(hw)
-                                GlassPill(
-                                    text = "قادم ⏳",
-                                    color = EmeraldGreen,
-                                    bgColor = EmeraldGreen.copy(alpha = 0.15f)
-                                )
-                                Text(
-                                    text = "تاريخ الحصة: ${hw.studyDate}",
-                                    fontSize = tanweerTextSize(11f),
-                                    color = TextMuted
-                                )
-                            }
+                            GlassMetadataBlock(
+                                badges = {
+                                    GlassPill(
+                                        text = hw.subjectName,
+                                        color = CyanAccent,
+                                        bgColor = CyanGlow
+                                    )
+                                    AssignmentTypePill(hw)
+                                    GlassPill(
+                                        text = "قادم ⏳",
+                                        color = EmeraldGreen,
+                                        bgColor = EmeraldGreen.copy(alpha = 0.15f)
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = "تاريخ الحصة: " + hw.studyDate,
+                                        fontSize = tanweerTextSize(11f),
+                                        color = TextMuted,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = hw.title,
@@ -689,23 +659,24 @@ fun WhatDidIMissScreen(
                         backgroundColor = GlassSurface
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                GlassPill(
-                                    text = exam.subjectName,
-                                    color = RubyRed,
-                                    bgColor = RubyRed.copy(alpha = 0.15f)
-                                )
-                                Text(
-                                    text = "📅 ${exam.examDate} (مضى)",
-                                    fontSize = tanweerTextSize(12f),
-                                    fontWeight = FontWeight.Bold,
-                                    color = RubyRed
-                                )
-                            }
+                            GlassMetadataBlock(
+                                badges = {
+                                    GlassPill(
+                                        text = exam.subjectName,
+                                        color = RubyRed,
+                                        bgColor = RubyRed.copy(alpha = 0.15f)
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = "📅 " + exam.examDate + " (مضى)",
+                                        fontSize = tanweerTextSize(12f),
+                                        fontWeight = FontWeight.Bold,
+                                        color = RubyRed,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = exam.title,
@@ -752,23 +723,24 @@ fun WhatDidIMissScreen(
                         backgroundColor = GlassSurface
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                GlassPill(
-                                    text = exam.subjectName,
-                                    color = WarmAmber,
-                                    bgColor = WarmAmber.copy(alpha = 0.15f)
-                                )
-                                Text(
-                                    text = "📅 موعده: ${exam.examDate}",
-                                    fontSize = tanweerTextSize(12f),
-                                    fontWeight = FontWeight.Bold,
-                                    color = WarmAmber
-                                )
-                            }
+                            GlassMetadataBlock(
+                                badges = {
+                                    GlassPill(
+                                        text = exam.subjectName,
+                                        color = WarmAmber,
+                                        bgColor = WarmAmber.copy(alpha = 0.15f)
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = "📅 موعده: " + exam.examDate,
+                                        fontSize = tanweerTextSize(12f),
+                                        fontWeight = FontWeight.Bold,
+                                        color = WarmAmber,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = exam.title,
@@ -820,22 +792,23 @@ fun WhatDidIMissScreen(
                         backgroundColor = GlassSurface
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                GlassPill(
-                                    text = localizedEventCategoryLabel(event.category),
-                                    color = EmeraldGreen,
-                                    bgColor = EmeraldGreen.copy(alpha = 0.15f)
-                                )
-                                Text(
-                                    text = "📅 ${event.eventDate} ${event.timeStr ?: ""}".trim(),
-                                    fontSize = tanweerTextSize(11f),
-                                    color = TextMuted
-                                )
-                            }
+                            GlassMetadataBlock(
+                                badges = {
+                                    GlassPill(
+                                        text = localizedEventCategoryLabel(event.category),
+                                        color = EmeraldGreen,
+                                        bgColor = EmeraldGreen.copy(alpha = 0.15f)
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = ("📅 " + event.eventDate + " " + (event.timeStr ?: "")).trim(),
+                                        fontSize = tanweerTextSize(11f),
+                                        color = TextMuted,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = event.title,
@@ -877,22 +850,23 @@ fun WhatDidIMissScreen(
                         backgroundColor = GlassSurface
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                GlassPill(
-                                    text = localizedEventCategoryLabel(event.category),
-                                    color = CyanAccent,
-                                    bgColor = CyanGlow
-                                )
-                                Text(
-                                    text = "📅 ${event.eventDate} ${event.timeStr ?: ""}".trim(),
-                                    fontSize = tanweerTextSize(11f),
-                                    color = TextMuted
-                                )
-                            }
+                            GlassMetadataBlock(
+                                badges = {
+                                    GlassPill(
+                                        text = localizedEventCategoryLabel(event.category),
+                                        color = CyanAccent,
+                                        bgColor = CyanGlow
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = ("📅 " + event.eventDate + " " + (event.timeStr ?: "")).trim(),
+                                        fontSize = tanweerTextSize(11f),
+                                        color = TextMuted,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = event.title,
@@ -932,47 +906,5 @@ fun WhatDidIMissScreen(
             content = content,
             onDismiss = { activeTranscriptionContent = null }
         )
-    }
-}
-
-@Composable
-private fun StatPillCard(
-    icon: String,
-    count: Int,
-    label: String,
-    color: Color,
-    modifier: Modifier = Modifier,
-    isSelected: Boolean = false,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (isSelected) color.copy(alpha = 0.25f) else GlassSurface)
-            .border(
-                1.dp,
-                if (isSelected) color else GlassBorderSubtle,
-                RoundedCornerShape(14.dp)
-            )
-            .clickable { onClick() }
-            .padding(vertical = 10.dp, horizontal = 6.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(text = icon, fontSize = tanweerTextSize(18f))
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "$count",
-                fontSize = tanweerTextSize(16f),
-                fontWeight = FontWeight.Bold,
-                color = if (isSelected) color else TextPrimary
-            )
-            Text(
-                text = label,
-                fontSize = tanweerTextSize(10f),
-                color = if (isSelected) color else TextSecondary,
-                maxLines = 1
-            )
-        }
     }
 }

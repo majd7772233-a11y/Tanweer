@@ -1,7 +1,6 @@
 package com.magd.tanweer.ui.screens
 
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,7 +14,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -63,9 +61,6 @@ fun EventsScreen(
     val initialEventDateFromVm by viewModel.initialEventDate.collectAsStateWithLifecycle()
     var isLocalAddDialog by rememberSaveable { mutableStateOf(false) }
     val showAddDialog = isLocalAddDialog || isAddEventModalOpenFromVm
-    BackHandler(enabled = !showAddDialog) {
-        viewModel.navigateBack()
-    }
     var selectedEvent by remember { mutableStateOf<SchoolEventItem?>(null) }
     var editingEvent by remember { mutableStateOf<SchoolEventItem?>(null) }
     var deletingEvent by remember { mutableStateOf<SchoolEventItem?>(null) }
@@ -125,34 +120,18 @@ fun EventsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { viewModel.setSubScreen(SubScreen.NONE) },
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(GlassSurface)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "رجوع",
-                                tint = CyanAccent
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "الفعاليات والأنشطة المدرسية 🎪",
-                                fontSize = tanweerTextSize(18f),
-                                fontWeight = FontWeight.Black,
-                                color = CyanAccent
-                            )
-                            Text(
-                                text = "المسابقات، المناسبات، الإجازات وورش العمل",
-                                fontSize = tanweerTextSize(11f),
-                                color = TextSecondary
-                            )
-                        }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "الفعاليات والأنشطة المدرسية 🎪",
+                            fontSize = tanweerTextSize(18f),
+                            fontWeight = FontWeight.Black,
+                            color = CyanAccent
+                        )
+                        Text(
+                            text = "المسابقات، المناسبات، الإجازات وورش العمل",
+                            fontSize = tanweerTextSize(11f),
+                            color = TextSecondary
+                        )
                     }
 
                     GlassButton(
@@ -278,12 +257,12 @@ fun EventsScreen(
                         backgroundColor = GlassSurface
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -298,26 +277,32 @@ fun EventsScreen(
                                         },
                                         fontSize = tanweerTextSize(20f)
                                     )
-                                    Column {
-                                        Text(
-                                            text = event.title,
-                                            fontSize = tanweerTextSize(15f),
-                                            fontWeight = FontWeight.Bold,
-                                            color = TextPrimary
+                                    Text(
+                                        text = event.title,
+                                        fontSize = tanweerTextSize(15f),
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                GlassMetadataBlock(
+                                    badges = {
+                                        GlassPill(
+                                            text = if (isToday) "اليوم! 🔥" else localizedEventCategoryLabel(event.category),
+                                            color = if (isToday) EmeraldGreen else PurpleAccent,
+                                            bgColor = if (isToday) EmeraldGreen.copy(alpha = 0.15f) else PurpleAccent.copy(alpha = 0.15f)
                                         )
+                                    },
+                                    supportingContent = {
                                         Text(
-                                            text = "التاريخ: ${event.eventDate} ${event.timeStr?.let { "• $it" } ?: ""}",
+                                            text = "التاريخ: " + event.eventDate +
+                                                (event.timeStr?.let { " • " + it } ?: ""),
                                             fontSize = tanweerTextSize(12f),
                                             color = if (isToday) EmeraldGreen else CyanAccent,
-                                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal
+                                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                                            modifier = Modifier.fillMaxWidth()
                                         )
                                     }
-                                }
-
-                                GlassPill(
-                                    text = if (isToday) "اليوم! 🔥" else localizedEventCategoryLabel(event.category),
-                                    color = if (isToday) EmeraldGreen else PurpleAccent,
-                                    bgColor = if (isToday) EmeraldGreen.copy(alpha = 0.15f) else PurpleAccent.copy(alpha = 0.15f)
                                 )
                             }
 

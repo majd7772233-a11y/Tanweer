@@ -400,4 +400,6 @@
     <string name="issue_delete_retry">Retry delete</string>
     <string name="issue_saved_locally_only">Saved locally only.</string>
     <string name="issue_syncing_status">Syncing this question.</string>
+    <string name="academic_archive_scope_close">Close archive scope description</string>
+    <string name="academic_archive_scope_about">About this view</string>
 </resources>

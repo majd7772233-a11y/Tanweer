@@ -468,13 +468,23 @@ fun SearchScreen(
                         backgroundColor = GlassSurface
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                GlassPill(text = content.subjectName, color = CyanAccent, bgColor = CyanGlow)
-                                Text(text = "التاريخ: ${content.studyDate}", fontSize = tanweerTextSize(11f), color = TextMuted)
-                            }
+                            GlassMetadataBlock(
+                                badges = {
+                                    GlassPill(
+                                        text = content.subjectName,
+                                        color = CyanAccent,
+                                        bgColor = CyanGlow
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = "التاريخ: " + content.studyDate,
+                                        fontSize = tanweerTextSize(11f),
+                                        color = TextMuted,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(text = content.title, fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = TextPrimary)
                             if (!content.description.isNullOrBlank()) {
@@ -502,24 +512,33 @@ fun SearchScreen(
                         backgroundColor = GlassSurface
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                GlassPill(text = hw.subjectName, color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.15f))
-                                GlassPill(
-                                    text = if (hw.isCompleted) "مكتمل ✓" else "قيد الإنجاز ⏳",
-                                    color = if (hw.isCompleted) EmeraldGreen else WarmAmber,
-                                    bgColor = if (hw.isCompleted) EmeraldGreen.copy(alpha = 0.15f) else WarmAmber.copy(alpha = 0.15f)
-                                )
-                            }
+                            GlassMetadataBlock(
+                                badges = {
+                                    GlassPill(
+                                        text = hw.subjectName,
+                                        color = WarmAmber,
+                                        bgColor = WarmAmber.copy(alpha = 0.15f)
+                                    )
+                                    GlassPill(
+                                        text = if (hw.isCompleted) "مكتمل ✓" else "قيد الإنجاز ⏳",
+                                        color = if (hw.isCompleted) EmeraldGreen else WarmAmber,
+                                        bgColor = if (hw.isCompleted) EmeraldGreen.copy(alpha = 0.15f) else WarmAmber.copy(alpha = 0.15f)
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = "تاريخ الاستحقاق: " + hw.dueDate,
+                                        fontSize = tanweerTextSize(11f),
+                                        color = TextMuted,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(text = hw.title, fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = TextPrimary)
                             if (!hw.details.isNullOrBlank()) {
                                 Text(text = hw.details, fontSize = tanweerTextSize(12f), color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
-                            Text(text = "تاريخ الاستحقاق: ${hw.dueDate}", fontSize = tanweerTextSize(11f), color = TextMuted)
                         }
                     }
                 }
@@ -538,14 +557,24 @@ fun SearchScreen(
                         backgroundColor = GlassSurface
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                GlassPill(text = exam.subjectName, color = RubyRed, bgColor = RubyRed.copy(alpha = 0.15f))
-                                Text(text = "موعد: ${exam.examDate}", fontSize = tanweerTextSize(11f), color = WarmAmber, fontWeight = FontWeight.Bold)
-                            }
+                            GlassMetadataBlock(
+                                badges = {
+                                    GlassPill(
+                                        text = exam.subjectName,
+                                        color = RubyRed,
+                                        bgColor = RubyRed.copy(alpha = 0.15f)
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = "موعد: " + exam.examDate,
+                                        fontSize = tanweerTextSize(11f),
+                                        color = WarmAmber,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(text = exam.title, fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = TextPrimary)
                             if (!exam.requiredChapters.isNullOrBlank()) {
@@ -569,14 +598,23 @@ fun SearchScreen(
                         backgroundColor = GlassSurface
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                GlassPill(text = localizedEventCategoryLabel(event.category), color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.15f))
-                                Text(text = event.eventDate, fontSize = tanweerTextSize(11f), color = TextMuted)
-                            }
+                            GlassMetadataBlock(
+                                badges = {
+                                    GlassPill(
+                                        text = localizedEventCategoryLabel(event.category),
+                                        color = EmeraldGreen,
+                                        bgColor = EmeraldGreen.copy(alpha = 0.15f)
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = event.eventDate,
+                                        fontSize = tanweerTextSize(11f),
+                                        color = TextMuted,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(text = event.title, fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = TextPrimary)
                             if (!event.location.isNullOrBlank()) {

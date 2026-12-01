@@ -3,7 +3,6 @@ package com.magd.tanweer.ui.screens
 import com.magd.tanweer.util.AcademicAttachmentPolicy
 import com.magd.tanweer.ui.components.AcademicAttachmentStrip
 import com.magd.tanweer.data.remote.NetworkModule
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,6 +34,7 @@ import com.magd.tanweer.ui.SubScreen
 import com.magd.tanweer.ui.TanweerViewModel
 import com.magd.tanweer.ui.components.AcademicArchiveScopeInfo
 import com.magd.tanweer.ui.components.GlassCard
+import com.magd.tanweer.ui.components.GlassMetadataBlock
 import com.magd.tanweer.ui.components.GlassPill
 import com.magd.tanweer.ui.components.PendingSyncEmptyState
 import com.magd.tanweer.ui.components.hasAuthoritativeSnapshot
@@ -48,9 +47,6 @@ import com.magd.tanweer.util.AcademicYearManager
 fun AcademicHistoryScreen(
     viewModel: TanweerViewModel
 ) {
-    BackHandler {
-        viewModel.navigateBack()
-    }
 
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val archiveSyncState by viewModel.academicArchiveSyncState.collectAsStateWithLifecycle()
@@ -194,20 +190,6 @@ fun AcademicHistoryScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(
-                onClick = { viewModel.setSubScreen(SubScreen.NONE) },
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(GlassSurface)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "رجوع",
-                    tint = CyanAccent
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "الأرشيف الأكاديمي 🏛️",
@@ -564,25 +546,34 @@ fun AcademicHistoryScreen(
                             backgroundColor = GlassSurface,
                             onClick = { previewContent = lesson }
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "${lesson.subjectIcon} ${lesson.subjectName}: ${lesson.title}",
-                                        fontSize = tanweerTextSize(13f),
-                                        fontWeight = FontWeight.Bold,
-                                        color = TextPrimary
-                                    )
-                                    Text(
-                                        text = "تاريخ الحصة: ${lesson.studyDate} • ${lesson.viewsCount} مشاهدة (انقر للمعاينة 👁️)",
-                                        fontSize = tanweerTextSize(11f),
-                                        color = TextSecondary
-                                    )
-                                }
-                                GlassPill(text = "موثق بواسطةك", color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.12f))
+                                Text(
+                                    text = lesson.subjectIcon + " " + lesson.subjectName + ": " + lesson.title,
+                                    fontSize = tanweerTextSize(13f),
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                GlassMetadataBlock(
+                                    badges = {
+                                        GlassPill(
+                                            text = "موثق بواسطةك",
+                                            color = EmeraldGreen,
+                                            bgColor = EmeraldGreen.copy(alpha = 0.12f)
+                                        )
+                                    },
+                                    supportingContent = {
+                                        Text(
+                                            text = "تاريخ الحصة: " + lesson.studyDate + " • " +
+                                                lesson.viewsCount + " مشاهدة (انقر للمعاينة 👁️)",
+                                            fontSize = tanweerTextSize(11f),
+                                            color = TextSecondary,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                )
                             }
                         }
                     }
@@ -617,25 +608,33 @@ fun AcademicHistoryScreen(
                             backgroundColor = GlassSurface,
                             onClick = { previewHomework = hw }
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "📝 واجب ${hw.subjectName}: ${hw.title}",
-                                        fontSize = tanweerTextSize(13f),
-                                        fontWeight = FontWeight.Bold,
-                                        color = TextPrimary
-                                    )
-                                    Text(
-                                        text = "تاريخ التسليم: ${hw.dueDate} (انقر للتفاصيل 👁️)",
-                                        fontSize = tanweerTextSize(11f),
-                                        color = TextSecondary
-                                    )
-                                }
-                                GlassPill(text = "مكتمل ✓", color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.15f))
+                                Text(
+                                    text = "📝 واجب " + hw.subjectName + ": " + hw.title,
+                                    fontSize = tanweerTextSize(13f),
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                GlassMetadataBlock(
+                                    badges = {
+                                        GlassPill(
+                                            text = "مكتمل ✓",
+                                            color = EmeraldGreen,
+                                            bgColor = EmeraldGreen.copy(alpha = 0.15f)
+                                        )
+                                    },
+                                    supportingContent = {
+                                        Text(
+                                            text = "تاريخ التسليم: " + hw.dueDate + " (انقر للتفاصيل 👁️)",
+                                            fontSize = tanweerTextSize(11f),
+                                            color = TextSecondary,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                )
                             }
                         }
                     }
@@ -942,15 +941,24 @@ fun AcademicHomeworkPreviewDialog(
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("📅 تاريخ التسليم: ${homework.dueDate}", fontSize = tanweerTextSize(12f), color = TextSecondary)
-                    val isOfficialHw = homework.taskType == "OFFICIAL" || homework.taskType == "HOMEWORK"
-                    GlassPill(
-                        text = if (isOfficialHw) "واجب رسمي معتمد ⭐" else "واجب تشاركي",
-                        color = if (isOfficialHw) WarmAmber else CyanAccent,
-                        bgColor = (if (isOfficialHw) WarmAmber else CyanAccent).copy(alpha = 0.15f)
-                    )
-                }
+                GlassMetadataBlock(
+                    badges = {
+                        val isOfficialHw = homework.taskType == "OFFICIAL" || homework.taskType == "HOMEWORK"
+                        GlassPill(
+                            text = if (isOfficialHw) "واجب رسمي معتمد ⭐" else "واجب تشاركي",
+                            color = if (isOfficialHw) WarmAmber else CyanAccent,
+                            bgColor = (if (isOfficialHw) WarmAmber else CyanAccent).copy(alpha = 0.15f)
+                        )
+                    },
+                    supportingContent = {
+                        Text(
+                            text = "📅 تاريخ التسليم: " + homework.dueDate,
+                            fontSize = tanweerTextSize(12f),
+                            color = TextSecondary,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                )
 
                 Box(
                     modifier = Modifier
@@ -1009,14 +1017,23 @@ fun AcademicExamPreviewDialog(
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("📅 موعد الاختبار: ${exam.examDate}", fontSize = tanweerTextSize(12f), color = TextSecondary)
-                    GlassPill(
-                        text = examTypeAr,
-                        color = RubyRed,
-                        bgColor = RubyRed.copy(alpha = 0.15f)
-                    )
-                }
+                GlassMetadataBlock(
+                    badges = {
+                        GlassPill(
+                            text = examTypeAr,
+                            color = RubyRed,
+                            bgColor = RubyRed.copy(alpha = 0.15f)
+                        )
+                    },
+                    supportingContent = {
+                        Text(
+                            text = "📅 موعد الاختبار: " + exam.examDate,
+                            fontSize = tanweerTextSize(12f),
+                            color = TextSecondary,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                )
 
                 Box(
                     modifier = Modifier

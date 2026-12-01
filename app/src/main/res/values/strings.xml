@@ -410,4 +410,6 @@
     <string name="issue_delete_retry">&#x625;&#x639;&#x627;&#x62F;&#x629;&#x20;&#x645;&#x62D;&#x627;&#x648;&#x644;&#x629;&#x20;&#x627;&#x644;&#x62D;&#x630;&#x641;</string>
     <string name="issue_saved_locally_only">&#x645;&#x62D;&#x641;&#x648;&#x638;&#x20;&#x645;&#x62D;&#x644;&#x64A;&#x627;&#x64B;&#x20;&#x641;&#x642;&#x637;&#x2E;</string>
     <string name="issue_syncing_status">&#x62C;&#x627;&#x631;&#x64D;&#x20;&#x645;&#x632;&#x627;&#x645;&#x646;&#x629;&#x20;&#x627;&#x644;&#x627;&#x633;&#x62A;&#x641;&#x633;&#x627;&#x631;&#x2E;</string>
+    <string name="academic_archive_scope_close">إغلاق شرح نطاق الأرشيف</string>
+    <string name="academic_archive_scope_about">حول نطاق العرض</string>
 </resources>

@@ -846,7 +846,8 @@ fun CanvasTimetableCell(
                         fontSize = tanweerTextSize(11f),
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
-                        maxLines = 1,
+                        maxLines = 2,
+                        softWrap = true,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center
                     )
@@ -1077,7 +1078,8 @@ fun SubjectPickerSheet(
                                         fontSize = tanweerTextSize(12f),
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         color = if (isSelected) color else TextPrimary,
-                                        maxLines = 1,
+                                        maxLines = 2,
+                                        softWrap = true,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -1230,7 +1232,8 @@ fun ScheduleProposalDialog(
                                     fontSize = tanweerTextSize(10f),
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                     color = if (isSelected) CyanAccent else TextPrimary,
-                                    maxLines = 1,
+                                    maxLines = 2,
+                                    softWrap = true,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }

@@ -1,9 +1,9 @@
 package com.magd.tanweer.ui.screens
 
 import com.magd.tanweer.util.AcademicAttachmentPolicy
+import com.magd.tanweer.util.ClassKnowledgeBasePresentationPolicy
 import com.magd.tanweer.data.remote.NetworkModule
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,13 +25,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magd.tanweer.data.model.*
 import com.magd.tanweer.ui.GroupSyncSource
-import com.magd.tanweer.ui.SubScreen
 import com.magd.tanweer.ui.TanweerViewModel
 import com.magd.tanweer.ui.components.*
 import com.magd.tanweer.ui.theme.*
@@ -42,10 +41,6 @@ import com.magd.tanweer.util.HomeworkPageReferencePolicy
 fun ClassKnowledgeBaseScreen(
     viewModel: TanweerViewModel
 ) {
-    BackHandler {
-        viewModel.navigateBack()
-    }
-
     val context = LocalContext.current
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val selectedGroupId by viewModel.selectedGroupId.collectAsStateWithLifecycle()
@@ -61,6 +56,11 @@ fun ClassKnowledgeBaseScreen(
     val scopedHomeworkSyncState = syncStateForScope(homeworkSyncState, groupSyncScopeIds[GroupSyncSource.HOMEWORKS], activeGroupId)
     val scopedExamsSyncState = syncStateForScope(examsSyncState, groupSyncScopeIds[GroupSyncSource.EXAMS], activeGroupId)
     val scopedIssuesSyncState = syncStateForScope(issuesSyncState, groupSyncScopeIds[GroupSyncSource.ISSUES], activeGroupId)
+
+    val hasContentsSnapshot = hasAuthoritativeSnapshot(scopedContentsSyncState)
+    val hasHomeworkSnapshot = hasAuthoritativeSnapshot(scopedHomeworkSyncState)
+    val hasExamsSnapshot = hasAuthoritativeSnapshot(scopedExamsSyncState)
+    val hasIssuesSnapshot = hasAuthoritativeSnapshot(scopedIssuesSyncState)
 
     val selectedSubjectId by viewModel.selectedKnowledgeBaseSubjectId.collectAsStateWithLifecycle()
 
@@ -80,9 +80,6 @@ fun ClassKnowledgeBaseScreen(
             onSelectSubject = { subjId ->
                 viewModel.openSubjectKnowledgeBase(subjId)
             },
-            onBack = {
-                viewModel.setSubScreen(SubScreen.NONE)
-            }
         )
         return
     }
@@ -132,42 +129,25 @@ fun ClassKnowledgeBaseScreen(
             .fillMaxSize()
             .background(MidnightBackground)
     ) {
-        // Top Header
+        // Top Header — the single Back action is owned by TanweerApp.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = { viewModel.setSubScreen(SubScreen.NONE) },
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(GlassSurface)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "رجوع",
-                        tint = CyanAccent
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = "بنك معرفة المادة ومستودع الدروس 📚",
-                        fontSize = tanweerTextSize(15f),
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = "${currentUser?.gradeName ?: ""} • ${currentSubject.name}",
-                        fontSize = tanweerTextSize(12f),
-                        color = TextSecondary
-                    )
-                }
+            Column {
+                Text(
+                    text = "بنك معرفة المادة ومستودع الدروس 📚",
+                    fontSize = tanweerTextSize(15f),
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "${currentUser?.gradeName ?: ""} • ${currentSubject.name}",
+                    fontSize = tanweerTextSize(12f),
+                    color = TextSecondary
+                )
             }
         }
 
@@ -293,10 +273,10 @@ fun ClassKnowledgeBaseScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceAround
                 ) {
-                    KnowledgeStatItem("📚 الدروس", "${subjectContents.size}", themeColor)
-                    KnowledgeStatItem("📝 الواجبات", "${subjectHomeworks.size}", WarmAmber)
-                    KnowledgeStatItem("🔴 الاختبارات", "${subjectExams.size}", RubyRed)
-                    KnowledgeStatItem("❓ الأسئلة", "${subjectIssues.size}", EmeraldGreen)
+                    KnowledgeStatItem("الدروس", ClassKnowledgeBasePresentationPolicy.countLabel(subjectContents.size, hasContentsSnapshot), themeColor)
+                    KnowledgeStatItem("الواجبات", ClassKnowledgeBasePresentationPolicy.countLabel(subjectHomeworks.size, hasHomeworkSnapshot), WarmAmber)
+                    KnowledgeStatItem("الاختبارات", ClassKnowledgeBasePresentationPolicy.countLabel(subjectExams.size, hasExamsSnapshot), RubyRed)
+                    KnowledgeStatItem("الأسئلة", ClassKnowledgeBasePresentationPolicy.countLabel(subjectIssues.size, hasIssuesSnapshot), EmeraldGreen)
                 }
             }
         }
@@ -314,22 +294,22 @@ fun ClassKnowledgeBaseScreen(
             Tab(
                 selected = activeTab == 0,
                 onClick = { activeTab = 0 },
-                text = { Text("📅 الدروس (${subjectContents.size})", fontSize = tanweerTextSize(13f)) }
+                text = { Text("📅 الدروس (${ClassKnowledgeBasePresentationPolicy.countLabel(subjectContents.size, hasContentsSnapshot)})", fontSize = tanweerTextSize(13f)) }
             )
             Tab(
                 selected = activeTab == 1,
                 onClick = { activeTab = 1 },
-                text = { Text("📝 الواجبات (${subjectHomeworks.size})", fontSize = tanweerTextSize(13f)) }
+                text = { Text("📝 الواجبات (${ClassKnowledgeBasePresentationPolicy.countLabel(subjectHomeworks.size, hasHomeworkSnapshot)})", fontSize = tanweerTextSize(13f)) }
             )
             Tab(
                 selected = activeTab == 2,
                 onClick = { activeTab = 2 },
-                text = { Text("🔴 الاختبارات (${subjectExams.size})", fontSize = tanweerTextSize(13f)) }
+                text = { Text("🔴 الاختبارات (${ClassKnowledgeBasePresentationPolicy.countLabel(subjectExams.size, hasExamsSnapshot)})", fontSize = tanweerTextSize(13f)) }
             )
             Tab(
                 selected = activeTab == 3,
                 onClick = { activeTab = 3 },
-                text = { Text("❓ الأسئلة (${subjectIssues.size})", fontSize = tanweerTextSize(13f)) }
+                text = { Text("❓ الأسئلة (${ClassKnowledgeBasePresentationPolicy.countLabel(subjectIssues.size, hasIssuesSnapshot)})", fontSize = tanweerTextSize(13f)) }
             )
             Tab(
                 selected = activeTab == 4,
@@ -417,7 +397,7 @@ fun ClassKnowledgeBaseScreen(
                         }
                     } else {
                         items(subjectIssues, key = { it.id }) { issue ->
-                            KnowledgeIssueCard(issue)
+                            KnowledgeIssueCard(issue, currentUserId = currentUser?.id.orEmpty())
                         }
                     }
                 }
@@ -487,12 +467,22 @@ fun ClassKnowledgeBaseScreen(
 
 @Composable
 fun KnowledgeStatItem(label: String, value: String, color: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        modifier = Modifier.widthIn(min = 58.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
         Text(value, fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Black, color = color)
-        Text(label, fontSize = tanweerTextSize(11f), color = TextMuted)
+        Text(
+            label,
+            fontSize = tanweerTextSize(11f),
+            color = TextMuted,
+            maxLines = 2,
+            softWrap = true,
+            textAlign = TextAlign.Center
+        )
     }
 }
-
 @Composable
 fun KnowledgeContentCard(
     item: ContentItem,
@@ -505,15 +495,25 @@ fun KnowledgeContentCard(
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
-                Text(
-                    text = "🗓️ ${item.studyDate} • ${item.title}",
-                    fontSize = tanweerTextSize(14f),
-                    fontWeight = FontWeight.Bold,
-                    color = CyanAccent
-                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = item.title,
+                        fontSize = tanweerTextSize(14f),
+                        fontWeight = FontWeight.Bold,
+                        color = CyanAccent
+                    )
+                    Text(
+                        text = "تاريخ التوثيق: " + item.studyDate,
+                        fontSize = tanweerTextSize(11f),
+                        color = TextMuted,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 TextButton(onClick = onRequestCorrection) {
                     Text("❌ تصحيح", fontSize = tanweerTextSize(11f), color = RubyRed)
                 }
@@ -549,10 +549,9 @@ fun KnowledgeHomeworkCard(
         backgroundColor = GlassSurface
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text = homework.title,
@@ -560,10 +559,11 @@ fun KnowledgeHomeworkCard(
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
                 )
-                GlassPill(
-                    text = "التسليم: ${homework.dueDate}",
+                Text(
+                    text = "موعد التسليم: " + homework.dueDate,
+                    fontSize = tanweerTextSize(11f),
                     color = WarmAmber,
-                    bgColor = WarmAmber.copy(alpha = 0.12f)
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
 
@@ -619,13 +619,22 @@ fun KnowledgeExamCard(exam: ExamItem) {
         borderColor = RubyRed.copy(alpha = 0.4f)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(exam.title, fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = RubyRed)
-                Text("الموعد: ${exam.examDate}", fontSize = tanweerTextSize(12f), color = TextMuted)
+                Text(
+                    exam.title,
+                    fontSize = tanweerTextSize(14f),
+                    fontWeight = FontWeight.Bold,
+                    color = RubyRed
+                )
+                Text(
+                    "الموعد: " + exam.examDate,
+                    fontSize = tanweerTextSize(11f),
+                    color = TextMuted,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
             if (!exam.requiredChapters.isNull_or_empty()) {
                 Text("📚 المطلوب: ${localizedChapterListLabel(exam.requiredChapters)}", fontSize = tanweerTextSize(12f), color = TextSecondary, modifier = Modifier.padding(top = 4.dp))
@@ -635,25 +644,69 @@ fun KnowledgeExamCard(exam: ExamItem) {
 }
 
 @Composable
-fun KnowledgeIssueCard(issue: IssueItem) {
+fun KnowledgeIssueCard(
+    issue: IssueItem,
+    currentUserId: String = ""
+) {
+    val statusLabel = ClassKnowledgeBasePresentationPolicy.issueStatusLabel(issue.status)
+    val statusColor = when (issue.status.trim().uppercase()) {
+        "SOLVED", "CLOSED" -> EmeraldGreen
+        "IN_DISCUSSION" -> WarmAmber
+        else -> CyanAccent
+    }
+    val ownerLabel = ClassKnowledgeBasePresentationPolicy.issueOwnerLabel(
+        createdByUserId = issue.createdByUserId,
+        currentUserId = currentUserId,
+        authorName = issue.authorName
+    )
+
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
         backgroundColor = GlassSurface
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Text(issue.title, fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
+            Text(
+                issue.title,
+                fontSize = tanweerTextSize(14f),
+                fontWeight = FontWeight.Bold,
+                color = TextPrimary
+            )
             if (!issue.description.isNull_or_empty()) {
-                Text(issue.description!!, fontSize = tanweerTextSize(12f), color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                Text(
+                    issue.description!!,
+                    fontSize = tanweerTextSize(12f),
+                    color = TextSecondary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("💬 ${issue.commentsCount} إجابات", fontSize = tanweerTextSize(11f), color = CyanAccent)
-                Text("بواسطة: ${issue.authorName}", fontSize = tanweerTextSize(11f), color = TextMuted)
-            }
+            Spacer(modifier = Modifier.height(8.dp))
+            GlassMetadataBlock(
+                badges = {
+                    GlassPill(
+                        text = statusLabel,
+                        color = statusColor,
+                        bgColor = statusColor.copy(alpha = 0.15f)
+                    )
+                    GlassPill(
+                        text = ownerLabel,
+                        color = PurpleAccent,
+                        bgColor = PurpleAccent.copy(alpha = 0.15f)
+                    )
+                },
+                supportingContent = {
+                    Text(
+                        text = "💬 " + issue.commentsCount.coerceAtLeast(0) + " إجابات",
+                        fontSize = tanweerTextSize(11f),
+                        color = CyanAccent,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            )
         }
     }
 }
-
 @Composable
 fun EmptyStateKnowledge(message: String) {
     Box(
@@ -765,8 +818,7 @@ private fun String?.isNull_or_empty(): Boolean = this == null || this.trim().isE
 private fun SubjectHubCatalog(
     subjects: List<com.magd.tanweer.data.model.SubjectItem>,
     gradeName: String,
-    onSelectSubject: (String) -> Unit,
-    onBack: () -> Unit
+    onSelectSubject: (String) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -774,37 +826,18 @@ private fun SubjectHubCatalog(
             .background(MidnightBackground)
             .padding(16.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(GlassSurface)
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "رجوع",
-                    tint = CyanAccent
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(
-                    text = "بنك معرفة المواد الدراسية 📚",
-                    fontSize = tanweerTextSize(18f),
-                    fontWeight = FontWeight.Black,
-                    color = CyanAccent
-                )
-                Text(
-                    text = "$gradeName • اختر المادة لتصفح مستودعها",
-                    fontSize = tanweerTextSize(12f),
-                    color = TextSecondary
-                )
-            }
+        Column {
+            Text(
+                text = "بنك معرفة المواد الدراسية 📚",
+                fontSize = tanweerTextSize(18f),
+                fontWeight = FontWeight.Black,
+                color = CyanAccent
+            )
+            Text(
+                text = "$gradeName • اختر المادة لتصفح مستودعها",
+                fontSize = tanweerTextSize(12f),
+                color = TextSecondary
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))

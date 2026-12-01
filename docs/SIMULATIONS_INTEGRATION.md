@@ -49,3 +49,11 @@ The catalog and HTML collection are not bundled into the APK. No D1 schema, API 
 ## Attribution follow-up
 
 The source HTML collection is currently the owner's temporary test copy. The PhET logo/credit suppression has not been restored in this deployment. The owner explicitly plans to restore the logo and add the attribution inside the app after the current test cycle. Treat this release as a private-project test deployment and do not present it as a rights-cleared public distribution until that follow-up is complete.
+
+## Academic subject mapping ? verification checkpoint (2026-12-01)
+
+The current SimulationInfo catalogue model does not carry an authoritative subjectId, gradeId, or topicId. Its category/slug/title metadata is not a safe substitute for the school's actual subject registry. The subject Knowledge Base must therefore not infer or synthesize a Physics/Chemistry/Biology/Mathematics association from category names.
+
+The existing simulations remain discoverable in the standalone simulations catalogue. A future integration should add an explicit, validated relation to the existing Tanweer subject/topic identifiers (and grade scope where applicable), then test that every linked simulation resolves to a current school subject. Until that contract exists, no per-subject simulation list should be shown.
+
+The same 2026-12-01 source review confirmed that the exam DTO and API do not expose an exam media/attachments collection. Do not render fake exam attachments; extend the exam schema, service response, and authorization/download contract before adding an attachment UI.

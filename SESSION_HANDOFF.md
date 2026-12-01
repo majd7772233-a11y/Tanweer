@@ -1069,3 +1069,15 @@ These were source-audited and CI-green as of the 2026-11-07 checkpoint. The user
 - After final review: commit code + tests + docs together, push only `work/release-readiness`, verify Android and Server workflows on the resulting exact SHA, collect the Debug artifact. Keep PR #6 Open + Draft + Unmerged; no merge or main update.
 - Physical acceptance is NOT done: verify zoom/pan/rotation drawing alignment, erase portions, clear-now/reopen persistence, old saved drawing compatibility, OpenGL EGL overlay/lifecycle/frame performance, compact screen layout and TalkBack. Do not claim these as passed.
 - No Worker deployment, D1/schema change, secret change, Release signing, device install/launch or live data mutation occurred. Keep the WebGPT task token RUNNING unless the user explicitly asks to end it.
+
+## 2026-12-01 ? Phase 2 UX/navigation/Knowledge Base implementation checkpoint
+
+- Repository: D:\MyApps\Tanweer; branch work/release-readiness; starting HEAD was 127cb48481dce6eca1faa0bf1d1e324d2aa4a3ef.
+- Implemented in order: 3.7 WhatDidIMiss/responsive badge/date patterns; 3.10 archive scope Glass card; 3.9 origin-aware section Back stack and duplicate-arrow removal; 3.12 Knowledge Base parity.
+- Shared UI components: GlassMetadataBlock, CatchupStatsGrid; GlassPill and glass buttons now permit wrapping. Applied to Home, WhatDidIMiss, AcademicHistory, ClassKnowledgeBase, Events, Search, Schedule, SubjectTimeline, Exams, Issues, and NotebookTranscriptionDialog where relevant.
+- Archive scope supports close/reopen and resets its description when archive scope changes.
+- Navigation stores caller screen/tab/group/knowledge-subject context. Groups/PDF-specific return paths were intentionally left unchanged. Section policy tests cover root/hub/nested/invalid routes. A full ViewModel navigation integration/UI test remains acceptance work.
+- Knowledge Base counters are snapshot-aware, the four requested stats labels are emoji-free at that location, and issue cards show stable-ID ownership/status/answer count. Existing Phase 1 unified lesson/homework attachment strips are reused.
+- Explicit data limitations: exams have no media attachment collection in current DTO/API; simulations do not yet expose subjectId/gradeId/topicId, so they are not guessed into a subject tab.
+- Verification: :app:compileStagingDebugKotlin PASS; five targeted test classes PASS, 16 JUnit tests total; responsive layout test runs 18 width/font-scale/direction combinations. git diff --check PASS. Full Android suite not rerun; previous 365/367 remains with the two known unrelated failures documented in comprehensive audit section 17.5. No device/emulator/TalkBack/golden screenshot validation; no server changes/deploy/DB migration.
+- Continue with full diff review, commit and push only to work/release-readiness, preserve PR #6 as open Draft, and keep main unchanged. Do not submit/close the WebGPT task token.

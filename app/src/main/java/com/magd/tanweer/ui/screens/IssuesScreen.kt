@@ -290,7 +290,8 @@ fun IssueListItemCard(
                             text = "${issue.subjectIcon ?: "📚"} ${issue.subjectName}",
                             fontSize = tanweerTextSize(12f),
                             color = TextSecondary,
-                            maxLines = 1
+                            maxLines = 2,
+                            softWrap = true
                         )
                     }
                 }

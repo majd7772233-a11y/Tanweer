@@ -474,7 +474,8 @@ fun HomeScreen(
                             fontSize = tanweerTextSize(11f),
                             fontWeight = FontWeight.Bold,
                             color = RubyRed,
-                            maxLines = 1
+                            maxLines = 2,
+                            softWrap = true
                         )
                         Text(text = "الاختبارات", fontSize = tanweerTextSize(10f), color = TextMuted)
                     }
@@ -1187,33 +1188,41 @@ fun DocumentedSubjectCard(
                                 borderColor = CyanAccent.copy(alpha = 0.25f)
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = lesson.title.ifBlank { "درس مادة " + slot.subjectName },
+                                            fontSize = tanweerTextSize(14f),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextPrimary
+                                        )
+                                        if (lesson.authorName.isNotBlank()) {
                                             Text(
-                                                text = lesson.title.ifBlank { "درس مادة ${slot.subjectName}" },
-                                                fontSize = tanweerTextSize(14f),
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = TextPrimary
+                                                text = "بواسطة: " + lesson.authorName,
+                                                fontSize = tanweerTextSize(11f),
+                                                color = TextMuted,
+                                                modifier = Modifier.fillMaxWidth()
                                             )
-                                            val authorText = if (lesson.authorName.isNotBlank()) "بواسطة: ${lesson.authorName}" else ""
-                                            val dateText = lesson.studyDate
-                                            val metaText = listOf(authorText, dateText).filter { it.isNotBlank() }.joinToString(" • ")
-                                            if (metaText.isNotBlank()) {
-                                                Text(
-                                                    text = metaText,
-                                                    fontSize = tanweerTextSize(11f),
-                                                    color = TextMuted
-                                                )
-                                            }
                                         }
-
-                                        GlassPill(
-                                            text = if (photoCount > 0) "📷 $photoCount صور" else "📝 ملخص",
-                                            color = if (photoCount > 0) CyanAccent else EmeraldGreen
+                                        GlassMetadataBlock(
+                                            badges = {
+                                                GlassPill(
+                                                    text = if (photoCount > 0) "📷 " + photoCount + " صور" else "📝 ملخص",
+                                                    color = if (photoCount > 0) CyanAccent else EmeraldGreen
+                                                )
+                                            },
+                                            supportingContent = {
+                                                if (lesson.studyDate.isNotBlank()) {
+                                                    Text(
+                                                        text = "تاريخ الدرس: " + lesson.studyDate,
+                                                        fontSize = tanweerTextSize(11f),
+                                                        color = TextMuted,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                }
+                                            }
                                         )
                                     }
 

@@ -1714,8 +1714,10 @@ fun AddExamSheet(
                                     fontSize = tanweerTextSize(12f),
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                     color = if (isSelected) RubyRed else TextPrimary,
-                                    maxLines = 1,
-                                    softWrap = false
+                                    modifier = Modifier.widthIn(max = 180.dp),
+                                    maxLines = 2,
+                                    softWrap = true,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }

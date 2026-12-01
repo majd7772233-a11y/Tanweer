@@ -146,7 +146,9 @@ fun GlassButton(
                 text = text,
                 fontSize = fontSize,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
+                maxLines = 2,
+                softWrap = true,
+                textAlign = TextAlign.Center,
                 lineHeight = if (size == GlassButtonSize.COMPACT) 16.sp else 20.sp
             )
         }
@@ -203,7 +205,9 @@ fun GlassOutlinedButton(
                 text = text,
                 fontSize = fontSize,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1,
+                maxLines = 2,
+                softWrap = true,
+                textAlign = TextAlign.Center,
                 lineHeight = if (size == GlassButtonSize.COMPACT) 16.sp else 20.sp
             )
         }
@@ -294,8 +298,8 @@ fun GlassPill(
             color = color,
             fontSize = tanweerTextSize(12f),
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false
+            softWrap = true,
+            textAlign = TextAlign.Center
         )
     }
 }

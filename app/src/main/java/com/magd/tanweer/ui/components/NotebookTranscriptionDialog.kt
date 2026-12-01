@@ -176,7 +176,8 @@ fun NotebookTranscriptionDialog(
                             text = "${content.subjectName} • ${content.title} (${content.studyDate})",
                             fontSize = tanweerTextSize(11f),
                             color = TextSecondary,
-                            maxLines = 1
+                            maxLines = 2,
+                            softWrap = true
                         )
                     }
 

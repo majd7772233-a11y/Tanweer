@@ -298,6 +298,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
 
     private var pdfReaderReturnDestination: PdfReaderReturnDestination? = null
     private var groupsReturnDestination: GroupsReturnDestination? = null
+    private val sectionNavigationBackStack = mutableListOf<SectionNavigationReturnDestination>()
 
     private val _selectedGroupId = MutableStateFlow("")
     val selectedGroupId: StateFlow<String> = _selectedGroupId.asStateFlow()
@@ -357,8 +358,11 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     val academicArchiveSyncState: StateFlow<SyncState> = _academicArchiveSyncState.asStateFlow()
 
     fun openSubjectKnowledgeBase(subjectId: String? = null) {
+        // Record the caller before replacing the selected subject context.
+        if (_subScreen.value != SubScreen.SUBJECT_KNOWLEDGE_BASE) {
+            setSubScreen(SubScreen.SUBJECT_KNOWLEDGE_BASE)
+        }
         _selectedKnowledgeBaseSubjectId.value = subjectId
-        setSubScreen(SubScreen.SUBJECT_KNOWLEDGE_BASE)
     }
 
     fun setSelectedAcademicYear(year: String) {
@@ -647,6 +651,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         _activeReadingInitialPage.value = null
         pdfReaderReturnDestination = null
         groupsReturnDestination = null
+        sectionNavigationBackStack.clear()
         _currentTab.value = target.first
         _subScreen.value = target.second
 
@@ -731,6 +736,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         _previousSessionTimestamp.value = System.currentTimeMillis()
         _selectedGroupId.value = ""
         _selectedDate.value = todayDateStr
+        sectionNavigationBackStack.clear()
         _currentTab.value = NavigationTab.TODAY
         _subScreen.value = SubScreen.NONE
         _activeReadingBook.value = null
@@ -1154,6 +1160,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
 
     fun setTab(tab: NavigationTab) {
         groupsReturnDestination = null
+        sectionNavigationBackStack.clear()
         triggerHaptic(com.magd.tanweer.util.TanweerHapticManager.HapticType.CLICK)
         _currentTab.value = tab
         _subScreen.value = SubScreen.NONE
@@ -1162,6 +1169,20 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
 
     fun setSubScreen(screen: SubScreen) {
         groupsReturnDestination = null
+        val currentScreen = _subScreen.value
+        if (screen != currentScreen) {
+            if (SectionNavigationPolicy.isManagedDestination(screen)) {
+                SectionNavigationPolicy.createReturnDestination(
+                    openedScreen = screen,
+                    originSubScreen = currentScreen,
+                    currentTab = _currentTab.value,
+                    selectedGroupId = _selectedGroupId.value,
+                    knowledgeBaseSubjectId = _selectedKnowledgeBaseSubjectId.value
+                )?.let(sectionNavigationBackStack::add)
+            } else {
+                sectionNavigationBackStack.clear()
+            }
+        }
         navigateToSubScreen(screen)
     }
 
@@ -1206,48 +1227,70 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         val previousScreen = _subScreen.value
-        when (_subScreen.value) {
-            SubScreen.NONE -> {
-                // Already on root screen
+        val sectionReturnDestination = SectionNavigationPolicy.resolve(
+            candidate = sectionNavigationBackStack.lastOrNull(),
+            currentScreen = previousScreen
+        )
+
+        if (sectionReturnDestination != null) {
+            sectionNavigationBackStack.removeAt(sectionNavigationBackStack.lastIndex)
+            _currentTab.value = sectionReturnDestination.currentTab
+            _selectedGroupId.value = sectionReturnDestination.selectedGroupId
+            if (sectionReturnDestination.selectedGroupId.isNotBlank()) {
+                persistSelectedGroup(sectionReturnDestination.selectedGroupId)
             }
-            SubScreen.EXTRA_SECTIONS_HUB -> {
-                _subScreen.value = SubScreen.NONE
+            _selectedKnowledgeBaseSubjectId.value = sectionReturnDestination.knowledgeBaseSubjectId
+            _subScreen.value = sectionReturnDestination.originSubScreen
+        } else {
+            if (SectionNavigationPolicy.isManagedDestination(previousScreen) &&
+                sectionNavigationBackStack.isNotEmpty()
+            ) {
+                // Discard stale or mismatched route entries instead of creating a loop.
+                sectionNavigationBackStack.clear()
             }
-            SubScreen.TIMELINE,
-            SubScreen.SEARCH,
-            SubScreen.WHAT_DID_I_MISS,
-            SubScreen.SUBJECT_KNOWLEDGE_BASE,
-            SubScreen.ACADEMIC_HISTORY,
-            SubScreen.TEACHER_DASHBOARD,
-            SubScreen.MODERATOR_DASHBOARD,
-            SubScreen.ADMIN_DASHBOARD,
-            SubScreen.COMMUNITY_DECISIONS,
-            SubScreen.EVENTS,
-            SubScreen.VERSION_CHECK,
-            SubScreen.STORAGE_MANAGER,
-            SubScreen.SIMULATIONS -> {
-                _subScreen.value = SubScreen.EXTRA_SECTIONS_HUB
-            }
-            SubScreen.NOTIFICATIONS -> {
-                _subScreen.value = SubScreen.PROFILE
-            }
-            SubScreen.GROUPS -> {
-                val returnDestination = GroupsNavigationPolicy.resolve(
-                    origin = groupsReturnDestination,
-                    fallbackTab = _currentTab.value
-                )
-                groupsReturnDestination = null
-                _currentTab.value = returnDestination.currentTab
-                _subScreen.value = returnDestination.subScreen
-            }
-            SubScreen.LIBRARY,
-            SubScreen.SCHEDULE,
-            SubScreen.PROFILE,
-            SubScreen.SETTINGS -> {
-                _subScreen.value = SubScreen.NONE
-            }
-            SubScreen.PDF_VIEWER -> {
-                closePdfReader()
+            when (_subScreen.value) {
+                SubScreen.NONE -> {
+                    // Already on root screen.
+                }
+                SubScreen.EXTRA_SECTIONS_HUB -> {
+                    _subScreen.value = SubScreen.NONE
+                }
+                SubScreen.TIMELINE,
+                SubScreen.SEARCH,
+                SubScreen.WHAT_DID_I_MISS,
+                SubScreen.SUBJECT_KNOWLEDGE_BASE,
+                SubScreen.ACADEMIC_HISTORY,
+                SubScreen.TEACHER_DASHBOARD,
+                SubScreen.MODERATOR_DASHBOARD,
+                SubScreen.ADMIN_DASHBOARD,
+                SubScreen.COMMUNITY_DECISIONS,
+                SubScreen.EVENTS,
+                SubScreen.VERSION_CHECK,
+                SubScreen.STORAGE_MANAGER,
+                SubScreen.SIMULATIONS -> {
+                    _subScreen.value = SubScreen.EXTRA_SECTIONS_HUB
+                }
+                SubScreen.NOTIFICATIONS -> {
+                    _subScreen.value = SubScreen.PROFILE
+                }
+                SubScreen.GROUPS -> {
+                    val returnDestination = GroupsNavigationPolicy.resolve(
+                        origin = groupsReturnDestination,
+                        fallbackTab = _currentTab.value
+                    )
+                    groupsReturnDestination = null
+                    _currentTab.value = returnDestination.currentTab
+                    _subScreen.value = returnDestination.subScreen
+                }
+                SubScreen.LIBRARY,
+                SubScreen.SCHEDULE,
+                SubScreen.PROFILE,
+                SubScreen.SETTINGS -> {
+                    _subScreen.value = SubScreen.NONE
+                }
+                SubScreen.PDF_VIEWER -> {
+                    closePdfReader()
+                }
             }
         }
         if (previousScreen != SubScreen.PDF_VIEWER && _subScreen.value != previousScreen) {

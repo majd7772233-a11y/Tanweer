@@ -1,6 +1,5 @@
 package com.magd.tanweer.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,7 +10,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.*
@@ -21,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,9 +51,6 @@ data class RealTimelineItem(
 fun SubjectTimelineScreen(
     viewModel: TanweerViewModel
 ) {
-    BackHandler {
-        viewModel.navigateBack()
-    }
 
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val selectedGroupId by viewModel.selectedGroupId.collectAsStateWithLifecycle()
@@ -173,34 +169,18 @@ fun SubjectTimelineScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = { viewModel.setSubScreen(SubScreen.NONE) },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(GlassSurface)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "رجوع",
-                            tint = CyanAccent
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = "🗺️ رحلة المادة والخط الزمني",
-                            fontSize = tanweerTextSize(18f),
-                            fontWeight = FontWeight.Black,
-                            color = CyanAccent
-                        )
-                        Text(
-                            text = "التسلسل الزمني الكامل للدروس والواجبات والاختبارات",
-                            fontSize = tanweerTextSize(11f),
-                            color = TextSecondary
-                        )
-                    }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "🗺️ رحلة المادة والخط الزمني",
+                        fontSize = tanweerTextSize(18f),
+                        fontWeight = FontWeight.Black,
+                        color = CyanAccent
+                    )
+                    Text(
+                        text = "التسلسل الزمني الكامل للدروس والواجبات والاختبارات",
+                        fontSize = tanweerTextSize(11f),
+                        color = TextSecondary
+                    )
                 }
 
                 // Sort toggle button
@@ -242,8 +222,10 @@ fun SubjectTimelineScreen(
                                 fontSize = tanweerTextSize(12f),
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                 color = if (isSelected) CyanAccent else TextPrimary,
-                                maxLines = 1,
-                                softWrap = false
+                                modifier = Modifier.widthIn(max = 180.dp),
+                                maxLines = 2,
+                                softWrap = true,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
