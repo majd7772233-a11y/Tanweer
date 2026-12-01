@@ -160,6 +160,20 @@ describe('Supported school exam categories', () => {
     expect(body.error?.code).toBe('INVALID_EXAM_TYPE');
   });
 
+  it('rejects PE and activity as newly scheduled exam subjects', async () => {
+    const db = new MonthlyExamDb();
+    for (const subjectId of ['pe', 'activity']) {
+      const response = await handleCreateExam(
+        student,
+        createExamRequest({ id: `blocked-${subjectId}`, subjectId }),
+        envFor(db)
+      );
+      expect(response.status).toBe(400);
+      expect((await response.json() as any).error?.code).toBe('INVALID_EXAM_SUBJECT');
+    }
+    expect(db.exams).toHaveLength(0);
+  });
+
   it('allows only one monthly exam for the same subject in the same month', async () => {
     const db = new MonthlyExamDb();
 

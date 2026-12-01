@@ -20,7 +20,7 @@ export async function handleGetIssues(groupId: string, user: UserContext, env: E
 
   const issues = await env.DB.prepare(
     `SELECT i.id, i.group_id, i.subject_id, i.homework_id, i.exam_id, i.title, i.description,
-            i.status, i.best_comment_id, i.author_name, i.created_at, i.updated_at,
+            i.status, i.best_comment_id, i.author_name, i.created_by, i.created_at, i.updated_at,
             s.name_ar as subject_name, s.icon as subject_icon,
             (SELECT COUNT(*) FROM issue_comments ic WHERE ic.issue_id = i.id) as comments_count
      FROM issues i

@@ -1,5 +1,7 @@
 package com.magd.tanweer.ui.screens
 
+import com.magd.tanweer.util.AcademicAttachmentPolicy
+import com.magd.tanweer.data.remote.NetworkModule
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
@@ -765,8 +767,15 @@ fun SearchScreen(
                         }
 
                         if (content.media.isNotEmpty()) {
-                            Text("📷 لوحات الشرح والسبورة (${content.media.size} لوحات):", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent)
-                            Text("لوحات الشرح موثقة سحابياً — اضغط 'نقل الدرس للدفتر' لمطالعتها وتنزيلها لمذاكرتها أوفلاين.", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                            val attachments = remember(content.media) {
+                                AcademicAttachmentPolicy.fromMedia(content.media, NetworkModule.apiBaseUrl)
+                            }
+                            AcademicAttachmentStrip(attachments = attachments)
+                            Text(
+                                "????? ????? ????? ????? ???? ?????? ??????? ????????? ???????.",
+                                fontSize = tanweerTextSize(11f),
+                                color = TextSecondary
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(6.dp))

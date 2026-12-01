@@ -63,6 +63,10 @@ export async function handleCreateExam(user: UserContext, request: Request, env:
     return errorResponse('INVALID_INPUT', 'يرجى تحديد تفاصيل الاختبار والمادة وتاريخه');
   }
 
+  if (['pe', 'activity'].includes(body.subjectId.trim().toLowerCase())) {
+    return errorResponse('INVALID_EXAM_SUBJECT', '\u0647\u0630\u0647 \u0627\u0644\u0645\u0627\u062f\u0629 \u0644\u0627 \u062a\u0642\u0628\u0644 \u062c\u062f\u0648\u0644\u0629 \u0627\u062e\u062a\u0628\u0627\u0631 \u0641\u064a \u062a\u0646\u0648\u064a\u0631.');
+  }
+
   if (!isValidIsoDate(examDate)) {
     return errorResponse('INVALID_INPUT', 'تاريخ الاختبار غير صالح، يرجى اختيار تاريخ تقويمي صحيح بصيغة YYYY-MM-DD');
   }
@@ -231,6 +235,13 @@ export async function handleUpdateExam(
   const targetExamDate = body.examDate || exam.exam_date;
   const targetSubjectId = body.subjectId?.trim() || exam.subject_id;
   const targetExamType = examTypeVal || exam.exam_type || 'MONTHLY';
+
+  // A legacy PE/activity exam may be edited without changing its subject. New assignments are rejected.
+  if (body.subjectId !== undefined &&
+      targetSubjectId !== exam.subject_id &&
+      ['pe', 'activity'].includes(targetSubjectId.toLowerCase())) {
+    return errorResponse('INVALID_EXAM_SUBJECT', '\u0644\u0627 \u064a\u0645\u0643\u0646 \u0646\u0642\u0644 \u0627\u062e\u062a\u0628\u0627\u0631 \u0625\u0644\u0649 \u0647\u0630\u0647 \u0627\u0644\u0645\u0627\u062f\u0629.');
+  }
 
   if (targetExamType === 'MONTHLY') {
     const duplicate = await env.DB.prepare(

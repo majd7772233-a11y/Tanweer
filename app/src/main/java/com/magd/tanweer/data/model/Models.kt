@@ -577,11 +577,12 @@ data class IssueItem(
     val status: String = "OPEN", // 'OPEN', 'IN_DISCUSSION', 'SOLVED', 'CLOSED'
     val bestCommentId: String? = null,
     val authorName: String,
+    val createdByUserId: String = "",
     val subjectName: String? = null,
     val subjectIcon: String? = null,
     val commentsCount: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
-    val syncStatus: String = "SYNCED" // 'SYNCED', 'SYNCING', 'LOCAL', 'FAILED'
+    val syncStatus: String = "SYNCED" // 'SYNCED', 'SYNCING', 'LOCAL', 'FAILED', 'DELETE_PENDING', 'DELETE_REJECTED'
 )
 
 @JsonClass(generateAdapter = true)

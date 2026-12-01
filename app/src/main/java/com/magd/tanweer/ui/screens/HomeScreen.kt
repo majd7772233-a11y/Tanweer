@@ -44,6 +44,8 @@ import com.magd.tanweer.ui.components.*
 import com.magd.tanweer.ui.theme.*
 import com.magd.tanweer.util.HomeworkTaskKind
 import com.magd.tanweer.util.HomeworkTaskTypePolicy
+import com.magd.tanweer.util.ExtraLessonGroup
+import com.magd.tanweer.util.HomeLessonSectionsPolicy
 import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.*
@@ -116,8 +118,14 @@ fun HomeScreen(
             .groupBy { it.subjectId }
     }
 
-    val documentedSubjectIds = remember(todayContents) {
-        todayContents.map { it.subjectId }.toSet()
+    // Room/API reconciliation can briefly expose the same content row twice.
+    // Deduplicate once so it cannot inflate either the scheduled or extra section.
+    val uniqueTodayContents = remember(todayContents) {
+        HomeLessonSectionsPolicy.uniqueByContentId(todayContents)
+    }
+
+    val documentedSubjectIds = remember(uniqueTodayContents) {
+        uniqueTodayContents.map { it.subjectId }.toSet()
     }
 
     val documentedSubjectsMap = remember(scheduledAcademicSubjects, documentedSubjectIds) {
@@ -126,6 +134,13 @@ fun HomeScreen(
 
     val pendingSubjectsMap = remember(scheduledAcademicSubjects, documentedSubjectIds) {
         scheduledAcademicSubjects.filterKeys { !documentedSubjectIds.contains(it) }
+    }
+
+    val extraLessonGroups = remember(scheduledAcademicSubjects, uniqueTodayContents) {
+        HomeLessonSectionsPolicy.extraLessons(
+            scheduledSubjectIds = scheduledAcademicSubjects.keys,
+            contents = uniqueTodayContents
+        )
     }
 
     val totalSubjectsCount = scheduledAcademicSubjects.size
@@ -858,7 +873,7 @@ fun HomeScreen(
                 } else {
                     slotList.first()
                 }
-                val lessons = todayContents.filter { it.subjectId == subjectId }
+                val lessons = uniqueTodayContents.filter { it.subjectId == subjectId }
                 DocumentedSubjectCard(
                     slot = consolidatedSlot,
                     lessons = lessons,
@@ -906,6 +921,29 @@ fun HomeScreen(
                 )
             }
         }
+
+        // Lessons outside today's schedule are visible, but never affect schedule progress.
+        if (extraLessonGroups.isNotEmpty()) {
+            item {
+                Text(
+                    text = stringResource(R.string.home_extra_lessons_title),
+                    fontSize = tanweerTextSize(15f),
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFB388FF),
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+            items(extraLessonGroups, key = { it.key }) { group ->
+                ExtraLessonsSubjectCard(
+                    group = group,
+                    onViewLesson = { activeViewingContent = it },
+                    onAddMore = group.subjectId?.let { subjectId ->
+                        { viewModel.openUploadDialog(subjectId) }
+                    },
+                    onRetryLesson = { lessonId -> viewModel.retrySyncContent(lessonId) }
+                )
+            }
+        }
     }
 
     activeViewingContent?.let { content ->
@@ -913,6 +951,128 @@ fun HomeScreen(
             content = content,
             onDismiss = { activeViewingContent = null }
         )
+    }
+}
+
+@Composable
+fun ExtraLessonsSubjectCard(
+    group: ExtraLessonGroup,
+    onViewLesson: (ContentItem) -> Unit,
+    onAddMore: (() -> Unit)?,
+    onRetryLesson: (String) -> Unit
+) {
+    var expanded by remember(group.key) { mutableStateOf(false) }
+    val subjectName = group.subjectName.ifBlank {
+        stringResource(R.string.home_extra_lessons_unknown_subject)
+    }
+
+    GlassCard(
+        modifier = Modifier.fillMaxWidth().animateContentSize(),
+        borderColor = Color(0xFFB388FF).copy(alpha = 0.38f),
+        backgroundColor = GlassSurface
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFB388FF).copy(alpha = 0.14f))
+                        .border(1.dp, Color(0xFFB388FF).copy(alpha = 0.35f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(group.subjectIcon, fontSize = tanweerTextSize(18f))
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = subjectName,
+                        fontSize = tanweerTextSize(14f),
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = stringResource(R.string.home_extra_lessons_count, group.lessons.size),
+                        fontSize = tanweerTextSize(11f),
+                        color = TextSecondary
+                    )
+                }
+                onAddMore?.let { add ->
+                    IconButton(onClick = add) {
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = stringResource(R.string.home_extra_lessons_add_more),
+                            tint = CyanAccent
+                        )
+                    }
+                }
+                IconButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "\u25B2" else "\u25BC", color = Color(0xFFB388FF), fontSize = tanweerTextSize(12f))
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HorizontalDivider(color = GlassBorderSubtle.copy(alpha = 0.6f))
+                    group.lessons.forEach { lesson ->
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onViewLesson(lesson) },
+                            backgroundColor = MidnightSurface,
+                            borderColor = Color(0xFFB388FF).copy(alpha = 0.22f)
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = lesson.title.ifBlank { stringResource(R.string.home_extra_lessons_untitled) },
+                                    fontSize = tanweerTextSize(13f),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                                val metadata = listOf(lesson.authorName, lesson.studyDate)
+                                    .filter(String::isNotBlank)
+                                    .joinToString("\u2022")
+                                if (metadata.isNotBlank()) {
+                                    Text(metadata, fontSize = tanweerTextSize(10f), color = TextMuted)
+                                }
+                                if (!lesson.description.isNullOrBlank()) {
+                                    Text(
+                                        lesson.description,
+                                        fontSize = tanweerTextSize(11f),
+                                        color = TextSecondary,
+                                        maxLines = 2
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.home_extra_lessons_open_lesson),
+                                        fontSize = tanweerTextSize(11f),
+                                        color = CyanAccent,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (lesson.syncStatus.equals("FAILED", ignoreCase = true) ||
+                                        lesson.syncStatus.equals("LOCAL", ignoreCase = true)) {
+                                        TextButton(onClick = { onRetryLesson(lesson.id) }) {
+                                            Text(stringResource(R.string.home_extra_lessons_retry), color = WarmAmber)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

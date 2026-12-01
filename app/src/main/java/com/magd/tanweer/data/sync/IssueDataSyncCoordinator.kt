@@ -63,7 +63,7 @@ internal object IssueDataSyncCoordinator {
                 val syncedCommentsCount = db.issueDao().replaceSyncedComments(issueId, comments)
                 val current = db.issueDao().getIssueSync(issueId)
                 val hasLocalMutation = current?.syncStatus in
-                    setOf("PENDING", "SYNCING", "FAILED", "DELETE_PENDING")
+                    setOf("PENDING", "SYNCING", "FAILED", "DELETE_PENDING", "DELETE_REJECTED")
                 if (!hasLocalMutation) {
                     db.issueDao().insertIssue(
                         IssueEntity(
@@ -77,6 +77,7 @@ internal object IssueDataSyncCoordinator {
                             status = issue.status,
                             bestCommentId = issue.bestCommentId,
                             authorName = issue.authorName,
+                            createdByUserId = issue.createdByUserId,
                             subjectName = issue.subjectName,
                             subjectIcon = issue.subjectIcon,
                             commentsCount = syncedCommentsCount,

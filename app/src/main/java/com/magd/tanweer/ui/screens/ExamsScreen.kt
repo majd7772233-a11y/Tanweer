@@ -54,6 +54,7 @@ import com.magd.tanweer.ui.TanweerViewModel
 import com.magd.tanweer.ui.components.*
 import com.magd.tanweer.ui.theme.*
 import com.magd.tanweer.util.ExamReviewPolicy
+import com.magd.tanweer.util.ExamCategoryPolicy
 import com.magd.tanweer.util.ExamBookNavigationPolicy
 import com.magd.tanweer.util.ExamBookNavigationTarget
 import java.text.SimpleDateFormat
@@ -106,26 +107,20 @@ fun ExamsScreen(
 
     var selectedTypeFilter by remember { mutableStateOf<String?>(null) }
     val filteredExams = remember(exams, selectedTypeFilter) {
-        if (selectedTypeFilter != null) {
-            exams.filter { it.examType == selectedTypeFilter }
-        } else {
-            exams
-        }
+        exams.filter { selectedTypeFilter == null || ExamCategoryPolicy.typeOf(it) == selectedTypeFilter }
     }
 
-    // Grouping by Month (Point 17: Monthly structure & organization)
-    // Oral tests are intentionally kept outside the monthly calendar.
-    val oralExams = remember(filteredExams) {
-        filteredExams.filter { it.examType == "ORAL" }.sortedByDescending { it.examDate }
-    }
-    val calendarExams = remember(filteredExams) {
-        filteredExams.filter { it.examType != "ORAL" }
-    }
+    // Every type has a dedicated section; matching dates never merge categories.
+    val examSections = remember(filteredExams) { ExamCategoryPolicy.partition(filteredExams) }
+    val oralExams = examSections.oral
+    val midtermExams = examSections.midterm
+    val finalExams = examSections.final
+    val calendarExams = examSections.monthly
     val examsByMonth = remember(calendarExams) {
         calendarExams.groupBy { getMonthKey(it.examDate) }.toSortedMap(compareByDescending { it })
     }
     val allMonthKeys = remember(examsByMonth) { examsByMonth.keys.toList() }
-    var selectedMonthFilter by remember { mutableStateOf<String?>(null) } // null = "جميع الأشهر"
+    var selectedMonthFilter by remember { mutableStateOf<String?>(null) } // null means all months
     var showMonthPicker by remember { mutableStateOf(false) }
     val monthPickerState = rememberDatePickerState(initialSelectedDateMillis = System.currentTimeMillis())
 
@@ -388,7 +383,7 @@ fun ExamsScreen(
                 }
             } else {
                 // Month Filter Selector Tabs (Point 17)
-                if (allMonthKeys.size > 1) {
+                if ((selectedTypeFilter == null || selectedTypeFilter == "MONTHLY") && allMonthKeys.size > 1) {
                     item {
                         Row(
                             modifier = Modifier
@@ -456,7 +451,7 @@ fun ExamsScreen(
                             "FINAL" to "نهائي 🏆"
                         ).forEach { (typeKey, typeLabel) ->
                             val isTypeSelected = selectedTypeFilter == typeKey
-                            val typeCount = if (typeKey == null) exams.size else exams.count { it.examType == typeKey }
+                            val typeCount = ExamCategoryPolicy.count(exams, typeKey)
                             val displayLabel = "$typeLabel ($typeCount)"
                             val chipColor = when (typeKey) {
                                 "ORAL" -> CyanAccent
@@ -471,7 +466,7 @@ fun ExamsScreen(
                                     .border(1.dp, if (isTypeSelected) chipColor else GlassBorderSubtle, RoundedCornerShape(12.dp))
                                     .clickable {
                                         selectedTypeFilter = typeKey
-                                        if (typeKey == "ORAL") selectedMonthFilter = null
+                                        if (typeKey != null && typeKey != "MONTHLY") selectedMonthFilter = null
                                     }
                                     .padding(horizontal = 12.dp, vertical = 7.dp)
                             ) {
@@ -493,7 +488,8 @@ fun ExamsScreen(
                     examsByMonth
                 }
 
-                if (selectedMonthFilter != null && examsByMonth[selectedMonthFilter].isNullOrEmpty()) {
+                if ((selectedTypeFilter == null || selectedTypeFilter == "MONTHLY") &&
+                    selectedMonthFilter != null && examsByMonth[selectedMonthFilter].isNullOrEmpty()) {
                     item(key = "empty_month_${selectedMonthFilter}") {
                         GlassCard(
                             modifier = Modifier.fillMaxWidth(),
@@ -716,6 +712,72 @@ fun ExamsScreen(
                         )
                     }
                 }
+                if (selectedTypeFilter == null || selectedTypeFilter == "MIDTERM") {
+                    item(key = "midterm_exams_header") {
+                        ExamCategorySectionHeader(
+                            title = stringResource(R.string.exam_midterm_section_title),
+                            count = midtermExams.size,
+                            color = EmeraldGreen,
+                            icon = "\uD83D\uDCC4"
+                        )
+                    }
+                    if (midtermExams.isNotEmpty()) {
+                        item(key = "midterm_exams_table") {
+                            CanvasExamsTableBoard(
+                                exams = midtermExams,
+                                todayDateStr = todayDateStr,
+                                canDelete = canDeleteExams,
+                                onToggleDone = { examId, currentDone -> viewModel.toggleExamCompletion(examId, !currentDone) },
+                                onRowClick = { selectedExamForDetail = it },
+                                onDeleteClick = { examToDelete = it }
+                            )
+                        }
+                    } else if (selectedTypeFilter == "MIDTERM") {
+                        item(key = "midterm_exams_empty") {
+                            EmptyStateGlass(
+                                title = stringResource(R.string.exam_midterm_empty_title),
+                                subtitle = stringResource(R.string.exam_midterm_empty_description),
+                                icon = "\uD83D\uDCC4",
+                                actionButtonText = stringResource(R.string.exam_add_submit),
+                                onActionClick = { isLocalAddExamModalOpen = true }
+                            )
+                        }
+                    }
+                }
+
+                if (selectedTypeFilter == null || selectedTypeFilter == "FINAL") {
+                    item(key = "final_exams_header") {
+                        ExamCategorySectionHeader(
+                            title = stringResource(R.string.exam_final_section_title),
+                            count = finalExams.size,
+                            color = Color(0xFFFFB74D),
+                            icon = "\uD83C\uDFC6"
+                        )
+                    }
+                    if (finalExams.isNotEmpty()) {
+                        item(key = "final_exams_table") {
+                            CanvasExamsTableBoard(
+                                exams = finalExams,
+                                todayDateStr = todayDateStr,
+                                canDelete = canDeleteExams,
+                                onToggleDone = { examId, currentDone -> viewModel.toggleExamCompletion(examId, !currentDone) },
+                                onRowClick = { selectedExamForDetail = it },
+                                onDeleteClick = { examToDelete = it }
+                            )
+                        }
+                    } else if (selectedTypeFilter == "FINAL") {
+                        item(key = "final_exams_empty") {
+                            EmptyStateGlass(
+                                title = stringResource(R.string.exam_final_empty_title),
+                                subtitle = stringResource(R.string.exam_final_empty_description),
+                                icon = "\uD83C\uDFC6",
+                                actionButtonText = stringResource(R.string.exam_add_submit),
+                                onActionClick = { isLocalAddExamModalOpen = true }
+                            )
+                        }
+                    }
+                }
+
             }
         }
 
@@ -1450,6 +1512,27 @@ fun CanvasSmartStatusBadge(
 }
 
 // -------------------------------------------------------------
+@Composable
+private fun ExamCategorySectionHeader(title: String, count: Int, color: Color, icon: String) {
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        backgroundColor = MidnightSurface,
+        borderColor = color.copy(alpha = 0.35f)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(icon, fontSize = tanweerTextSize(17f))
+                Text(title, fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = color)
+            }
+            GlassPill(text = stringResource(R.string.exam_count_format, count), color = color, bgColor = color.copy(alpha = 0.12f))
+        }
+    }
+}
+
 // ADD EXAM SHEET (POINT 18: WITH EXAM TYPE SUPPORT)
 // -------------------------------------------------------------
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1464,7 +1547,7 @@ fun AddExamSheet(
     onUpdate: ((String, String, String, String, String, String, String) -> Unit)? = null
 ) {
     val availableSubjects = remember(gradeSubjects, initialExam?.id) {
-        if (initialExam != null && gradeSubjects.none { it.id == initialExam.subjectId }) {
+        val withLegacySubject = if (initialExam != null && gradeSubjects.none { it.id == initialExam.subjectId }) {
             gradeSubjects + SubjectItem(
                 id = initialExam.subjectId,
                 name = initialExam.subjectName,
@@ -1474,6 +1557,7 @@ fun AddExamSheet(
         } else {
             gradeSubjects
         }
+        ExamCategoryPolicy.subjectsForEditor(withLegacySubject, initialExam?.subjectId)
     }
     var selectedSubj by remember(initialExam?.id, availableSubjects) {
         mutableStateOf(availableSubjects.firstOrNull { it.id == initialExam?.subjectId } ?: availableSubjects.firstOrNull())
@@ -1770,7 +1854,7 @@ fun ExamDetailModal(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(text = "?????? ${exam.subjectName}", fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Black, color = TextPrimary)
+                                    Text(text = stringResource(R.string.exam_detail_subject_title, exam.subjectName), fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Black, color = TextPrimary)
                                     ExamTypePill(exam.examType)
                                 }
                                 Text(text = exam.title, fontSize = tanweerTextSize(13f), color = TextSecondary)
@@ -1817,11 +1901,11 @@ fun ExamDetailModal(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column {
-                                Text(text = "???? ????????:", fontSize = tanweerTextSize(11f), color = TextSecondary)
-                                Text(text = "$dayName ? ${exam.examDate}", fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = WarmAmber)
+                                Text(text = stringResource(R.string.exam_detail_date_label), fontSize = tanweerTextSize(11f), color = TextSecondary)
+                                Text(text = stringResource(R.string.exam_detail_date_value, dayName, exam.examDate), fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = WarmAmber)
                             }
                             GlassButton(
-                                text = if (exam.isCompleted) "????? ???????? ??" else "??? ???????? ?",
+                                text = if (exam.isCompleted) stringResource(R.string.exam_review_status_reviewed) else stringResource(R.string.exam_review_status_not_reviewed),
                                 color = if (exam.isCompleted) EmeraldGreen else CyanAccent,
                                 textColor = Color.White,
                                 onClick = onToggleDone,
@@ -1833,7 +1917,7 @@ fun ExamDetailModal(
                     if (!exam.requiredChapters.isNullOrBlank()) {
                         GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
                             Column(modifier = Modifier.padding(12.dp)) {
-                                Text(text = "?????? ?????????? ???????:", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent)
+                                Text(text = stringResource(R.string.exam_detail_chapters_heading), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent)
                                 Text(text = localizedChapterListLabel(exam.requiredChapters), fontSize = tanweerTextSize(13f), color = TextPrimary, modifier = Modifier.padding(top = 4.dp))
                             }
                         }
@@ -1842,7 +1926,7 @@ fun ExamDetailModal(
                     if (!exam.notes.isNullOrBlank()) {
                         GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
                             Column(modifier = Modifier.padding(12.dp)) {
-                                Text(text = "??????? ??????? ???????:", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = WarmAmber)
+                                Text(text = stringResource(R.string.exam_detail_notes_heading), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = WarmAmber)
                                 Text(text = exam.notes, fontSize = tanweerTextSize(13f), color = TextPrimary, modifier = Modifier.padding(top = 4.dp))
                             }
                         }
@@ -1866,7 +1950,7 @@ fun ExamDetailModal(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     GlassButton(
-                        text = "????? ??????? ??",
+                        text = stringResource(R.string.exam_detail_reminder_action),
                         color = WarmAmber,
                         textColor = Color.White,
                         onClick = onScheduleReminder,

@@ -1,5 +1,8 @@
 package com.magd.tanweer.data.remote
 
+import com.magd.tanweer.util.isTanweerApiOrigin
+import com.magd.tanweer.util.buildApiSessionHeaders
+
 import com.magd.tanweer.BuildConfig
 import com.magd.tanweer.data.model.*
 import com.squareup.moshi.JsonClass
@@ -722,6 +725,9 @@ interface TanweerApiService {
     @GET("api/v1/issues/{id}")
     suspend fun getIssueDetails(@Path("id") id: String): Response<IssueDetailResponse>
 
+    @DELETE("api/v1/issues/{id}")
+    suspend fun deleteIssue(@Path("id") id: String): Response<GenericResponse>
+
     @POST("api/v1/issues")
     suspend fun createIssue(@Body req: CreateIssueRequest): Response<GenericResponse>
 
@@ -822,17 +828,23 @@ object NetworkModule {
 
     private val authInterceptor = Interceptor { chain ->
         val original = chain.request()
+        val isApiRequest = isTanweerApiOrigin(original.url.toString(), BASE_URL)
+        val sessionHeaders = buildApiSessionHeaders(
+            remoteUrl = original.url.toString(),
+            apiBaseUrl = BASE_URL,
+            authToken = authToken,
+            deviceId = installationDeviceId,
+            appVersion = BuildConfig.VERSION_NAME,
+            appVersionCode = BuildConfig.VERSION_CODE.toString()
+        )
         val builder = original.newBuilder()
-        authToken?.let {
-            builder.addHeader("Authorization", "Bearer $it")
-        }
-        installationDeviceId?.let {
-            builder.header("X-Device-Id", it)
-        }
-        builder.header("X-App-Version", BuildConfig.VERSION_NAME)
-        builder.addHeader("X-App-Version-Code", BuildConfig.VERSION_CODE.toString())
+            .removeHeader("Authorization")
+            .removeHeader("X-Device-Id")
+            .removeHeader("X-App-Version")
+            .removeHeader("X-App-Version-Code")
+        sessionHeaders.forEach { (name, value) -> builder.header(name, value) }
         val response = chain.proceed(builder.build())
-        if (response.code == 401 && !original.url.encodedPath.contains("/auth/")) {
+        if (isApiRequest && response.code == 401 && !original.url.encodedPath.contains("/auth/")) {
             onSessionExpired?.invoke()
         }
         response

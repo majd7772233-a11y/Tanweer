@@ -1,5 +1,8 @@
 package com.magd.tanweer.ui.screens
 
+import com.magd.tanweer.util.AcademicAttachmentPolicy
+import com.magd.tanweer.ui.components.AcademicAttachmentStrip
+import com.magd.tanweer.data.remote.NetworkModule
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
@@ -820,7 +823,9 @@ fun AcademicContentPreviewDialog(
     content: com.magd.tanweer.data.model.ContentItem,
     onDismiss: () -> Unit
 ) {
-    val mediaUrls = content.media.map { it.url }
+    val attachments = remember(content.media) {
+        AcademicAttachmentPolicy.fromMedia(content.media, NetworkModule.apiBaseUrl)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -893,24 +898,8 @@ fun AcademicContentPreviewDialog(
                     }
                 }
 
-                if (mediaUrls.isNotEmpty()) {
-                    Text("📎 المرفقات والصور (${mediaUrls.size}):", fontSize = tanweerTextSize(12f), color = WarmAmber, fontWeight = FontWeight.Bold)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        for ((index, _) in mediaUrls.withIndex()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(GlassSurface)
-                                    .border(1.dp, GlassBorderSubtle, RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                            ) {
-                                Text("📷 مرفق ${index + 1}", fontSize = tanweerTextSize(11f), color = CyanAccent)
-                            }
-                        }
-                    }
+                if (attachments.isNotEmpty()) {
+                    AcademicAttachmentStrip(attachments = attachments)
                 }
 
                 Row(
@@ -979,6 +968,11 @@ fun AcademicHomeworkPreviewDialog(
                             color = TextPrimary
                         )
                     }
+                }
+                if (homework.mediaUrls.isNotEmpty()) {
+                    AcademicAttachmentStrip(
+                        attachments = AcademicAttachmentPolicy.fromUrls(homework.mediaUrls, NetworkModule.apiBaseUrl)
+                    )
                 }
             }
         },

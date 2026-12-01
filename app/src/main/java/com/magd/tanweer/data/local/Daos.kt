@@ -322,7 +322,7 @@ interface EventDao {
 
 @Dao
 interface IssueDao {
-    @Query("SELECT * FROM cached_issues WHERE groupId = :groupId ORDER BY createdAt DESC")
+    @Query("SELECT * FROM cached_issues WHERE groupId = :groupId AND syncStatus != 'DELETE_PENDING' ORDER BY createdAt DESC")
     fun getIssues(groupId: String): Flow<List<IssueEntity>>
 
     @Query("SELECT * FROM cached_issues WHERE id = :issueId LIMIT 1")
@@ -333,6 +333,12 @@ interface IssueDao {
 
     @Query("DELETE FROM cached_issues WHERE id = :id")
     suspend fun deleteIssueById(id: String)
+
+    @Query("UPDATE cached_issues SET syncStatus = :status WHERE id = :id")
+    suspend fun updateIssueSyncStatus(id: String, status: String)
+
+    @Query("DELETE FROM cached_issue_comments WHERE issueId = :issueId")
+    suspend fun deleteCommentsForIssue(issueId: String)
 
     @Query("UPDATE cached_issue_comments SET issueId = :newId WHERE issueId = :oldId")
     suspend fun updateCommentIssueId(oldId: String, newId: String)
@@ -390,10 +396,10 @@ interface IssueDao {
     @Query("UPDATE cached_issues SET syncStatus = :status WHERE id = :id")
     suspend fun updateSyncStatus(id: String, status: String)
 
-    @Query("DELETE FROM cached_issues WHERE groupId = :groupId AND syncStatus NOT IN ('PENDING', 'SYNCING', 'FAILED', 'DELETE_PENDING')")
+    @Query("DELETE FROM cached_issues WHERE groupId = :groupId AND syncStatus NOT IN ('PENDING', 'SYNCING', 'FAILED', 'DELETE_PENDING', 'DELETE_REJECTED')")
     suspend fun clearSyncedIssues(groupId: String)
 
-    @Query("SELECT * FROM cached_issues WHERE groupId = :groupId AND syncStatus IN ('PENDING', 'SYNCING', 'FAILED', 'DELETE_PENDING')")
+    @Query("SELECT * FROM cached_issues WHERE groupId = :groupId AND syncStatus IN ('PENDING', 'SYNCING', 'FAILED', 'DELETE_PENDING', 'DELETE_REJECTED')")
     suspend fun getPendingIssues(groupId: String): List<IssueEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -622,6 +628,15 @@ interface OutboxDao {
 
     @Query("SELECT * FROM outbox WHERE id = :id LIMIT 1")
     suspend fun getOutboxItemById(id: String): OutboxEntity?
+
+    @Query("SELECT * FROM outbox WHERE entityId = :issueId AND ((entityType = 'ISSUE_CREATE' AND operation = 'CREATE') OR (entityType = 'ISSUE' AND operation = 'CREATE')) AND status IN ('PENDING', 'SYNCING', 'FAILED') ORDER BY createdAt ASC LIMIT 1")
+    suspend fun getIssueCreateMutation(issueId: String): OutboxEntity?
+
+    @Query("UPDATE outbox SET status = 'PENDING', attempts = 0, lastAttemptAt = 0, error = NULL WHERE entityId = :issueId AND ((entityType = 'ISSUE_CREATE' AND operation = 'CREATE') OR (entityType = 'ISSUE' AND operation = 'CREATE')) AND status = 'FAILED'")
+    suspend fun requeueFailedIssueCreate(issueId: String): Int
+
+    @Query("SELECT * FROM outbox WHERE status = 'FAILED' AND entityType = 'ISSUE_DELETE' AND (:entityId IS NULL OR entityId = :entityId)")
+    suspend fun getFailedIssueDeleteItems(entityId: String? = null): List<OutboxEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOutbox(item: OutboxEntity)

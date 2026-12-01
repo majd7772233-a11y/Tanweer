@@ -181,6 +181,37 @@ describe('Student-created exam update ownership', () => {
     expect(db.row.title).toBe('Original exam');
   });
 
+  it('rejects changing an existing exam to PE or activity', async () => {
+    const db = new ExamUpdateDb();
+    const request = new Request('https://example.test/api/exams/exam_owner_1', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subjectId: 'pe' }),
+    });
+
+    const response = await handleUpdateExam('exam_owner_1', owner, request, makeEnv(db));
+    expect(response.status).toBe(400);
+    expect((await response.json() as any).error?.code).toBe('INVALID_EXAM_SUBJECT');
+    expect(db.updateCalls).toBe(0);
+    expect(db.row.subject_id).toBe('MATH');
+  });
+
+  it('allows a legacy PE exam to be edited without changing its subject', async () => {
+    const db = new ExamUpdateDb();
+    db.row.subject_id = 'pe';
+    const request = new Request('https://example.test/api/exams/exam_owner_1', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Legacy PE exam updated' }),
+    });
+
+    const response = await handleUpdateExam('exam_owner_1', owner, request, makeEnv(db));
+    expect(response.status).toBe(200);
+    expect(db.updateCalls).toBe(1);
+    expect(db.row.subject_id).toBe('pe');
+    expect(db.row.title).toBe('Legacy PE exam updated');
+  });
+
   it('preserves optional fields when they are omitted from the patch', async () => {
     const db = new ExamUpdateDb();
     const request = new Request('https://example.test/api/exams/exam_owner_1', {

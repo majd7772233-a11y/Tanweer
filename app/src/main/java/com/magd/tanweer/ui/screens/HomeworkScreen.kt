@@ -1,4 +1,4 @@
-package com.magd.tanweer.ui.screens
+﻿package com.magd.tanweer.ui.screens
 
 import com.magd.tanweer.R
 
@@ -61,6 +61,7 @@ import com.magd.tanweer.ui.GroupSyncSource
 import com.magd.tanweer.ui.TanweerViewModel
 import com.magd.tanweer.ui.components.*
 import com.magd.tanweer.ui.theme.*
+import com.magd.tanweer.util.AcademicAttachmentPolicy
 import com.magd.tanweer.util.HomeworkTaskKind
 import com.magd.tanweer.util.HomeworkTaskTypePolicy
 import com.magd.tanweer.util.HomeworkStudyDatePolicy
@@ -128,7 +129,6 @@ fun HomeworkScreen(
     val selectedStudyDate by viewModel.selectedDate.collectAsStateWithLifecycle()
     var isLocalAddModalOpen by rememberSaveable { mutableStateOf(false) }
     val isAddModalOpen = isLocalAddModalOpen || isAddModalOpenFromVm
-    var fullScreenImagePreviewUrl by remember { mutableStateOf<String?>(null) }
     var pendingReminderHw by remember { mutableStateOf<com.magd.tanweer.data.model.HomeworkItem?>(null) }
     var homeworkToEdit by remember { mutableStateOf<HomeworkItem?>(null) }
     var homeworkToDelete by remember { mutableStateOf<HomeworkItem?>(null) }
@@ -478,7 +478,6 @@ fun HomeworkScreen(
                             }
                         },
                         onRetrySync = { viewModel.retrySyncHomework(hw.id) },
-                        onImageClick = { url -> fullScreenImagePreviewUrl = url },
                         onOpenBookPage = if (!hw.pageNumbers.isNullOrBlank()) {
                             {
                                 val matchingBook = books.find { it.subjectId == hw.subjectId }
@@ -705,66 +704,6 @@ fun HomeworkScreen(
                     }
                 }
             )
-        }
-
-        // Full Screen Image Preview Modal
-        if (fullScreenImagePreviewUrl != null) {
-            Dialog(
-                onDismissRequest = { fullScreenImagePreviewUrl = null },
-                properties = DialogProperties(usePlatformDefaultWidth = false)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.95f))
-                        .clickable { fullScreenImagePreviewUrl = null },
-                    contentAlignment = Alignment.Center
-                ) {
-                    val imgUrl = fullScreenImagePreviewUrl!!
-                    val isLocalImage = imgUrl.startsWith("file://") ||
-                        (!imgUrl.startsWith("http://", true) && !imgUrl.startsWith("https://", true) &&
-                            !imgUrl.startsWith("/api/", true) && !imgUrl.startsWith("api/", true))
-                    if (isLocalImage) {
-                        val file = File(imgUrl.removePrefix("file://"))
-                        if (file.exists()) {
-                            val bmp = BitmapFactory.decodeFile(file.absolutePath)
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "معاينة صورة الواجب",
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp)
-                                        .clip(RoundedCornerShape(12.dp)),
-                                    contentScale = ContentScale.Fit
-                                )
-                            }
-                        }
-                    } else {
-                        AsyncImage(
-                            model = NetworkModule.resolveApiUrl(imgUrl),
-                            contentDescription = "معاينة صورة الواجب",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp)
-                                .clip(RoundedCornerShape(12.dp)),
-                            contentScale = ContentScale.Fit
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { fullScreenImagePreviewUrl = null },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(24.dp)
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.6f))
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = Color.White)
-                    }
-                }
-            }
         }
 
         if (showExactAlarmDialog) {
@@ -995,7 +934,6 @@ fun HomeworkCard(
     onDelete: () -> Unit = {},
     onToggle: () -> Unit,
     onRetrySync: (() -> Unit)? = null,
-    onImageClick: (String) -> Unit,
     onOpenBookPage: (() -> Unit)? = null,
     onSetReminder: (() -> Unit)? = null,
     onAddToDailyPlan: (() -> Unit)? = null,
@@ -1157,73 +1095,16 @@ fun HomeworkCard(
                 }
             }
 
-            // Attached Images Solution Preview Strip
             if (homework.mediaUrls.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MidnightSurface.copy(alpha = 0.7f))
-                        .padding(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "📷 صور وتوثيق الحل (${homework.mediaUrls.size}):",
-                            style = AppTypography.Caption.copy(color = CyanAccent, fontWeight = FontWeight.Bold)
-                        )
-                        Text(
-                            text = "اضغط للمعاينة 🔍",
-                            style = AppTypography.Meta.copy(color = TextMuted)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    LazyRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(homework.mediaUrls) { imgUrl ->
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, CyanGlow, RoundedCornerShape(8.dp))
-                                    .clickable { onImageClick(imgUrl) }
-                            ) {
-                                val isLocalImage = imgUrl.startsWith("file://") ||
-                                    (!imgUrl.startsWith("http://", true) && !imgUrl.startsWith("https://", true) &&
-                                        !imgUrl.startsWith("/api/", true) && !imgUrl.startsWith("api/", true))
-                                if (isLocalImage) {
-                                    val file = File(imgUrl.removePrefix("file://"))
-                                    if (file.exists()) {
-                                        val bmp = BitmapFactory.decodeFile(file.absolutePath)
-                                        if (bmp != null) {
-                                            Image(
-                                                bitmap = bmp.asImageBitmap(),
-                                                contentDescription = "صورة الحل",
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    AsyncImage(
-                                        model = NetworkModule.resolveApiUrl(imgUrl),
-                                        contentDescription = "صورة الحل",
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                AcademicAttachmentStrip(
+                    attachments = AcademicAttachmentPolicy.fromUrls(
+                        homework.mediaUrls,
+                        NetworkModule.apiBaseUrl
+                    )
+                )
             }
 
+            Spacer(modifier = Modifier.height(10.dp))
             Spacer(modifier = Modifier.height(10.dp))
 
             if (homework.syncStatus != "SYNCED") {

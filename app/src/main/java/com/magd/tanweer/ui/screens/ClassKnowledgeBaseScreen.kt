@@ -1,5 +1,7 @@
 package com.magd.tanweer.ui.screens
 
+import com.magd.tanweer.util.AcademicAttachmentPolicy
+import com.magd.tanweer.data.remote.NetworkModule
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -524,15 +526,11 @@ fun KnowledgeContentCard(
                     modifier = Modifier.padding(top = 4.dp)
                 )
             }
-            if (item.media.isNotEmpty()) {
-                Text(
-                    text = "📷 يحتوي ${item.media.size} صفحات صور موثقة",
-                    fontSize = tanweerTextSize(11f),
-                    color = EmeraldGreen,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
+            val attachments = remember(item.media) {
+                AcademicAttachmentPolicy.fromMedia(item.media, NetworkModule.apiBaseUrl)
             }
+            AcademicAttachmentStrip(attachments = attachments)
+
         }
     }
 }
@@ -604,6 +602,11 @@ fun KnowledgeHomeworkCard(
                     Text(actionLabel, fontSize = tanweerTextSize(11f), color = CyanAccent, fontWeight = FontWeight.Bold)
                 }
             }
+            val attachments = remember(homework.mediaUrls) {
+                AcademicAttachmentPolicy.fromUrls(homework.mediaUrls, NetworkModule.apiBaseUrl)
+            }
+            AcademicAttachmentStrip(attachments = attachments)
+
         }
     }
 }

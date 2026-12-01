@@ -167,6 +167,22 @@ describe('Server-to-Android Mappers (snake_case -> camelCase Contract)', () => {
     expect((mapped as any).author_grade_section).toBeUndefined();
   });
 
+  it('maps the stable issue creator ID for owner-only actions', () => {
+    const mapped = mapIssue({
+      id: 'issue_owner_1',
+      group_id: 'class_10_A',
+      created_by: 'usr_issue_owner_9',
+      author_name: '??? ???? ???????',
+      title: '???? ??????',
+      comments_count: 2,
+      created_at: 1700000000000,
+    });
+
+    expect(mapped.createdByUserId).toBe('usr_issue_owner_9');
+    expect(mapped.authorName).toBe('??? ???? ???????');
+    expect((mapped as any).created_by).toBeUndefined();
+  });
+
   it('preserves the verified-teacher-answer marker in the issue comment contract', () => {
     const teacherAnswer = mapIssueComment({
       id: 'comment_teacher',

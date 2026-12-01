@@ -168,7 +168,9 @@ data class IssueEntity(
     val subjectIcon: String?,
     val commentsCount: Int,
     val createdAt: Long,
-    val syncStatus: String = "SYNCED"
+    val syncStatus: String = "SYNCED",
+    @ColumnInfo(defaultValue = "''")
+    val createdByUserId: String = ""
 )
 
 @Entity(tableName = "cached_issue_comments")

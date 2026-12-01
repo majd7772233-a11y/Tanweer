@@ -3462,6 +3462,14 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun queueDeleteIssue(issueId: String, onDone: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            onDone(repository.queueDeleteIssue(issueId))
+        }
+    }
+
+    suspend fun refreshIssueDetails(issueId: String): SyncResult = repository.syncIssueDetails(issueId)
+
     fun addIssueComment(
         issueId: String,
         comment: String,

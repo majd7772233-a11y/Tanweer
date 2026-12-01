@@ -1371,6 +1371,7 @@ class TanweerRepository(
                             status = it.status,
                             bestCommentId = it.bestCommentId,
                             authorName = it.authorName,
+                            createdByUserId = it.createdByUserId,
                             subjectName = it.subjectName,
                             subjectIcon = it.subjectIcon,
                             commentsCount = it.commentsCount,
@@ -2597,6 +2598,7 @@ class TanweerRepository(
                     status = it.status,
                     bestCommentId = it.bestCommentId,
                     authorName = it.authorName,
+                    createdByUserId = it.createdByUserId,
                     subjectName = it.subjectName,
                     subjectIcon = it.subjectIcon,
                     commentsCount = it.commentsCount,
@@ -2621,6 +2623,7 @@ class TanweerRepository(
                     status = it.status,
                     bestCommentId = it.bestCommentId,
                     authorName = it.authorName,
+                    createdByUserId = it.createdByUserId,
                     subjectName = it.subjectName,
                     subjectIcon = it.subjectIcon,
                     commentsCount = it.commentsCount,
@@ -4608,6 +4611,48 @@ class TanweerRepository(
             }
         }
 
+    /**
+     * Hides an owner's issue locally and persists a server DELETE operation.
+     * Room data is retained until the server acknowledges deletion; a permanent
+     * authorization/validation rejection restores the row through the queue.
+     */
+    suspend fun queueDeleteIssue(issueId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        issueDataMutex.withLock {
+            val user = db.userDao().getUserSync()
+                ?: return@withLock Result.failure(IllegalStateException("\u064a\u062c\u0628 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062f\u062e\u0648\u0644 \u0623\u0648\u0644\u0627\u064b"))
+            val issue = db.issueDao().getIssueSync(issueId)
+                ?: return@withLock Result.success(Unit)
+            if (issue.createdByUserId.isBlank() || issue.createdByUserId != user.id) {
+                return@withLock Result.failure(SecurityException("\u0644\u0627 \u064a\u0645\u0643\u0646\u0643 \u062d\u0630\u0641 \u0627\u0633\u062a\u0641\u0633\u0627\u0631 \u0644\u0627 \u062a\u0645\u0644\u0643\u0647"))
+            }
+
+            val operationId = "ob_issue_delete_$issueId"
+            db.withTransaction {
+                val existing = db.outboxDao().getOutboxItemById(operationId)
+                val pendingCreate = db.outboxDao().getIssueCreateMutation(issueId)
+                if (pendingCreate?.status == "FAILED") {
+                    db.outboxDao().requeueFailedIssueCreate(issueId)
+                }
+                if (existing == null) {
+                    db.outboxDao().insertOutbox(
+                        OutboxEntity(
+                            id = operationId,
+                            entityType = "ISSUE_DELETE",
+                            entityId = issueId,
+                            operation = "DELETE",
+                            payloadJson = JSONObject().put("issueId", issueId).put("groupId", issue.groupId).toString()
+                        )
+                    )
+                } else if (existing.status == "FAILED") {
+                    db.outboxDao().updateOutboxStatus(operationId, status = "PENDING", now = System.currentTimeMillis(), error = null)
+                }
+                db.issueDao().updateIssueSyncStatus(issueId, "DELETE_PENDING")
+            }
+            mutationQueue.triggerDrain()
+            Result.success(Unit)
+        }
+    }
+
     suspend fun retrySyncIssueComment(
         issueId: String,
         commentId: String,
@@ -4715,6 +4760,7 @@ class TanweerRepository(
             status = "OPEN",
             bestCommentId = null,
             authorName = authorName,
+            createdByUserId = db.userDao().getUserSync()?.id.orEmpty(),
             subjectName = subject?.name,
             subjectIcon = subject?.icon,
             commentsCount = 0,

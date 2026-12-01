@@ -138,6 +138,7 @@ class UnifiedMutationQueue private constructor(
                 item.entityType == "EXAM" && (item.operation == "CREATE" || payload?.has("examDate") == true) -> "EXAM_CREATE"
                 item.entityType == "CONTENT" || item.entityType == "LESSON" -> "LESSON_CREATE"
                 item.entityType == "COMMENT" -> "ISSUE_COMMENT_CREATE"
+                item.entityType == "ISSUE" && item.operation == "DELETE" -> "ISSUE_DELETE"
                 item.entityType == "ISSUE" -> "ISSUE_CREATE"
                 item.entityType == "EVENT" -> "EVENT_CREATE"
                 item.entityType == "CORRECTION" -> "CORRECTION_REQUEST"
@@ -195,8 +196,12 @@ class UnifiedMutationQueue private constructor(
     suspend fun retryFailedMutations(entityId: String? = null): Int = withContext(Dispatchers.IO) {
         if (entityId != null && entityId.isBlank()) return@withContext 0
         val failedExamCreates = outboxDao.getFailedExamCreateItems(entityId)
+        val failedIssueDeletes = outboxDao.getFailedIssueDeleteItems(entityId)
         val requeued = outboxDao.requeueFailedItems(entityId)
         if (requeued > 0) {
+            failedIssueDeletes.forEach { failed ->
+                db.issueDao().updateIssueSyncStatus(failed.entityId, "DELETE_PENDING")
+            }
             failedExamCreates.distinctBy { it.entityId }.forEach { failed ->
                 db.examDao().updateSyncStatus(failed.entityId, "PENDING")
             }
@@ -218,6 +223,19 @@ class UnifiedMutationQueue private constructor(
         if (requeued > 0) triggerDrain()
         requeued
     }
+    private suspend fun mutationEntityKey(item: OutboxEntity): String? {
+        val parentIssueId = if (item.entityType == "ISSUE_COMMENT" || item.entityType == "ISSUE_COMMENT_CREATE") {
+            db.issueDao().getCommentById(item.entityId)?.issueId
+        } else {
+            null
+        }
+        return com.magd.tanweer.util.IssueMutationOrderingPolicy.entityKey(
+            item.entityType,
+            item.entityId,
+            parentIssueId
+        )
+    }
+
     /**
      * Drains all pending items in the outbox queue using unified execution and atomic reservation.
      */
@@ -238,7 +256,7 @@ class UnifiedMutationQueue private constructor(
                     if (!isDrainAllowed) break
                     val currentItem = outboxDao.getOutboxItemById(rawItem.id) ?: continue
                     val item = normalizeLegacyOperation(currentItem)
-                    val entityKey = if (item.entityId.isNotBlank()) "${item.entityType}:${item.entityId}" else null
+                    val entityKey = mutationEntityKey(item)
 
                     // Mutations for one entity are ordered within its own domain. An
                     // earlier retry/backoff or in-flight claim blocks later mutations
@@ -522,6 +540,39 @@ class UnifiedMutationQueue private constructor(
                         false
                     }
                 }
+                "ISSUE_DELETE" -> {
+                    val response = api.deleteIssue(item.entityId)
+                    when {
+                        response.isSuccessful || response.code() == 404 -> {
+                            db.withTransaction {
+                                val pendingComments = db.issueDao().getPendingComments(item.entityId)
+                                pendingComments.forEach { comment -> outboxDao.deleteByEntityId(comment.id) }
+                                db.issueDao().deleteCommentsForIssue(item.entityId)
+                                db.issueDao().deleteIssueById(item.entityId)
+                                outboxDao.deleteByEntityId(item.entityId)
+                            }
+                            true
+                        }
+                        response.code() in 400..499 && response.code() !in listOf(408, 429) -> {
+                            val code = response.code()
+                            val message = if (code == 401 || code == 403) {
+                                "\u0644\u0627 \u062a\u0645\u062a\u0644\u0643 \u0635\u0644\u0627\u062d\u064a\u0629 \u062d\u0630\u0641 \u0647\u0630\u0627 \u0627\u0644\u0627\u0633\u062a\u0641\u0633\u0627\u0631\u061b \u0623\u064f\u0639\u064a\u062f \u0625\u0638\u0647\u0627\u0631\u0647 \u0641\u064a \u0627\u0644\u0642\u0627\u0626\u0645\u0629 ($code)"
+                            } else {
+                                "\u0631\u0641\u0636 \u0627\u0644\u062e\u0627\u062f\u0645 \u062d\u0630\u0641 \u0627\u0644\u0627\u0633\u062a\u0641\u0633\u0627\u0631\u061b \u0623\u064f\u0639\u064a\u062f \u0625\u0638\u0647\u0627\u0631\u0647 \u0641\u064a \u0627\u0644\u0642\u0627\u0626\u0645\u0629 ($code)"
+                            }
+                            db.withTransaction {
+                                db.issueDao().updateIssueSyncStatus(item.entityId, "DELETE_REJECTED")
+                                outboxDao.deleteOutbox(item.id)
+                            }
+                            _syncErrors.emit(SyncErrorInfo(operation = "DELETE", entityId = item.entityId, message = message))
+                            true
+                        }
+                        else -> {
+                            handleMutationFailure(item, "\u062a\u0639\u0630\u0631 \u062d\u0630\u0641 \u0627\u0644\u0627\u0633\u062a\u0641\u0633\u0627\u0631 \u0645\u0624\u0642\u062a\u0627\u064b (${response.code()})\u061b \u0633\u062a\u062a\u0645 \u0625\u0639\u0627\u062f\u0629 \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629 \u0644\u0627\u062d\u0642\u0627\u064b")
+                            false
+                        }
+                    }
+                }
                 "ISSUE_COMMENT", "ISSUE_COMMENT_CREATE" -> {
                     IssueDataSyncCoordinator.mutex.withLock {
                         val comment = db.issueDao().getCommentById(item.entityId)
@@ -788,6 +839,7 @@ class UnifiedMutationQueue private constructor(
                 "CONTENT_UPLOAD", "LESSON_CREATE" -> db.contentDao().updateSyncStatus(item.entityId, "FAILED")
                 "EXAM_CREATE" -> db.examDao().updateSyncStatus(item.entityId, "FAILED")
                 "EVENT_CREATE" -> db.eventDao().updateSyncStatus(item.entityId, "FAILED")
+                "ISSUE_DELETE" -> db.issueDao().updateIssueSyncStatus(item.entityId, "DELETE_REJECTED")
             }
         }
 

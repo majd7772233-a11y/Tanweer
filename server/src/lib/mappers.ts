@@ -148,6 +148,7 @@ export function mapIssue(r: any) {
     status: r.status ?? 'OPEN',
     bestCommentId: r.best_comment_id ?? r.bestCommentId ?? null,
     authorName: r.author_name ?? r.authorName ?? '',
+    createdByUserId: r.created_by ?? r.createdByUserId ?? '',
     subjectName: r.subject_name ?? r.subjectName ?? null,
     subjectIcon: r.subject_icon ?? r.subjectIcon ?? null,
     commentsCount: Number(r.comments_count ?? r.commentsCount ?? 0),

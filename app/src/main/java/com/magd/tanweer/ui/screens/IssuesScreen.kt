@@ -210,6 +210,7 @@ fun IssuesScreen(
                 items(filteredIssues, key = { it.id }) { issue ->
                     IssueListItemCard(
                         issue = issue,
+                        currentUserId = currentUser?.id.orEmpty(),
                         onClick = { selectedIssueId = issue.id }
                     )
                 }
@@ -244,6 +245,7 @@ fun IssuesScreen(
 @Composable
 fun IssueListItemCard(
     issue: IssueItem,
+    currentUserId: String = "",
     onClick: () -> Unit
 ) {
     val status = IssueStatusPolicy.fromApiValue(issue.status)
@@ -328,9 +330,13 @@ fun IssueListItemCard(
             if (issue.syncStatus != "SYNCED") {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = if (issue.syncStatus == "FAILED") "⚠️ محفوظ محلياً فقط (لم يُرفع للسيرفر)" else "🔄 جاري المزامنة مع السيرفر...",
+                    text = when (issue.syncStatus) {
+                        "DELETE_REJECTED" -> stringResource(R.string.issue_delete_rejected_restored)
+                        "FAILED" -> stringResource(R.string.issue_saved_locally_only)
+                        else -> stringResource(R.string.issue_syncing_status)
+                    },
                     fontSize = tanweerTextSize(10f),
-                    color = if (issue.syncStatus == "FAILED") Color(0xFFFF8A80) else CyanAccent
+                    color = if (issue.syncStatus in setOf("FAILED", "DELETE_REJECTED")) Color(0xFFFF8A80) else CyanAccent
                 )
             }
 
@@ -342,8 +348,11 @@ fun IssueListItemCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "سأل: ${issue.authorName}",
-                    fontSize = tanweerTextSize(11f),
+                    text = if (issue.createdByUserId.isNotBlank() && issue.createdByUserId == currentUserId) {
+                        stringResource(R.string.issue_asked_by_you)
+                    } else {
+                        stringResource(R.string.issue_asked_by, issue.authorName)
+                    },
                     color = TextSecondary
                 )
 
@@ -377,8 +386,23 @@ fun IssueDetailView(
 ) {
     BackHandler { onBack() }
 
-    LaunchedEffect(issueId) {
-        viewModel.syncIssueDetails(issueId)
+    var detailsSyncState by remember(issueId) { mutableStateOf("LOADING") }
+    var detailsSyncMessage by remember(issueId) { mutableStateOf<String?>(null) }
+    var detailsRetryNonce by remember(issueId) { mutableIntStateOf(0) }
+    LaunchedEffect(issueId, detailsRetryNonce) {
+        detailsSyncState = "LOADING"
+        detailsSyncMessage = null
+        when (val result = viewModel.refreshIssueDetails(issueId)) {
+            is com.magd.tanweer.data.repository.SyncResult.Success -> detailsSyncState = "SUCCESS"
+            is com.magd.tanweer.data.repository.SyncResult.Offline -> {
+                detailsSyncState = "OFFLINE"
+                detailsSyncMessage = result.reason
+            }
+            is com.magd.tanweer.data.repository.SyncResult.Error -> {
+                detailsSyncState = "ERROR"
+                detailsSyncMessage = result.message
+            }
+        }
     }
 
     val issue by viewModel.repository.getIssue(issueId)
@@ -398,7 +422,7 @@ fun IssueDetailView(
         val hasGlobalApproval = currentRole in setOf(
             "TEACHER", "VERIFIED_TEACHER", "ADMIN", "ADMINISTRATOR", "SYSTEM_OWNER", "OWNER"
         )
-        val isIssueAuthor = issue?.authorName == currentUser?.fullName
+        val isIssueAuthor = issue?.createdByUserId?.isNotBlank() == true && issue?.createdByUserId == userId
         if (hasGlobalApproval || isIssueAuthor) return@LaunchedEffect
 
         viewModel.repository.getGroupMembers(groupId).onSuccess { response ->
@@ -411,11 +435,13 @@ fun IssueDetailView(
     }
 
     val canApproveBestAnswer =
-        issue?.authorName == currentUser?.fullName ||
+        (issue?.createdByUserId?.isNotBlank() == true && issue?.createdByUserId == currentUser?.id) ||
             isApprovedGroupTeacher ||
             currentRole in setOf("TEACHER", "VERIFIED_TEACHER", "ADMIN", "ADMINISTRATOR", "SYSTEM_OWNER", "OWNER")
     val context = LocalContext.current
-    var replyText by remember { mutableStateOf("") }
+    val canDeleteIssue = issue?.createdByUserId?.isNotBlank() == true && issue?.createdByUserId == currentUser?.id
+    var showDeleteConfirmation by remember(issueId) { mutableStateOf(false) }
+    var replyText by remember(issueId) { mutableStateOf("") }
 
     val bestComment = remember(comments) {
         comments.find { it.isBestAnswer }
@@ -458,6 +484,11 @@ fun IssueDetailView(
                     )
                 }
 
+                if (canDeleteIssue) {
+                    IconButton(onClick = { showDeleteConfirmation = true }) {
+                        Icon(Icons.Default.DeleteOutline, contentDescription = stringResource(R.string.issue_delete_action), tint = RubyRed)
+                    }
+                }
                 issue?.let { iss ->
                     val status = IssueStatusPolicy.fromApiValue(iss.status)
                     val statusColor = when (status) {
@@ -535,8 +566,11 @@ fun IssueDetailView(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "طرح بواسطة: ${issue!!.authorName}",
-                                        fontSize = tanweerTextSize(11f),
+                                        text = if (issue!!.createdByUserId.isNotBlank() && issue!!.createdByUserId == currentUser?.id) {
+                                            stringResource(R.string.issue_asked_by_you)
+                                        } else {
+                                            stringResource(R.string.issue_asked_by, issue!!.authorName)
+                                        },
                                         color = TextMuted
                                     )
                                     Text(
@@ -613,6 +647,16 @@ fun IssueDetailView(
                     }
                 }
 
+                if (comments.isNotEmpty() && detailsSyncState in setOf("LOADING", "OFFLINE", "ERROR")) {
+                    item(key = "issue_details_refresh_status") {
+                        Text(
+                            text = if (detailsSyncState == "LOADING") stringResource(R.string.issue_answers_refreshing_cache) else stringResource(R.string.issue_answers_showing_cache),
+                            fontSize = tanweerTextSize(10f),
+                            color = TextMuted
+                        )
+                    }
+                }
+
                 // Other Answers
                 item {
                     Text(
@@ -625,12 +669,41 @@ fun IssueDetailView(
                 }
 
                 if (otherComments.isEmpty() && bestComment == null) {
-                    item {
-                        EmptyStateGlass(
-                            title = "لا توجد إجابات بعد",
-                            subtitle = "كن أول من يساعد ويقدم الحل والشرح النموذجي لهذا السؤال!",
-                            icon = "💡"
-                        )
+                    item(key = "issue_comments_state_$detailsSyncState") {
+                        when (detailsSyncState) {
+                            "LOADING" -> Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(color = CyanAccent)
+                                Text(stringResource(R.string.issue_answers_loading), color = TextSecondary)
+                            }
+                            "SUCCESS" -> EmptyStateGlass(
+                                title = stringResource(R.string.issue_answers_empty_title),
+                                subtitle = stringResource(R.string.issue_answers_empty_description),
+                                icon = "\uD83D\uDCA1"
+                            )
+                            else -> Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (detailsSyncState == "OFFLINE") stringResource(R.string.issue_answers_offline) else stringResource(R.string.issue_answers_load_failed),
+                                    color = WarmAmber,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                detailsSyncMessage?.takeIf { it.isNotBlank() }?.let {
+                                    Text(it, color = TextSecondary, fontSize = tanweerTextSize(11f))
+                                }
+                                TextButton(onClick = { detailsRetryNonce++ }) {
+                                    Icon(Icons.Default.Refresh, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.issue_answers_retry))
+                                }
+                            }
+                        }
                     }
                 } else {
                     items(otherComments, key = { it.id }) { comment ->
@@ -767,6 +840,40 @@ fun IssueDetailView(
                 }
             }
         }
+    }
+
+    if (showDeleteConfirmation && canDeleteIssue) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirmation = false },
+            title = { Text(stringResource(R.string.issue_delete_confirm_title), color = RubyRed, fontWeight = FontWeight.Bold) },
+            text = { Text(stringResource(R.string.issue_delete_confirm_description), color = TextSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirmation = false
+                        viewModel.queueDeleteIssue(issueId) { result ->
+                            if (result.isSuccess) {
+                                Toast.makeText(context, R.string.issue_delete_queued, Toast.LENGTH_SHORT).show()
+                                onBack()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    result.exceptionOrNull()?.message ?: context.getString(R.string.issue_delete_failed),
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RubyRed)
+                ) { Text(stringResource(R.string.issue_delete_confirm_action), color = Color.White) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirmation = false }) {
+                    Text(stringResource(R.string.issue_delete_cancel), color = TextSecondary)
+                }
+            },
+            containerColor = MidnightSurface
+        )
     }
 }
 

@@ -1,5 +1,7 @@
 package com.magd.tanweer.ui.screens
 
+import com.magd.tanweer.util.AcademicAttachmentPolicy
+import com.magd.tanweer.data.remote.NetworkModule
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -1095,23 +1097,9 @@ fun CalendarScreen(
                     }
 
                     if (hw.mediaUrls.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(text = "المرفقات (${hw.mediaUrls.size}):", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            hw.mediaUrls.take(3).forEach { url ->
-                                AsyncImage(
-                                    model = url,
-                                    contentDescription = stringResource(R.string.calendar_assignment_attachment),
-                                    modifier = Modifier
-                                        .size(70.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .border(1.dp, GlassBorder, RoundedCornerShape(8.dp))
-                                )
-                            }
-                        }
+                        AcademicAttachmentStrip(
+                            attachments = AcademicAttachmentPolicy.fromUrls(hw.mediaUrls, NetworkModule.apiBaseUrl)
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
