@@ -1096,3 +1096,14 @@ These were source-audited and CI-green as of the 2026-11-07 checkpoint. The user
 - No device/emulator test, no Release signing, no deploy, no remote D1 migration/write, no secrets change, no live data mutation. Exact-SHA CI pending until commit/push.
 - PR #6 must remain Open + Draft + Unmerged; do not merge or close it. Keep main unchanged. Do not submit/terminate WebGPT task token 214b5ac4-d6a7-46b4-b46c-40bdc45328fe; leave it RUNNING.
 - Next: complete full diff/security/route review; rerun final checks; commit and push only work/release-readiness; verify exact-SHA Android + Server CI and PR state. Phase 5 physical-device acceptance remains open.
+
+## 2026-12-01 — Phase 3 push and CI completion
+
+- Implementation commit: f63096071be4ca7f19caf325f9e869d56d7f1b72 — fix: implement phase-three profile approvals and bug reports.
+- Pushed only to origin/work/release-readiness. Remote work branch points to f63096071be4ca7f19caf325f9e869d56d7f1b72; main remains 64143994070bcdc410cf044379fe2801da8f9a3c.
+- Server GitHub checks PASS: runs 46650145032 and 46650134559.
+- Android GitHub workflow PASS: run 46650144715. Unit tests, Assemble Debug APK and Upload Debug APK all passed. Release signing steps were skipped as expected for pull_request; Debug artifact uploaded.
+- Local Windows Android suite remains 386/388 due two previously known failures in ChatMessageTimelinePresentationTest (U+0020/U+202F) and StudentNotebookManagerTest (Windows/Robolectric AtomicFile). Linux CI passed the Android unit test step.
+- PR #6 remains OPEN, DRAFT, UNMERGED, base main, head work/release-readiness.
+- No Worker deployment, no remote D1 migrations or writes, no live-data changes, and no physical-device test. Phase 5 acceptance remains open.
+- WebGPT task token 214b5ac4-d6a7-46b4-b46c-40bdc45328fe remains RUNNING and must not be submitted or terminated.

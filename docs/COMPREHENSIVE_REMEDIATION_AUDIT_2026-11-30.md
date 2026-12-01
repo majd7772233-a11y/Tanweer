@@ -811,7 +811,8 @@
 - Server: 52 ملف اختبار / 374 اختباراً ناجحاً؛ TypeScript tsc --noEmit ناجح.
 - Android: Kotlin Staging Debug compilation ناجح؛ الاختبارات الكاملة 388، منها 386 ناجحاً واثنان معروفان خارج ملفات المرحلة: U+0020/U+202F في ChatMessageTimelinePresentationTest، وWindows/Robolectric AtomicFile round-trip في StudentNotebookManagerTest.
 - SQLite in-memory: migrations 0037/0038 نجحت، وPRAGMA foreign_key_check فارغ، وتم اختبار إعادة تفعيل عضوية شعبة قائمة.
-- لا يوجد تثبيت على جهاز/محاكي، ولا نشر Worker، ولا تطبيق migration على D1 بعيد أو كتابة بيانات حية أو تغيير أسرار. اختبار exact-SHA CI ينتظر commit/push.
+- GitHub CI على commit f63096071be4ca7f19caf325f9e869d56d7f1b72: Server PASS (46650145032 و46650134559)، وAndroid PASS بما فيه unit tests وتجميع Debug APK ورفع artifact (46650144715).
+- لا يوجد تثبيت على جهاز/محاكي، ولا نشر Worker، ولا تطبيق migration على D1 بعيد أو كتابة بيانات حية أو تغيير أسرار؛ Phase 5 device acceptance ما زالت مفتوحة.
 - PR #6 يبقى Open + Draft + Unmerged، وmain دون تغيير. قبول Phase 5 على جهاز فعلي ما زال مفتوحاً.
 
 التفاصيل التنفيذية الكاملة: docs/PHASE3_PROFILE_APPROVALS_BUG_REPORTS_2026-12-01.md.
