@@ -187,6 +187,7 @@ fun GroupsScreen(
             .take(6)
     }
     var showGroupInformation by remember { mutableStateOf(false) }
+    var showGroupPollsDialog by remember(activeChatGroupId) { mutableStateOf(false) }
     var pendingDeleteMessage by remember { mutableStateOf<ChatMessageItem?>(null) }
     var deletingMessageId by remember { mutableStateOf<String?>(null) }
     var reactionPickerMessage by remember { mutableStateOf<ChatMessageItem?>(null) }
@@ -536,6 +537,9 @@ fun GroupsScreen(
                                     tint = CyanAccent
                                 )
                             }
+                            IconButton(onClick = { showGroupPollsDialog = true }, modifier = Modifier.testTag("group_chat_polls_open")) {
+                                Text("\uD83D\uDCCA", fontSize = tanweerTextSize(18f))
+                            }
                             IconButton(onClick = { showGroupInformation = true }) {
                                 Icon(
                                     Icons.Default.Info,
@@ -786,6 +790,14 @@ fun GroupsScreen(
                                         bodyColor = TextPrimary,
                                         bodyFontSize = tanweerTextSize(13f)
                                     )
+                                    if (msg.messageType == "POLL" && msg.deletedAt == null) {
+                                        TextButton(
+                                            onClick = { showGroupPollsDialog = true },
+                                            modifier = Modifier.testTag("chat_poll_open_${msg.id}")
+                                        ) {
+                                            Text("\uD83D\uDCCA " + stringResource(R.string.group_chat_poll_open), color = CyanAccent, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
                                     if (msg.deletedAt == null && !msg.attachmentId.isNullOrBlank()) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
@@ -1292,6 +1304,15 @@ fun GroupsScreen(
                         Text(stringResource(R.string.chat_group_close))
                     }
                 }
+            )
+        }
+        if (showGroupPollsDialog && !activeChatGroupId.isNullOrBlank()) {
+            GroupChatPollsDialog(
+                groupId = activeChatGroupId,
+                viewModel = viewModel,
+                currentUserId = currentUser?.id,
+                canManage = activeChatCanPin,
+                onDismiss = { showGroupPollsDialog = false }
             )
         }
         if (showGroupInformation) {

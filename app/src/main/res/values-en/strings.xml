@@ -749,7 +749,23 @@
     <string name="group_chat_pinned_attachment">Pinned attachment</string>
     <string name="group_chat_typing_single">%1$s is typing…</string>
     <string name="group_chat_typing_multiple">%1$s and %2$d others are typing…</string>
+    <string name="group_chat_polls_title">Group polls</string>
+    <string name="group_chat_polls_empty">No polls have been created yet</string>
+    <string name="group_chat_poll_create">Create poll</string>
+    <string name="group_chat_poll_question">Question</string>
+    <string name="group_chat_poll_option_one">Option 1</string>
+    <string name="group_chat_poll_option_two">Option 2</string>
+    <string name="group_chat_poll_option_three">Option 3 (optional)</string>
+    <string name="group_chat_poll_allow_multiple">Allow multiple choices</string>
+    <string name="group_chat_poll_hide_voters">Hide voter names</string>
+    <string name="group_chat_poll_closed">Closed</string>
+    <string name="group_chat_poll_close">Close poll</string>
     <string name="group_chat_mention_open">Open mentioned message</string>
     <string name="group_chat_mention_hint">Mention a group member</string>
     <string name="group_chat_mention_limit">You can mention up to ten members in one message</string>
+    <string name="group_chat_poll_votes">votes</string>
+    <string name="group_chat_poll_multiple_hint">Choose one or more options</string>
+    <string name="group_chat_poll_option_label">Option %1$d</string>
+    <string name="group_chat_poll_add_option">Add another option</string>
+    <string name="group_chat_poll_open">View poll and vote</string>
 </resources>

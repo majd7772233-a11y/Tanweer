@@ -4725,6 +4725,18 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             repository.refreshGroupMessagePins(groupId)
         }
     }
+    fun loadGroupChatPolls(groupId: String, onResult: (List<GroupChatPollItem>) -> Unit) {
+        viewModelScope.launch { onResult(repository.getGroupChatPolls(groupId)) }
+    }
+    fun createGroupChatPoll(groupId: String, request: CreateGroupChatPollRequest, onComplete: (String?) -> Unit) {
+        viewModelScope.launch { onComplete(repository.createGroupChatPoll(groupId, request)) }
+    }
+    fun voteGroupChatPoll(groupId: String, pollId: String, optionIds: List<String>, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch { onComplete(repository.voteGroupChatPoll(groupId, pollId, optionIds)) }
+    }
+    fun closeGroupChatPoll(groupId: String, pollId: String, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch { onComplete(repository.closeGroupChatPoll(groupId, pollId)) }
+    }
     fun setGroupChatMessagePin(message: ChatMessageItem, pinned: Boolean, onComplete: (GroupChatPinActionResult) -> Unit) {
         viewModelScope.launch {
             onComplete(repository.setGroupChatMessagePin(message.groupId, message.id, pinned))

@@ -861,3 +861,10 @@ Phase 6.5 group-message mentions and in-app notification deep links are implemen
 Verification: server TypeScript PASS; 62 Vitest files / 487 tests PASS; Android compile PASS; 97 unit-test XML reports / 424 Android tests PASS; Staging APK PASS (35,039,550 bytes; SHA-256 `4AC9FC824CE8FB28B6F7D015803E1B2AD583B4B8A8CD71F5959225564A9D9834`); SQLite migration 0047 replay PASS; Worker Staging dry-run PASS.
 
 The Phase 6.5 Staging deployment is a separate, controlled step after the branch commit/push. Phase 6.6 poll code and migration 0048 are held out of this checkpoint so poll features can be tested in a separate Staging deployment. Phases 6.7 and 6.8 remain deferred.
+## Phase 6.6 implementation checkpoint - 2026-12-04
+
+Phase 6.6 group-chat polls are implemented separately on top of the Phase 6.5 checkpoint. Poll creation supports two to six options, single/multiple selection, hidden voter names, optional server-side expiry, creator/moderator close permissions, atomic vote replacement, and a direct timeline action. Listing is served through three batched D1 queries, and hidden voter names are excluded by the server query. See `docs/PHASE_6_6_GROUP_CHAT_POLLS.md` for the full contract and verification record.
+
+Local verification: server TypeScript PASS; full server suite 63 files / 493 tests PASS; Android compile PASS; 97 XML reports / 424 unit tests PASS; staging APK assembly PASS; SQLite 0047/0048 replay and closed-poll/hidden-voter checks PASS; Worker Staging dry-run PASS.
+
+Phase 6.5 was committed and deployed to Staging independently with migrations through 0047. Phase 6.6 is being committed and deployed independently with migration 0048 on top. Phase 6.7 topics and Phase 6.8 voice notes remain deferred; their code/migrations are not included in the active migration directory.

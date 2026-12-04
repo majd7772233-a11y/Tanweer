@@ -3847,6 +3847,46 @@ class TanweerRepository(
         }
     }
 
+    suspend fun getGroupChatPolls(groupId: String): List<GroupChatPollItem> = withContext(Dispatchers.IO) {
+        if (groupId.isBlank()) return@withContext emptyList()
+        runCatching {
+            val response = api.getGroupChatPolls(groupId)
+            val body = response.body()
+            if (!response.isSuccessful || body?.success != true) emptyList()
+            else body.polls.filter { it.groupId == groupId && it.id.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun createGroupChatPoll(groupId: String, request: CreateGroupChatPollRequest): String? = withContext(Dispatchers.IO) {
+        if (groupId.isBlank()) return@withContext null
+        runCatching {
+            val response = api.createGroupChatPoll(groupId, request)
+            val body = response.body()
+            if (!response.isSuccessful || body?.success != true || body.pollId.isNullOrBlank()) return@runCatching null
+            val generation = synchronized(chatConnectionLock) {
+                if (activeChatGroupId == groupId) chatConnectionGeneration else null
+            }
+            if (generation != null) refreshActiveChatHistory(groupId, generation)
+            body.pollId
+        }.getOrNull()
+    }
+
+    suspend fun voteGroupChatPoll(groupId: String, pollId: String, optionIds: List<String>): Boolean = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || pollId.isBlank() || optionIds.isEmpty()) return@withContext false
+        runCatching {
+            val response = api.voteGroupChatPoll(groupId, pollId, VoteGroupChatPollRequest(optionIds))
+            response.isSuccessful && response.body()?.success == true
+        }.getOrDefault(false)
+    }
+
+    suspend fun closeGroupChatPoll(groupId: String, pollId: String): Boolean = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || pollId.isBlank()) return@withContext false
+        runCatching {
+            val response = api.closeGroupChatPoll(groupId, pollId)
+            response.isSuccessful && response.body()?.success == true
+        }.getOrDefault(false)
+    }
+
     fun observeGroupMessagePins(groupId: String): Flow<List<ChatMessageItem>> {
         if (groupId.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
         return db.chatDao().observePinnedMessages(groupId).map { entities ->

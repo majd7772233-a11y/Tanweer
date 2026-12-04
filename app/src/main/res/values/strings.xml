@@ -757,7 +757,23 @@
     <string name="group_chat_pinned_attachment">مرفق مثبت</string>
     <string name="group_chat_typing_single">%1$s يكتب الآن…</string>
     <string name="group_chat_typing_multiple">%1$s و%2$d آخرون يكتبون…</string>
+    <string name="group_chat_polls_title">&#x627;&#x633;&#x62A;&#x637;&#x644;&#x627;&#x639;&#x627;&#x62A; &#x627;&#x644;&#x645;&#x62C;&#x645;&#x648;&#x639;&#x629;</string>
+    <string name="group_chat_polls_empty">&#x644;&#x627; &#x62A;&#x648;&#x62C;&#x62F; &#x627;&#x633;&#x62A;&#x637;&#x644;&#x627;&#x639;&#x627;&#x62A; &#x628;&#x639;&#x62F;</string>
+    <string name="group_chat_poll_create">&#x625;&#x646;&#x634;&#x627;&#x621; &#x627;&#x633;&#x62A;&#x637;&#x644;&#x627;&#x639;</string>
+    <string name="group_chat_poll_question">&#x627;&#x644;&#x633;&#x626;&#x627;&#x644;</string>
+    <string name="group_chat_poll_option_one">&#x627;&#x644;&#x62E;&#x64A;&#x627;&#x631; &#x627;&#x644;&#x623;&#x648;&#x644;</string>
+    <string name="group_chat_poll_option_two">&#x627;&#x644;&#x62E;&#x64A;&#x627;&#x631; &#x627;&#x644;&#x62B;&#x627;&#x646;&#x64A;</string>
+    <string name="group_chat_poll_option_three">&#x627;&#x644;&#x62E;&#x64A;&#x627;&#x631; &#x627;&#x644;&#x62B;&#x627;&#x644;&#x62B; (&#x627;&#x62E;&#x62A;&#x64A;&#x627;&#x631;&#x64A;)</string>
+    <string name="group_chat_poll_allow_multiple">&#x627;&#x644;&#x633;&#x645;&#x627;&#x62D; &#x628;&#x623;&#x643;&#x62B;&#x631; &#x645;&#x646; &#x627;&#x62E;&#x62A;&#x64A;&#x627;&#x631;</string>
+    <string name="group_chat_poll_hide_voters">&#x625;&#x62E;&#x641;&#x627;&#x621; &#x623;&#x633;&#x645;&#x627;&#x621; &#x627;&#x644;&#x645;&#x635;&#x648;&#x62A;&#x64A;&#x646;</string>
+    <string name="group_chat_poll_closed">&#x645;&#x63A;&#x644;&#x642;</string>
+    <string name="group_chat_poll_close">&#x625;&#x63A;&#x644;&#x627;&#x642; &#x627;&#x644;&#x627;&#x633;&#x62A;&#x637;&#x644;&#x627;&#x639;</string>
     <string name="group_chat_mention_open">&#x641;&#x62A;&#x62D; &#x627;&#x644;&#x631;&#x633;&#x627;&#x644;&#x629; &#x627;&#x644;&#x62A;&#x64A; &#x648;&#x631;&#x62F;&#x62A; &#x641;&#x64A;&#x647;&#x627; &#x627;&#x644;&#x625;&#x634;&#x627;&#x631;&#x629;</string>
     <string name="group_chat_mention_hint">اختر عضوًا للإشارة إليه</string>
     <string name="group_chat_mention_limit">لا يمكنك الإشارة إلى أكثر من عشرة أعضاء في الرسالة الواحدة</string>
+    <string name="group_chat_poll_votes">أصوات</string>
+    <string name="group_chat_poll_multiple_hint">يمكنك اختيار خيار واحد أو أكثر</string>
+    <string name="group_chat_poll_option_label">الخيار %1$d</string>
+    <string name="group_chat_poll_add_option">إضافة خيار آخر</string>
+    <string name="group_chat_poll_open">&#x639;&#x631;&#x636; &#x627;&#x644;&#x627;&#x633;&#x62A;&#x637;&#x644;&#x627;&#x639; &#x648;&#x627;&#x644;&#x62A;&#x635;&#x648;&#x64A;&#x62A;</string>
 </resources>

@@ -800,6 +800,65 @@ data class ChatMessageItem(
 )
 
 @JsonClass(generateAdapter = true)
+data class GroupChatPollVoterItem(
+    val userId: String,
+    val fullName: String
+)
+
+@JsonClass(generateAdapter = true)
+data class GroupChatPollOptionItem(
+    val id: String,
+    val text: String,
+    val position: Int = 0,
+    val voteCount: Int = 0,
+    val votedByMe: Boolean = false,
+    val voters: List<GroupChatPollVoterItem> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class GroupChatPollItem(
+    val id: String,
+    val groupId: String,
+    val messageId: String,
+    val question: String,
+    val allowMultiple: Boolean = false,
+    val hideVoters: Boolean = false,
+    val closesAt: Long? = null,
+    val closedAt: Long? = null,
+    val createdBy: String,
+    val createdAt: Long = 0L,
+    val senderName: String = "",
+    val isClosed: Boolean = false,
+    val totalVotes: Int = 0,
+    val options: List<GroupChatPollOptionItem> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class GroupChatPollsResponse(
+    val success: Boolean = false,
+    val polls: List<GroupChatPollItem> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateGroupChatPollRequest(
+    val question: String,
+    val options: List<String>,
+    val allowMultiple: Boolean = false,
+    val hideVoters: Boolean = false,
+    val closesAt: Long? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateGroupChatPollResponse(
+    val success: Boolean = false,
+    val pollId: String? = null,
+    val message: ChatMessageItem? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class VoteGroupChatPollRequest(val optionIds: List<String>)
+
+@JsonClass(generateAdapter = true)
 data class DailyPlanItem(
     val id: String,
     val userId: String,

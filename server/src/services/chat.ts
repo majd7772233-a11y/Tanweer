@@ -544,8 +544,10 @@ export async function handleGetGroupMessages(groupId: string, user: UserContext,
               NULL AS system_event_type, NULL AS system_event_payload,
               a.id AS attachment_id, a.file_name AS attachment_file_name,
               a.mime_type AS attachment_mime_type, a.file_size AS attachment_file_size,
+              p.id AS poll_id
        FROM chat_messages m
        LEFT JOIN group_chat_attachments a ON a.message_id = m.id AND a.group_id = m.group_id
+       LEFT JOIN group_chat_polls p ON p.message_id = m.id AND p.group_id = m.group_id
        WHERE m.group_id = ?
        UNION ALL
        SELECT e.id, e.group_id, NULL AS sender_id, NULL AS sender_name,
@@ -554,7 +556,7 @@ export async function handleGetGroupMessages(groupId: string, user: UserContext,
               NULL AS deleted_at, e.event_type AS system_event_type,
               e.payload_json AS system_event_payload,
               NULL AS attachment_id, NULL AS attachment_file_name,
-              NULL AS attachment_mime_type, NULL AS attachment_file_size
+              NULL AS attachment_mime_type, NULL AS attachment_file_size, NULL AS poll_id
        FROM chat_group_events e WHERE e.group_id = ?
      ),
      recent AS (

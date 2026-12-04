@@ -593,6 +593,28 @@ interface TanweerApiService {
         @Query("beforeId") beforeId: String? = null,
         @Query("limit") limit: Int = 25
     ): Response<GroupChatSearchResponse>
+    @GET("api/v1/groups/{groupId}/polls")
+    suspend fun getGroupChatPolls(@Path("groupId") groupId: String): Response<GroupChatPollsResponse>
+
+    @POST("api/v1/groups/{groupId}/polls")
+    suspend fun createGroupChatPoll(
+        @Path("groupId") groupId: String,
+        @Body request: CreateGroupChatPollRequest
+    ): Response<CreateGroupChatPollResponse>
+
+    @POST("api/v1/groups/{groupId}/polls/{pollId}/vote")
+    suspend fun voteGroupChatPoll(
+        @Path("groupId") groupId: String,
+        @Path("pollId") pollId: String,
+        @Body request: VoteGroupChatPollRequest
+    ): Response<GenericResponse>
+
+    @POST("api/v1/groups/{groupId}/polls/{pollId}/close")
+    suspend fun closeGroupChatPoll(
+        @Path("groupId") groupId: String,
+        @Path("pollId") pollId: String
+    ): Response<GenericResponse>
+
     @POST("api/v1/groups/{id}/messages")
     suspend fun postGroupMessage(
         @Path("id") groupId: String,
