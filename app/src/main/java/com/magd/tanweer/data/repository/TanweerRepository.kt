@@ -2979,6 +2979,194 @@ class TanweerRepository(
         }
     }
 
+    private fun GroupChatTopicItem.toRoomTopic(): GroupChatTopicEntity = GroupChatTopicEntity(
+        id = id,
+        groupId = groupId,
+        rootMessageId = rootMessageId,
+        title = title,
+        createdBy = createdBy,
+        createdAt = createdAt,
+        lastActivityAt = lastActivityAt,
+        closedAt = closedAt,
+        messageCount = messageCount,
+        rootSenderName = rootSenderName,
+        rootText = rootText
+    )
+
+    private fun GroupChatTopicEntity.toTopicItem(): GroupChatTopicItem = GroupChatTopicItem(
+        id = id,
+        groupId = groupId,
+        rootMessageId = rootMessageId,
+        title = title,
+        createdBy = createdBy,
+        createdAt = createdAt,
+        lastActivityAt = lastActivityAt,
+        closedAt = closedAt,
+        messageCount = messageCount,
+        rootSenderName = rootSenderName,
+        rootText = rootText
+    )
+
+    fun observeGroupChatTopics(groupId: String): Flow<List<GroupChatTopicItem>> =
+        db.groupChatTopicDao().observeTopics(groupId).map { rows -> rows.map { it.toTopicItem() } }
+
+    suspend fun syncGroupChatTopics(groupId: String): SyncResult = withContext(Dispatchers.IO) {
+        if (groupId.isBlank()) return@withContext SyncResult.Offline()
+        try {
+            val response = api.getGroupChatTopics(groupId)
+            val body = response.body()
+            if (!response.isSuccessful || body?.success != true) {
+                return@withContext resolveHttpError(response, "تعذر جلب مواضيع النقاش")
+            }
+            if (body.topics.any { it.groupId != groupId || it.id.isBlank() || it.rootMessageId.isBlank() }) {
+                return@withContext SyncResult.Error("استجابة مواضيع النقاش لا تطابق المجموعة المطلوبة؛ احتُفظ بالبيانات المحلية")
+            }
+            db.groupChatTopicDao().replaceTopics(groupId, body.topics.map { it.toRoomTopic() })
+            SyncResult.Success(body.topics.size)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            resolveException(error, "تعذر جلب مواضيع النقاش")
+        }
+    }
+
+    suspend fun createGroupChatTopic(groupId: String, title: String, rootMessageId: String): GroupChatTopicItem? =
+        withContext(Dispatchers.IO) {
+            val cleanTitle = title.trim().replace(Regex("\\s+"), " ")
+            if (groupId.isBlank() || rootMessageId.isBlank() || cleanTitle.length !in 3..80) return@withContext null
+            try {
+                val response = api.createGroupChatTopic(groupId, CreateGroupChatTopicRequest(cleanTitle, rootMessageId))
+                val topic = response.body()?.topic
+                if (!response.isSuccessful || response.body()?.success != true || topic == null ||
+                    topic.groupId != groupId || topic.rootMessageId != rootMessageId || topic.title != cleanTitle
+                ) return@withContext null
+                db.groupChatTopicDao().upsertTopic(topic.toRoomTopic())
+                topic
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("TanweerRepository", "Group chat topic creation failed", error)
+                null
+            }
+        }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeGroupChatTopicMessages(groupId: String, topicId: String): Flow<List<ChatMessageItem>> =
+        db.userDao().getUser().flatMapLatest { user ->
+            db.chatDao().getTopicMessages(groupId, topicId).map { rows ->
+                rows.filter { it.groupId == groupId && it.topicId == topicId }
+                    .map { it.toChatUiItem(user?.id.orEmpty()) }
+            }
+        }
+
+    suspend fun syncGroupChatTopicMessages(groupId: String, topicId: String): SyncResult = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || topicId.isBlank()) return@withContext SyncResult.Offline()
+        try {
+            val response = api.getGroupChatTopicMessages(groupId, topicId)
+            val body = response.body()
+            val topic = body?.topic
+            if (!response.isSuccessful || body?.success != true || topic == null) {
+                return@withContext resolveHttpError(response, "تعذر جلب رسائل الموضوع")
+            }
+            if (topic.id != topicId || topic.groupId != groupId ||
+                body.messages.any { it.groupId != groupId || it.topicId != topicId }
+            ) return@withContext SyncResult.Error("رسائل الموضوع لا تطابق المجموعة والموضوع المطلوبين؛ احتُفظ بالبيانات المحلية")
+            db.withTransaction {
+                db.groupChatTopicDao().upsertTopic(topic.toRoomTopic())
+                if (body.messages.isNotEmpty()) db.chatDao().insertMessages(body.messages.map { it.toChatRoomEntity() })
+            }
+            val currentUserId = db.userDao().getUserSync()?.id.orEmpty()
+            val visibleIncomingIds = body.messages.filter {
+                it.senderId != currentUserId && it.deletedAt == null
+            }.map { it.id }.distinct().take(100)
+            if (visibleIncomingIds.isNotEmpty()) {
+                sendChatReceiptBatch("message_delivered", visibleIncomingIds)
+                sendChatReceiptBatch("message_read", visibleIncomingIds)
+            }
+            SyncResult.Success(body.messages.size)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            resolveException(error, "تعذر جلب رسائل الموضوع")
+        }
+    }
+
+    suspend fun sendGroupChatTopicMessage(
+        groupId: String,
+        topicId: String,
+        text: String,
+        replyToMessageId: String? = null,
+        mentionUserIds: List<String> = emptyList()
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cleanText = text.trim()
+        if (groupId.isBlank() || topicId.isBlank() || cleanText.isBlank() || cleanText.length > 4000) return@withContext false
+        val user = db.userDao().getUserSync() ?: return@withContext false
+        if (user.id.isBlank() || db.groupChatTopicDao().getTopic(groupId, topicId)?.closedAt != null) return@withContext false
+        val messageId = "msg_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
+        val now = System.currentTimeMillis()
+        val pending = ChatMessageItem(
+            id = messageId,
+            groupId = groupId,
+            senderId = user.id,
+            senderName = user.fullName,
+            senderGradeSection = "${user.gradeId?.toString().orEmpty()} — ${user.sectionId.orEmpty()}",
+            text = cleanText,
+            timestamp = now,
+            isMe = true,
+            status = "SENDING",
+            replyToMessageId = replyToMessageId,
+            topicId = topicId
+        )
+        db.chatDao().insertMessage(pending.toChatRoomEntity())
+        try {
+            val response = api.postGroupChatTopicMessage(
+                groupId,
+                topicId,
+                PostMessageRequest(
+                    id = messageId,
+                    text = cleanText,
+                    replyToMessageId = replyToMessageId,
+                    mentionUserIds = mentionUserIds.distinct().take(10)
+                )
+            )
+            val confirmed = response.body()?.message
+            if (response.isSuccessful && response.body()?.success == true && confirmed != null &&
+                confirmed.id == messageId && confirmed.groupId == groupId && confirmed.topicId == topicId && confirmed.text == cleanText
+            ) {
+                db.withTransaction {
+                    db.chatDao().insertMessage(confirmed.toChatRoomEntity())
+                    db.groupChatTopicDao().recordTopicMessage(groupId, topicId, confirmed.timestamp)
+                }
+                true
+            } else {
+                db.chatDao().updateMessageStatus(messageId, "FAILED")
+                false
+            }
+        } catch (cancelled: CancellationException) {
+            db.chatDao().updateMessageStatus(messageId, "FAILED")
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group chat topic message send failed", error)
+            db.chatDao().updateMessageStatus(messageId, "FAILED")
+            false
+        }
+    }
+
+    suspend fun closeGroupChatTopic(groupId: String, topicId: String): Boolean = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || topicId.isBlank()) return@withContext false
+        try {
+            val response = api.closeGroupChatTopic(groupId, topicId)
+            if (!response.isSuccessful || response.body()?.success != true) return@withContext false
+            db.groupChatTopicDao().markTopicClosed(groupId, topicId, System.currentTimeMillis())
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group chat topic close failed", error)
+            false
+        }
+    }
+
     fun observePendingGroupChatAttachments(accountId: String, groupId: String): Flow<List<CachedGroupAttachmentOutboxEntity>> =
         db.groupChatAttachmentDao().observePendingAttachments(accountId, groupId)
 
@@ -2988,6 +3176,8 @@ class TanweerRepository(
         bytes.size >= 12 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" && String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> "image/webp"
         bytes.size >= 6 && String(bytes, 0, 6, Charsets.US_ASCII) in setOf("GIF87a", "GIF89a") -> "image/gif"
         bytes.size >= 5 && String(bytes, 0, 5, Charsets.US_ASCII) == "%PDF-" -> "application/pdf"
+        bytes.size >= 12 && String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp" &&
+            String(bytes, 8, 4, Charsets.US_ASCII) in setOf("M4A ", "M4B ", "isom", "iso2", "mp41", "mp42") -> "audio/mp4"
         else -> null
     }
 
@@ -3001,13 +3191,16 @@ class TanweerRepository(
         fileName: String,
         mimeType: String,
         bytes: ByteArray,
+        durationMs: Long? = null,
         onProgress: (Float) -> Unit = {}
     ): Boolean = withContext(Dispatchers.IO) {
         val cleanName = sanitizeGroupChatAttachmentName(fileName)
-        val supported = setOf("image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf")
+        val supported = setOf("image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "audio/mp4")
         if (groupId.isBlank() || accountId.isBlank() || db.userDao().getUserSync()?.id != accountId ||
             bytes.isEmpty() || bytes.size > MAX_GROUP_CHAT_ATTACHMENT_BYTES || mimeType !in supported ||
-            detectGroupChatAttachmentMime(bytes) != mimeType
+            detectGroupChatAttachmentMime(bytes) != mimeType ||
+            (mimeType == "audio/mp4" && (durationMs == null || durationMs !in 1_000L..120_000L)) ||
+            (mimeType != "audio/mp4" && durationMs != null)
         ) return@withContext false
         if (db.groupChatAttachmentDao().countPendingAttachments(accountId) >= MAX_PENDING_GROUP_CHAT_ATTACHMENTS) {
             return@withContext false
@@ -3020,7 +3213,8 @@ class TanweerRepository(
             mimeType = mimeType,
             bytes = bytes.copyOf(),
             createdAt = System.currentTimeMillis(),
-            status = "PENDING"
+            status = "PENDING",
+            durationMs = durationMs
         )
         db.groupChatAttachmentDao().upsertPendingAttachment(pending)
         transmitPendingGroupChatAttachment(pending, onProgress)
@@ -3042,7 +3236,8 @@ class TanweerRepository(
             val response = api.uploadGroupChatAttachment(
                 pending.groupId,
                 filePart,
-                pending.clientNonce.toRequestBody("text/plain".toMediaTypeOrNull())
+                pending.clientNonce.toRequestBody("text/plain".toMediaTypeOrNull()),
+                pending.durationMs?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
             )
             val body = response.body()
             val message = body?.message
@@ -3051,7 +3246,11 @@ class TanweerRepository(
                 message.senderId == accountId && message.attachmentId?.isNotBlank() == true &&
                 message.attachmentFileName == pending.fileName &&
                 message.attachmentMimeType == pending.mimeType &&
-                message.attachmentFileSize == pending.bytes.size.toLong()
+                message.attachmentFileSize == pending.bytes.size.toLong() &&
+                if (pending.mimeType == "audio/mp4") {
+                    message.attachmentDurationMs != null && pending.durationMs != null &&
+                        kotlin.math.abs(message.attachmentDurationMs - pending.durationMs) <= 2_000L
+                } else message.attachmentDurationMs == null
             if (!confirmed) {
                 db.groupChatAttachmentDao().updatePendingAttachmentStatus(accountId, pending.clientNonce, "FAILED")
                 return false
@@ -3170,7 +3369,9 @@ class TanweerRepository(
             attachmentId = attachmentId,
             attachmentFileName = attachmentFileName,
             attachmentMimeType = attachmentMimeType,
-            attachmentFileSize = attachmentFileSize
+            attachmentFileSize = attachmentFileSize,
+            topicId = topicId,
+            attachmentDurationMs = attachmentDurationMs
         )
     }
 
@@ -3216,7 +3417,9 @@ class TanweerRepository(
             attachmentId = attachmentId,
             attachmentFileName = attachmentFileName,
             attachmentMimeType = attachmentMimeType,
-            attachmentFileSize = attachmentFileSize
+            attachmentFileSize = attachmentFileSize,
+            topicId = topicId,
+            attachmentDurationMs = attachmentDurationMs
         )
     }
 
@@ -3622,6 +3825,7 @@ class TanweerRepository(
                             timestamp = timestamp,
                             status = json.optString("status", "SENT_TO_SERVER"),
                             replyToMessageId = json.optString("replyToMessageId").takeIf { it.isNotBlank() },
+                            topicId = json.optString("topicId").takeIf { it.isNotBlank() },
                             messageType = json.optString("messageType", "USER"),
                             editedAt = json.optLong("editedAt").takeIf { it > 0 },
                             deletedAt = json.optLong("deletedAt").takeIf { it > 0 },
@@ -3632,11 +3836,19 @@ class TanweerRepository(
                         )
                         CoroutineScope(Dispatchers.IO).launch {
                             if (isActiveChatConnection(groupId, generation)) {
-                                db.chatDao().insertMessage(entity)
-                                // The socket delivers this message to the active chat screen;
-                                // only now report device delivery and the visible conversation read.
-                                sendChatReceiptBatch("message_delivered", listOf(id))
-                                sendChatReceiptBatch("message_read", listOf(id))
+                                val topicId = entity.topicId
+                                if (topicId != null) {
+                                    val insertedRowId = db.chatDao().insertMessageIfAbsent(entity)
+                                    if (insertedRowId != -1L) {
+                                        db.groupChatTopicDao().recordTopicMessage(groupId, topicId, timestamp)
+                                        sendChatReceiptBatch("message_delivered", listOf(id))
+                                    }
+                                } else {
+                                    db.chatDao().insertMessage(entity)
+                                    // Main timeline is visible while the group chat is active.
+                                    sendChatReceiptBatch("message_delivered", listOf(id))
+                                    sendChatReceiptBatch("message_read", listOf(id))
+                                }
                             }
                         }
                     }
@@ -4015,6 +4227,27 @@ class TanweerRepository(
         }
     suspend fun retryChatMessage(msg: ChatMessageItem) = withContext(Dispatchers.IO) {
         db.chatDao().updateMessageStatus(msg.id, "SENDING")
+        if (!msg.topicId.isNullOrBlank()) {
+            try {
+                val response = api.postGroupChatTopicMessage(
+                    msg.groupId,
+                    msg.topicId,
+                    PostMessageRequest(id = msg.id, text = msg.text, replyToMessageId = msg.replyToMessageId)
+                )
+                val confirmed = response.body()?.message
+                if (response.isSuccessful && response.body()?.success == true && confirmed?.id == msg.id &&
+                    confirmed.groupId == msg.groupId && confirmed.topicId == msg.topicId && confirmed.text == msg.text
+                ) db.chatDao().insertMessage(confirmed.toChatRoomEntity())
+                else db.chatDao().updateMessageStatusUnlessReceiptConfirmed(msg.id, "FAILED")
+            } catch (cancelled: CancellationException) {
+                db.chatDao().updateMessageStatusUnlessReceiptConfirmed(msg.id, "FAILED")
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("TanweerRepository", "Group topic message retry failed", error)
+                db.chatDao().updateMessageStatusUnlessReceiptConfirmed(msg.id, "FAILED")
+            }
+            return@withContext
+        }
         val payload = JSONObject().apply {
             put("id", msg.id)
             put("groupId", msg.groupId)

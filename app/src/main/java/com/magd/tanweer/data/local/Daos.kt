@@ -551,7 +551,7 @@ interface BookReadingDao {
 
 @Dao
 interface ChatDao {
-    @Query("SELECT * FROM cached_chat_messages WHERE groupId = :groupId ORDER BY timestamp ASC")
+    @Query("SELECT * FROM cached_chat_messages WHERE groupId = :groupId AND topicId IS NULL ORDER BY timestamp ASC")
     fun getMessages(groupId: String): Flow<List<ChatMessageEntity>>
     @Query("""
         SELECT * FROM cached_chat_messages
@@ -622,8 +622,14 @@ interface ChatDao {
             }
         }
     }
+    @Query("SELECT * FROM cached_chat_messages WHERE groupId = :groupId AND topicId = :topicId ORDER BY timestamp ASC, id ASC")
+    fun getTopicMessages(groupId: String, topicId: String): Flow<List<ChatMessageEntity>>
+
     @Query("SELECT * FROM cached_chat_messages WHERE id = :messageId LIMIT 1")
     suspend fun getMessage(messageId: String): ChatMessageEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMessageIfAbsent(msg: ChatMessageEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(msg: ChatMessageEntity)

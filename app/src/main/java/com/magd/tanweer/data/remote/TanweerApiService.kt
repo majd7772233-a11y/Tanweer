@@ -593,6 +593,34 @@ interface TanweerApiService {
         @Query("beforeId") beforeId: String? = null,
         @Query("limit") limit: Int = 25
     ): Response<GroupChatSearchResponse>
+    @GET("api/v1/groups/{groupId}/topics")
+    suspend fun getGroupChatTopics(@Path("groupId") groupId: String): Response<GroupChatTopicsResponse>
+
+    @POST("api/v1/groups/{groupId}/topics")
+    suspend fun createGroupChatTopic(
+        @Path("groupId") groupId: String,
+        @Body request: CreateGroupChatTopicRequest
+    ): Response<CreateGroupChatTopicResponse>
+
+    @GET("api/v1/groups/{groupId}/topics/{topicId}/messages")
+    suspend fun getGroupChatTopicMessages(
+        @Path("groupId") groupId: String,
+        @Path("topicId") topicId: String
+    ): Response<GroupChatTopicMessagesResponse>
+
+    @POST("api/v1/groups/{groupId}/topics/{topicId}/messages")
+    suspend fun postGroupChatTopicMessage(
+        @Path("groupId") groupId: String,
+        @Path("topicId") topicId: String,
+        @Body request: PostMessageRequest
+    ): Response<PostGroupMessageResponse>
+
+    @POST("api/v1/groups/{groupId}/topics/{topicId}/close")
+    suspend fun closeGroupChatTopic(
+        @Path("groupId") groupId: String,
+        @Path("topicId") topicId: String
+    ): Response<GenericResponse>
+
     @GET("api/v1/groups/{groupId}/polls")
     suspend fun getGroupChatPolls(@Path("groupId") groupId: String): Response<GroupChatPollsResponse>
 
@@ -626,7 +654,8 @@ interface TanweerApiService {
     suspend fun uploadGroupChatAttachment(
         @Path("id") groupId: String,
         @Part file: MultipartBody.Part,
-        @Part("clientNonce") clientNonce: RequestBody
+        @Part("clientNonce") clientNonce: RequestBody,
+        @Part("durationMs") durationMs: RequestBody? = null
     ): Response<GroupChatAttachmentResponse>
 
     @GET("api/v1/groups/{groupId}/attachments/{attachmentId}")

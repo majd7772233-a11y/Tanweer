@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Env, UserContext } from '../src/env';
 import {
   detectGroupChatAttachmentMime,
+  inspectGroupChatM4a,
   handleGetGroupChatAttachment,
   handleUploadGroupChatAttachment,
   sanitizeGroupChatAttachmentName,
@@ -29,7 +30,7 @@ class GroupAttachmentDb {
   uploaded: {
     id: string; timestamp: number; attachment_id: string; file_name: string;
     mime_type: string; file_size: number; checksum: string; client_nonce: string;
-    data: Uint8Array; group_id: string; uploader_id: string;
+    data: Uint8Array; group_id: string; uploader_id: string; duration_ms: number | null;
   } | null = null;
   batches: Array<Array<{ sql: string; params: unknown[] }>> = [];
   private lastStatements: Array<{ sql: string; params: unknown[] }> = [];
@@ -55,7 +56,7 @@ class GroupAttachmentDb {
           return {
             id: row.id, timestamp: row.timestamp, attachment_id: row.attachment_id,
             file_name: row.file_name, mime_type: row.mime_type,
-            file_size: row.file_size, checksum: row.checksum,
+            file_size: row.file_size, checksum: row.checksum, duration_ms: row.duration_ms,
           } as T;
         }
         if (normalized.includes('FROM group_chat_attachments a')) {
@@ -63,7 +64,7 @@ class GroupAttachmentDb {
           if (!row || row.attachment_id !== params[0] || row.group_id !== params[1] || !db.activeMember) return null;
           return {
             file_name: row.file_name, mime_type: row.mime_type,
-            file_size: row.file_size, data: row.data,
+            file_size: row.file_size, data: row.data, duration_ms: row.duration_ms,
           } as T;
         }
         return null;
@@ -88,6 +89,7 @@ class GroupAttachmentDb {
         file_name: String(attachment.params[5]), mime_type: String(attachment.params[6]),
         file_size: Number(attachment.params[7]), checksum: String(attachment.params[8]),
         data: media.params[2] as Uint8Array,
+        duration_ms: attachment.params[10] == null ? null : Number(attachment.params[10]),
       };
     }
     return statements.map(() => ({ success: true, meta: { changes: 1 } }));
@@ -111,14 +113,43 @@ function makeEnv(db: GroupAttachmentDb): Env {
   } as Env;
 }
 
-function makeUploadRequest(bytes: Uint8Array, clientNonce = 'nonce-group-0001') {
+function makeUploadRequest(
+  bytes: Uint8Array,
+  clientNonce = 'nonce-group-0001',
+  options: { mimeType?: string; fileName?: string; durationMs?: number } = {},
+) {
   const form = new FormData();
-  form.set('file', new Blob([bytes], { type: 'image/png' }), 'صورة.png');
+  form.set('file', new Blob([bytes], { type: options.mimeType ?? 'image/png' }), options.fileName ?? 'صورة.png');
   form.set('clientNonce', clientNonce);
+  if (options.durationMs != null) form.set('durationMs', String(options.durationMs));
   return new Request('https://tanweer.test/api/v1/groups/group-1/attachments', {
     method: 'POST', body: form,
   });
 }
+
+function concatBytes(...parts: Uint8Array[]): Uint8Array {
+  const result = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) { result.set(part, offset); offset += part.length; }
+  return result;
+}
+function uint32(value: number): Uint8Array {
+  return new Uint8Array([(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255]);
+}
+function ascii(value: string): Uint8Array { return new TextEncoder().encode(value); }
+function mp4Box(type: string, payload: Uint8Array): Uint8Array {
+  return concatBytes(uint32(payload.length + 8), ascii(type), payload);
+}
+function makeM4aFixture(handler = 'soun', durationMs = 5_000, brand = 'M4A '): Uint8Array {
+  const ftyp = mp4Box('ftyp', concatBytes(ascii(brand), uint32(0), ascii(brand)));
+  const mvhd = mp4Box('mvhd', concatBytes(new Uint8Array(12), uint32(1_000), uint32(durationMs)));
+  const hdlr = mp4Box('hdlr', concatBytes(new Uint8Array(8), ascii(handler), new Uint8Array(12)));
+  const trak = mp4Box('trak', mp4Box('mdia', hdlr));
+  const moov = mp4Box('moov', concatBytes(mvhd, trak));
+  return concatBytes(ftyp, moov, mp4Box('mdat', new Uint8Array([1, 2, 3, 4])));
+}
+
+const M4A_BYTES = makeM4aFixture();
 
 describe('phase 6.1 group chat attachments', () => {
   it('detects supported binary signatures and rejects MIME spoofing', () => {
@@ -126,6 +157,48 @@ describe('phase 6.1 group chat attachments', () => {
     expect(detectGroupChatAttachmentMime(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]))).toBe('application/pdf');
     expect(detectGroupChatAttachmentMime(new Uint8Array([0xff, 0xd8, 0xff, 0x00]))).toBe('image/jpeg');
     expect(detectGroupChatAttachmentMime(new Uint8Array([0x00, 0x00, 0x00, 0x00]))).toBeNull();
+  });
+
+  it('parses actual M4A duration and rejects video-only or malformed MP4 containers', () => {
+    expect(detectGroupChatAttachmentMime(M4A_BYTES)).toBe('audio/mp4');
+    expect(inspectGroupChatM4a(M4A_BYTES)).toEqual({ durationMs: 5_000, hasAudioTrack: true, hasVideoTrack: false });
+    const video = makeM4aFixture('vide', 5_000);
+    expect(inspectGroupChatM4a(video)?.hasVideoTrack).toBe(true);
+    expect(detectGroupChatAttachmentMime(video)).toBe('audio/mp4');
+    const androidEncoded = makeM4aFixture('soun', 5_000, 'mp42');
+    expect(inspectGroupChatM4a(androidEncoded)?.hasAudioTrack).toBe(true);
+    expect(detectGroupChatAttachmentMime(androidEncoded)).toBe('audio/mp4');
+    expect(inspectGroupChatM4a(new Uint8Array([...M4A_BYTES.slice(0, 16)]))).toBeNull();
+    expect(inspectGroupChatM4a(makeM4aFixture('soun', 121_000))).toBeNull();
+  });
+
+  it('accepts only a valid M4A voice note with verified 1-120 second duration metadata', async () => {
+    const db = new GroupAttachmentDb();
+    const response = await handleUploadGroupChatAttachment(
+      'group-1', makeUser(), makeUploadRequest(M4A_BYTES, 'voice-nonce-0001', {
+        mimeType: 'audio/mp4', fileName: 'voice-note.m4a', durationMs: 5_000,
+      }), makeEnv(db),
+    );
+    const body = await response.json() as any;
+    expect(response.status).toBe(201);
+    expect(body.message.attachmentMimeType).toBe('audio/mp4');
+    expect(body.message.attachmentDurationMs).toBe(5_000);
+    expect(db.uploaded?.duration_ms).toBe(5_000);
+  });
+
+  it('rejects forged, missing, mismatched, and video-backed voice durations before persistence', async () => {
+    const badRequests = [
+      makeUploadRequest(M4A_BYTES, 'voice-bad-1', { mimeType: 'audio/mp4', fileName: 'voice.m4a' }),
+      makeUploadRequest(M4A_BYTES, 'voice-bad-2', { mimeType: 'audio/mp4', fileName: 'voice.m4a', durationMs: 500 }),
+      makeUploadRequest(M4A_BYTES, 'voice-bad-3', { mimeType: 'audio/mp4', fileName: 'voice.m4a', durationMs: 90_000 }),
+      makeUploadRequest(makeM4aFixture('vide'), 'voice-bad-4', { mimeType: 'audio/mp4', fileName: 'voice.m4a', durationMs: 5_000 }),
+    ];
+    for (const request of badRequests) {
+      const db = new GroupAttachmentDb();
+      const response = await handleUploadGroupChatAttachment('group-1', makeUser(), request, makeEnv(db));
+      expect(response.status).toBe(422);
+      expect(db.batches).toHaveLength(0);
+    }
   });
 
   it('removes path separators and control characters from attachment names', () => {

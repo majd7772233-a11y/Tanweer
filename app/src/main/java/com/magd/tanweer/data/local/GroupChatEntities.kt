@@ -16,5 +16,25 @@ data class CachedGroupAttachmentOutboxEntity(
     val mimeType: String,
     val bytes: ByteArray,
     val createdAt: Long,
-    val status: String
+    val status: String,
+    val durationMs: Long? = null
+)
+
+
+@Entity(
+    tableName = "cached_group_chat_topics",
+    indices = [Index(value = ["groupId", "lastActivityAt"])]
+)
+data class GroupChatTopicEntity(
+    @androidx.room.PrimaryKey val id: String,
+    val groupId: String,
+    val rootMessageId: String,
+    val title: String,
+    val createdBy: String,
+    val createdAt: Long,
+    val lastActivityAt: Long,
+    val closedAt: Long? = null,
+    val messageCount: Int = 0,
+    val rootSenderName: String = "",
+    val rootText: String = ""
 )

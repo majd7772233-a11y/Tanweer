@@ -49,6 +49,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.magd.tanweer.R
 import com.magd.tanweer.data.model.ChatMessageItem
 import com.magd.tanweer.data.model.GroupItem
+import com.magd.tanweer.data.model.GroupChatTopicItem
 import com.magd.tanweer.data.model.Role
 import com.magd.tanweer.data.model.getRoleEnum
 import com.magd.tanweer.data.remote.ConnectionStatus
@@ -138,6 +139,13 @@ fun GroupsScreen(
     }
     val pendingGroupAttachments by pendingGroupAttachmentsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val activeChatGroupId = activeChatGroup?.id
+    val groupTopicsFlow = remember(activeChatGroupId) {
+        activeChatGroupId?.let { viewModel.repository.observeGroupChatTopics(it) } ?: flowOf(emptyList())
+    }
+    val groupTopics by groupTopicsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    LaunchedEffect(activeChatGroupId) {
+        activeChatGroupId?.takeIf { it.isNotBlank() }?.let(viewModel::loadGroupChatTopics)
+    }
     val pinnedGroupMessagesFlow = remember(activeChatGroupId) {
         activeChatGroupId?.let(viewModel::observeGroupMessagePins) ?: flowOf(emptyList())
     }
@@ -188,6 +196,9 @@ fun GroupsScreen(
     }
     var showGroupInformation by remember { mutableStateOf(false) }
     var showGroupPollsDialog by remember(activeChatGroupId) { mutableStateOf(false) }
+    var showGroupTopicsDialog by remember(activeChatGroupId) { mutableStateOf(false) }
+    var topicRootMessage by remember(activeChatGroupId) { mutableStateOf<ChatMessageItem?>(null) }
+    var activeGroupTopic by remember(activeChatGroupId) { mutableStateOf<GroupChatTopicItem?>(null) }
     var pendingDeleteMessage by remember { mutableStateOf<ChatMessageItem?>(null) }
     var deletingMessageId by remember { mutableStateOf<String?>(null) }
     var reactionPickerMessage by remember { mutableStateOf<ChatMessageItem?>(null) }
@@ -340,6 +351,7 @@ fun GroupsScreen(
             }
         }
     }
+
 
     // Scroll to a message reached through Search without letting initial auto-follow override it.
     LaunchedEffect(pendingMessageId, visibleChatMessages) {
@@ -539,6 +551,9 @@ fun GroupsScreen(
                             }
                             IconButton(onClick = { showGroupPollsDialog = true }, modifier = Modifier.testTag("group_chat_polls_open")) {
                                 Text("\uD83D\uDCCA", fontSize = tanweerTextSize(18f))
+                            }
+                            IconButton(onClick = { showGroupTopicsDialog = true }, modifier = Modifier.testTag("group_chat_topics_open")) {
+                                Text("\uD83E\uDDE9", fontSize = tanweerTextSize(18f))
                             }
                             IconButton(onClick = { showGroupInformation = true }) {
                                 Icon(
@@ -798,22 +813,52 @@ fun GroupsScreen(
                                             Text("\uD83D\uDCCA " + stringResource(R.string.group_chat_poll_open), color = CyanAccent, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
-                                    if (msg.deletedAt == null && !msg.attachmentId.isNullOrBlank()) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                                .background(Color.Black.copy(alpha = 0.12f))
-                                                .clickable { openGroupChatAttachment(msg) }
-                                                .padding(horizontal = 10.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                    if (msg.messageType == "USER" && msg.deletedAt == null && msg.topicId == null) {
+                                        val linkedTopic = groupTopics.firstOrNull { it.rootMessageId == msg.id }
+                                        TextButton(
+                                            onClick = {
+                                                if (linkedTopic != null) {
+                                                    activeGroupTopic = linkedTopic
+                                                    viewModel.loadGroupChatTopicMessages(activeChatGroupId.orEmpty(), linkedTopic.id)
+                                                } else topicRootMessage = msg
+                                            },
+                                            modifier = Modifier.testTag("chat_topic_open_${msg.id}")
                                         ) {
-                                            Icon(Icons.Default.AttachFile, contentDescription = null, tint = CyanAccent)
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(msg.attachmentFileName ?: stringResource(R.string.group_chat_attachment_file),
-                                                color = TextPrimary, fontSize = tanweerTextSize(11f), maxLines = 1,
-                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f))
-                                            Text(stringResource(R.string.group_chat_attachment_download),
-                                                color = CyanAccent, fontSize = tanweerTextSize(10f))
+                                            Text(
+                                                if (linkedTopic == null) "\uD83E\uDDE9 " + stringResource(R.string.group_chat_topic_start)
+                                                else "\uD83E\uDDE9 " + stringResource(R.string.group_chat_topic_thread) + " · ${linkedTopic.messageCount}",
+                                                color = CyanAccent,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                    if (msg.deletedAt == null && !msg.attachmentId.isNullOrBlank()) {
+                                        if (msg.attachmentMimeType == "audio/mp4") {
+                                            GroupChatVoiceNotePlayer(
+                                                attachmentId = msg.attachmentId!!,
+                                                durationMs = msg.attachmentDurationMs,
+                                                modifier = Modifier.fillMaxWidth(),
+                                                onDownload = { complete ->
+                                                    viewModel.downloadGroupChatAttachment(msg.groupId, msg.attachmentId!!) { complete(it) }
+                                                }
+                                            )
+                                        } else {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                                    .background(Color.Black.copy(alpha = 0.12f))
+                                                    .clickable { openGroupChatAttachment(msg) }
+                                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(Icons.Default.AttachFile, contentDescription = null, tint = CyanAccent)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(msg.attachmentFileName ?: stringResource(R.string.group_chat_attachment_file),
+                                                    color = TextPrimary, fontSize = tanweerTextSize(11f), maxLines = 1,
+                                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f))
+                                                Text(stringResource(R.string.group_chat_attachment_download),
+                                                    color = CyanAccent, fontSize = tanweerTextSize(10f))
+                                            }
                                         }
                                     }
                                     if (msg.deletedAt == null) {
@@ -1101,6 +1146,25 @@ fun GroupsScreen(
                             modifier = Modifier.fillMaxWidth().padding(start = 12.dp, bottom = 2.dp)
                         )
                     }
+                    if (activeChatGroupCanSend && !activeChatGroupId.isNullOrBlank()) {
+                        GroupChatVoiceRecorder(
+                            enabled = groupChatAttachmentUploadProgress == null &&
+                                loadedChatDraftScopeKey == chatDraftScopeKey(currentUser?.id, activeChatGroupId),
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            onSend = { bytes, durationMs ->
+                                viewModel.sendGroupChatAttachment(
+                                    activeChatGroupId,
+                                    "voice-note.m4a",
+                                    "audio/mp4",
+                                    bytes,
+                                    onComplete = { success ->
+                                        if (!success) Toast.makeText(context, R.string.group_chat_voice_upload_failed, Toast.LENGTH_SHORT).show()
+                                    },
+                                    durationMs = durationMs
+                                )
+                            }
+                        )
+                    }
                     // Server enforces this same permission on REST and WebSocket.
                     Row(
                         modifier = Modifier
@@ -1313,6 +1377,43 @@ fun GroupsScreen(
                 currentUserId = currentUser?.id,
                 canManage = activeChatCanPin,
                 onDismiss = { showGroupPollsDialog = false }
+            )
+        }
+        if (showGroupTopicsDialog && !activeChatGroupId.isNullOrBlank()) {
+            GroupChatTopicsDialog(
+                groupId = activeChatGroupId,
+                viewModel = viewModel,
+                onSelectTopic = { topic ->
+                    showGroupTopicsDialog = false
+                    activeGroupTopic = topic
+                    viewModel.loadGroupChatTopicMessages(activeChatGroupId, topic.id)
+                },
+                onDismiss = { showGroupTopicsDialog = false }
+            )
+        }
+        val pendingTopicRoot = topicRootMessage
+        if (pendingTopicRoot != null && !activeChatGroupId.isNullOrBlank()) {
+            GroupChatCreateTopicDialog(
+                groupId = activeChatGroupId,
+                rootMessage = pendingTopicRoot,
+                viewModel = viewModel,
+                onCreated = { topic ->
+                    topicRootMessage = null
+                    activeGroupTopic = topic
+                    viewModel.loadGroupChatTopicMessages(activeChatGroupId, topic.id)
+                },
+                onDismiss = { topicRootMessage = null }
+            )
+        }
+        val selectedTopic = activeGroupTopic
+        if (selectedTopic != null && !activeChatGroupId.isNullOrBlank()) {
+            GroupChatTopicThreadDialog(
+                groupId = activeChatGroupId,
+                topic = selectedTopic,
+                viewModel = viewModel,
+                currentUserId = currentUser?.id,
+                canManage = activeChatCanPin,
+                onDismiss = { activeGroupTopic = null }
             )
         }
         if (showGroupInformation) {

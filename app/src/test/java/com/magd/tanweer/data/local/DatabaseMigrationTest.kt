@@ -6,6 +6,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -100,7 +101,9 @@ class DatabaseMigrationTest {
                 TanweerDatabase.MIGRATION_24_25,
                 TanweerDatabase.MIGRATION_25_26,
                 TanweerDatabase.MIGRATION_26_27,
-                TanweerDatabase.MIGRATION_27_28
+                TanweerDatabase.MIGRATION_27_28,
+                TanweerDatabase.MIGRATION_28_29,
+                TanweerDatabase.MIGRATION_29_30
             )
             .build()
 
@@ -196,8 +199,40 @@ class DatabaseMigrationTest {
         while (cachedChatColumns.moveToNext()) cachedChatColumnNames.add(cachedChatColumns.getString(1))
         cachedChatColumns.close()
         assertTrue(cachedChatColumnNames.containsAll(setOf(
-            "attachmentId", "attachmentFileName", "attachmentMimeType", "attachmentFileSize"
+            "attachmentId", "attachmentFileName", "attachmentMimeType", "attachmentFileSize",
+            "topicId", "attachmentDurationMs"
         )))
+
+        val topicTable = roomDb.openHelper.readableDatabase.query(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cached_group_chat_topics'"
+        )
+        assertTrue(topicTable.moveToFirst())
+        topicTable.close()
+
+        val topicDao = roomDb.groupChatTopicDao()
+        topicDao.upsertTopic(
+            GroupChatTopicEntity(
+                id = "migrated-topic", groupId = "group-a", rootMessageId = "root-a",
+                title = "Legacy migration topic", createdBy = "member-a",
+                createdAt = 100L, lastActivityAt = 100L
+            )
+        )
+        topicDao.recordTopicMessage("group-a", "migrated-topic", 200L)
+        val migratedTopic = topicDao.getTopic("group-a", "migrated-topic")
+        assertNotNull(migratedTopic)
+        assertEquals(200L, migratedTopic?.lastActivityAt)
+        assertEquals(1, migratedTopic?.messageCount)
+        topicDao.markTopicClosed("group-a", "migrated-topic", 300L)
+        assertEquals(300L, topicDao.getTopic("group-a", "migrated-topic")?.closedAt)
+
+        val topicMessage = ChatMessageEntity(
+            id = "topic-ws-message", groupId = "group-a", senderId = "member-b",
+            senderName = "Member B", senderGradeSection = "10-A", text = "A topic reply",
+            timestamp = 250L, topicId = "migrated-topic"
+        )
+        assertNotEquals(-1L, roomDb.chatDao().insertMessageIfAbsent(topicMessage))
+        assertEquals(-1L, roomDb.chatDao().insertMessageIfAbsent(topicMessage))
+        assertEquals(1, roomDb.chatDao().getTopicMessages("group-a", "migrated-topic").first().size)
 
         val groupAttachmentDao = roomDb.groupChatAttachmentDao()
         val phase6BytesA = byteArrayOf(0x01, 0x02, 0x03)
@@ -213,13 +248,14 @@ class DatabaseMigrationTest {
             CachedGroupAttachmentOutboxEntity(
                 accountId = "account-b", clientNonce = "migration-nonce-a",
                 groupId = "group-a", fileName = "second.pdf", mimeType = "application/pdf",
-                bytes = phase6BytesB, createdAt = 101L, status = "PENDING"
+                bytes = phase6BytesB, createdAt = 101L, status = "PENDING", durationMs = 45_000L
             )
         )
         val migratedPendingA = groupAttachmentDao.getPendingAttachments("account-a", "group-a").single()
         val migratedPendingB = groupAttachmentDao.getPendingAttachments("account-b", "group-a").single()
         assertTrue(migratedPendingA.bytes.contentEquals(phase6BytesA))
         assertTrue(migratedPendingB.bytes.contentEquals(phase6BytesB))
+        assertEquals(45_000L, migratedPendingB.durationMs)
         assertTrue(groupAttachmentDao.getPendingAttachments("account-c", "group-a").isEmpty())
         groupAttachmentDao.updatePendingAttachmentStatus("account-a", "migration-nonce-a", "UPLOADING")
         groupAttachmentDao.deletePendingAttachment("account-a", "migration-nonce-a")

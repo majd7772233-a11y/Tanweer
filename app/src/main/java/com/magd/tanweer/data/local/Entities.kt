@@ -233,7 +233,9 @@ data class ChatMessageEntity(
     val attachmentId: String? = null,
     val attachmentFileName: String? = null,
     val attachmentMimeType: String? = null,
-    val attachmentFileSize: Long? = null
+    val attachmentFileSize: Long? = null,
+    val topicId: String? = null,
+    val attachmentDurationMs: Long? = null
 )
 
 @Entity(tableName = "book_reading_state")

@@ -868,3 +868,12 @@ Phase 6.6 group-chat polls are implemented separately on top of the Phase 6.5 ch
 Local verification: server TypeScript PASS; full server suite 63 files / 493 tests PASS; Android compile PASS; 97 XML reports / 424 unit tests PASS; staging APK assembly PASS; SQLite 0047/0048 replay and closed-poll/hidden-voter checks PASS; Worker Staging dry-run PASS.
 
 Phase 6.5 was committed and deployed to Staging independently with migrations through 0047. Phase 6.6 is being committed and deployed independently with migration 0048 on top. Phase 6.7 topics and Phase 6.8 voice notes remain deferred; their code/migrations are not included in the active migration directory.
+## Phase 6 completion checkpoint — 2026-12-04
+
+The complete group-chat feature sequence 6.1–6.8 is implemented in the `work/release-readiness` working tree. Phase 6.7 adds message-anchored discussion topics with group-scoped APIs, local topic caching, topic-isolated message history, membership/send-policy/rate-limit enforcement, mention and recipient-snapshot integration, and creator/moderator close controls. Phase 6.8 adds validated AAC/M4A voice notes through the existing attachment outbox and download path, server-side ISO-BMFF duration/audio-track inspection, runtime microphone permission, in-app playback, and Room/D1 duration metadata.
+
+Final local verification: server TypeScript PASS; 64 server test files / 505 tests PASS; Android 97 XML reports / 424 unit tests PASS with 0 failures/errors/skips; Staging Debug APK assembly PASS (35,103,783 bytes; SHA-256 `BBCC7F66EADAB0A1AF6F5C919170EADA46B811F019203E9EABEFF3E177F5BED3`); fresh SQLite replay of all 48 migrations through 0050 PASS; Worker Staging dry-run PASS. The picomatch ReDoS subprocess test passed independently (4/4; crafted-input test 158 ms), without changing its timeout.
+
+Room schema is version 30: 28→29 adds topic cache/topicId; 29→30 adds voice duration columns. The migration test validates the legacy v1→v30 upgrade, topic message insert-if-absent behavior, and preservation of daily-plan/account-scoped outbox data.
+
+This checkpoint does not claim emulator/physical-device acceptance. No remote D1 migration apply or Worker deployment was performed while completing the remaining Phase 6 items. The deployment decision is held until the entire Phase 6 package is reviewed as one unit and explicitly authorized. `main` remains untouched.

@@ -781,6 +781,7 @@ data class ChatMessageItem(
     val isMe: Boolean = false,
     val status: String = "SENT_TO_SERVER",
     val replyToMessageId: String? = null,
+    val topicId: String? = null,
     val messageType: String = "USER",
     val systemEventType: String? = null,
     val systemEventPayload: String? = null,
@@ -796,7 +797,45 @@ data class ChatMessageItem(
     val attachmentId: String? = null,
     val attachmentFileName: String? = null,
     val attachmentMimeType: String? = null,
-    val attachmentFileSize: Long? = null
+    val attachmentFileSize: Long? = null,
+    val attachmentDurationMs: Long? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GroupChatTopicItem(
+    val id: String,
+    val groupId: String,
+    val rootMessageId: String,
+    val title: String,
+    val createdBy: String,
+    val createdAt: Long = 0L,
+    val lastActivityAt: Long = 0L,
+    val closedAt: Long? = null,
+    val messageCount: Int = 0,
+    val rootSenderName: String = "",
+    val rootText: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class GroupChatTopicsResponse(
+    val success: Boolean = false,
+    val topics: List<GroupChatTopicItem> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateGroupChatTopicRequest(val title: String, val rootMessageId: String)
+
+@JsonClass(generateAdapter = true)
+data class CreateGroupChatTopicResponse(
+    val success: Boolean = false,
+    val topic: GroupChatTopicItem? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GroupChatTopicMessagesResponse(
+    val success: Boolean = false,
+    val topic: GroupChatTopicItem? = null,
+    val messages: List<ChatMessageItem> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)

@@ -1,6 +1,6 @@
 # Phase 6.5 - Group chat @mentions and in-app notifications
 
-**Status:** Implemented and locally verified on `work/release-readiness`. Staging deployment is the next controlled step; no production deployment was performed.
+**Status:** Implemented and locally verified as part of the Phase 6 feature set. Rollout is held until Phase 6.1–6.8 pass together; this document is an implementation record, not a separate deployment approval.
 
 ## User behavior
 
@@ -52,5 +52,5 @@
 
 - This is an in-app notification; external push delivery (FCM) is not part of Phase 6.5.
 - No physical-device or multi-device notification interaction test was performed in this checkpoint.
-- The 6.6 poll implementation is deliberately kept out of this checkpoint and will be restored, committed, pushed, and deployed independently after the 6.5 Staging smoke test.
+- The polls, discussion topics, and voice-note changes are documented in the Phase 6.6–6.8 records. No Phase 6 item is deployed separately under the consolidated rollout policy.
 - No Production Worker or Production D1 migration was touched.

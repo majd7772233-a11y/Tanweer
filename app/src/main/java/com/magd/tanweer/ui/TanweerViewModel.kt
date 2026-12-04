@@ -4606,6 +4606,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         fileName: String,
         mimeType: String,
         bytes: ByteArray,
+        durationMs: Long? = null,
         onComplete: (Boolean) -> Unit
     ) {
         val accountId = currentUser.value?.id ?: run {
@@ -4615,7 +4616,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _groupChatAttachmentUploadProgress.value = 0f
             val success = try {
-                repository.sendGroupChatAttachment(groupId, accountId, fileName, mimeType, bytes) { progress ->
+                repository.sendGroupChatAttachment(groupId, accountId, fileName, mimeType, bytes, durationMs) { progress ->
                     _groupChatAttachmentUploadProgress.value = progress
                 }
             } catch (cancelled: CancellationException) {
@@ -4736,6 +4737,30 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     }
     fun closeGroupChatPoll(groupId: String, pollId: String, onComplete: (Boolean) -> Unit) {
         viewModelScope.launch { onComplete(repository.closeGroupChatPoll(groupId, pollId)) }
+    }
+    fun loadGroupChatTopics(groupId: String) {
+        viewModelScope.launch { repository.syncGroupChatTopics(groupId) }
+    }
+    fun createGroupChatTopic(groupId: String, title: String, rootMessageId: String, onComplete: (GroupChatTopicItem?) -> Unit) {
+        viewModelScope.launch { onComplete(repository.createGroupChatTopic(groupId, title, rootMessageId)) }
+    }
+    fun loadGroupChatTopicMessages(groupId: String, topicId: String) {
+        viewModelScope.launch { repository.syncGroupChatTopicMessages(groupId, topicId) }
+    }
+    fun sendGroupChatTopicMessage(
+        groupId: String,
+        topicId: String,
+        text: String,
+        replyToMessageId: String? = null,
+        mentionUserIds: List<String> = emptyList(),
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            onComplete(repository.sendGroupChatTopicMessage(groupId, topicId, text, replyToMessageId, mentionUserIds))
+        }
+    }
+    fun closeGroupChatTopic(groupId: String, topicId: String, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch { onComplete(repository.closeGroupChatTopic(groupId, topicId)) }
     }
     fun setGroupChatMessagePin(message: ChatMessageItem, pinned: Boolean, onComplete: (GroupChatPinActionResult) -> Unit) {
         viewModelScope.launch {

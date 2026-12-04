@@ -96,18 +96,20 @@ export interface PersistedChatMessageIdentity {
   timestamp: number;
   reply_to_message_id?: string | null;
   mention_user_ids_json?: string | null;
+  topic_id?: string | null;
 }
 
 export function isSamePersistedChatMessage(
   existing: PersistedChatMessageIdentity | null,
-  expected: { groupId: string; senderId: string; text: string; replyToMessageId?: string | null; mentionUserIdsJson?: string }
+  expected: { groupId: string; senderId: string; text: string; replyToMessageId?: string | null; mentionUserIdsJson?: string; topicId?: string | null }
 ): existing is PersistedChatMessageIdentity {
   return !!existing &&
     existing.group_id === expected.groupId &&
     existing.sender_id === expected.senderId &&
     existing.text === expected.text &&
     (existing.reply_to_message_id ?? null) === (expected.replyToMessageId ?? null) &&
-    (existing.mention_user_ids_json ?? '[]') === (expected.mentionUserIdsJson ?? '[]');
+    (existing.mention_user_ids_json ?? '[]') === (expected.mentionUserIdsJson ?? '[]') &&
+    (existing.topic_id ?? null) === (expected.topicId ?? null);
 }
 
 export interface ChatReceiptStats {
@@ -255,6 +257,7 @@ export interface PersistGroupChatMessageInput {
   timestamp: number;
   replyToMessageId: string | null;
   mentionUserIds?: string[];
+  topicId?: string | null;
 }
 
 export interface PersistGroupChatMessageResult {
@@ -289,10 +292,10 @@ export async function persistGroupChatMessageAndSnapshot(
              SELECT 1 FROM chat_messages persisted
              WHERE persisted.id = ? AND persisted.group_id = ? AND persisted.sender_id = ?
                AND persisted.text = ? AND persisted.reply_to_message_id IS ?
-               AND persisted.recipients_snapshotted_at IS NOT NULL
+               AND persisted.topic_id IS ? AND persisted.recipients_snapshotted_at IS NOT NULL
                AND EXISTS (SELECT 1 FROM json_each(persisted.mention_user_ids_json) selected WHERE selected.value = gm.user_id)
            )`
-      ).bind(input.id, input.groupId, input.senderId, input.timestamp, input.groupId, mentionedUserId, input.senderId, input.id, input.groupId, input.senderId, input.text, input.replyToMessageId),
+      ).bind(input.id, input.groupId, input.senderId, input.timestamp, input.groupId, mentionedUserId, input.senderId, input.id, input.groupId, input.senderId, input.text, input.replyToMessageId, input.topicId ?? null),
       env.DB.prepare(
         `INSERT OR IGNORE INTO user_notifications
            (id, user_id, type, title, body, encrypted_payload, group_id, related_id, created_at)
@@ -307,15 +310,28 @@ export async function persistGroupChatMessageAndSnapshot(
       ).bind(notificationId, input.timestamp, input.id, input.groupId, mentionedUserId),
     ];
   });
-  const results = await env.DB.batch([
-    env.DB.prepare(
-      `INSERT OR IGNORE INTO chat_messages
-         (id, group_id, sender_id, sender_name, sender_grade_section, text, timestamp, reply_to_message_id, message_type, mention_user_ids_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'USER', ?)`
-    ).bind(
-      input.id, input.groupId, input.senderId, input.senderName,
-      input.senderGradeSection, input.text, input.timestamp, input.replyToMessageId, mentionUserIdsJson
-    ),
+  const messageInsert = input.topicId
+    ? env.DB.prepare(
+        `INSERT OR IGNORE INTO chat_messages
+           (id, group_id, sender_id, sender_name, sender_grade_section, text, timestamp, reply_to_message_id, message_type, mention_user_ids_json, topic_id)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'USER', ?, ?
+         WHERE EXISTS (SELECT 1 FROM group_chat_topics t
+                       WHERE t.id = ? AND t.group_id = ? AND t.closed_at IS NULL)`
+      ).bind(
+        input.id, input.groupId, input.senderId, input.senderName,
+        input.senderGradeSection, input.text, input.timestamp, input.replyToMessageId,
+        mentionUserIdsJson, input.topicId, input.topicId, input.groupId
+      )
+    : env.DB.prepare(
+        `INSERT OR IGNORE INTO chat_messages
+           (id, group_id, sender_id, sender_name, sender_grade_section, text, timestamp, reply_to_message_id, message_type, mention_user_ids_json, topic_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'USER', ?, NULL)`
+      ).bind(
+        input.id, input.groupId, input.senderId, input.senderName,
+        input.senderGradeSection, input.text, input.timestamp, input.replyToMessageId, mentionUserIdsJson
+      );
+  const statements = [
+    messageInsert,
     env.DB.prepare(
       `INSERT OR IGNORE INTO chat_message_recipients
          (message_id, user_id, device_id, read_receipts_enabled)
@@ -335,28 +351,35 @@ export async function persistGroupChatMessageAndSnapshot(
            SELECT 1 FROM chat_messages m
            WHERE m.id = ? AND m.group_id = ? AND m.sender_id = ?
              AND m.text = ? AND m.reply_to_message_id IS ?
-             AND m.recipients_snapshotted_at IS NULL
+             AND m.topic_id IS ? AND m.recipients_snapshotted_at IS NULL
          )`
     ).bind(
       input.id, input.timestamp, input.groupId, input.senderId,
-      input.id, input.groupId, input.senderId, input.text, input.replyToMessageId
+      input.id, input.groupId, input.senderId, input.text, input.replyToMessageId, input.topicId ?? null
     ),
     env.DB.prepare(
       `UPDATE chat_messages SET recipients_snapshotted_at = ?
        WHERE id = ? AND group_id = ? AND sender_id = ? AND text = ?
-         AND reply_to_message_id IS ? AND recipients_snapshotted_at IS NULL`
+         AND reply_to_message_id IS ? AND topic_id IS ? AND recipients_snapshotted_at IS NULL`
     ).bind(
       input.timestamp, input.id, input.groupId, input.senderId,
-      input.text, input.replyToMessageId
+      input.text, input.replyToMessageId, input.topicId ?? null
     ),
+    ...(input.topicId ? [env.DB.prepare(
+      `UPDATE group_chat_topics SET last_activity_at = MAX(last_activity_at, ?)
+       WHERE id = ? AND group_id = ? AND closed_at IS NULL
+         AND EXISTS (SELECT 1 FROM chat_messages m WHERE m.id = ? AND m.group_id = ?
+                     AND m.topic_id = ? AND m.sender_id = ? AND m.timestamp = ?)`
+    ).bind(input.timestamp, input.topicId, input.groupId, input.id, input.groupId, input.topicId, input.senderId, input.timestamp)] : []),
     ...mentionStatements,
-  ]);
+  ];
+  const results = await env.DB.batch(statements);
 
   const wasInserted = results[0]?.meta?.changes === 1;
   let persistedTimestamp = input.timestamp;
   if (!wasInserted) {
     const existing = await env.DB.prepare(
-      `SELECT group_id, sender_id, text, timestamp, reply_to_message_id, mention_user_ids_json
+      `SELECT group_id, sender_id, text, timestamp, reply_to_message_id, mention_user_ids_json, topic_id
        FROM chat_messages WHERE id = ?`
     ).bind(input.id).first<PersistedChatMessageIdentity>();
     if (!isSamePersistedChatMessage(existing, {
@@ -365,6 +388,7 @@ export async function persistGroupChatMessageAndSnapshot(
       text: input.text,
       replyToMessageId: input.replyToMessageId,
       mentionUserIdsJson,
+      topicId: input.topicId ?? null,
     })) {
       return {
         conflict: true,
@@ -540,7 +564,7 @@ export async function handleGetGroupMessages(groupId: string, user: UserContext,
   const result = await env.DB.prepare(
     `WITH timeline AS (
        SELECT m.id, m.group_id, m.sender_id, m.sender_name, m.sender_grade_section, m.text,
-              m.timestamp, m.reply_to_message_id, m.message_type, m.edited_at, m.deleted_at,
+              m.timestamp, m.reply_to_message_id, m.message_type, m.topic_id, m.edited_at, m.deleted_at,
               NULL AS system_event_type, NULL AS system_event_payload,
               a.id AS attachment_id, a.file_name AS attachment_file_name,
               a.mime_type AS attachment_mime_type, a.file_size AS attachment_file_size,
@@ -548,7 +572,7 @@ export async function handleGetGroupMessages(groupId: string, user: UserContext,
        FROM chat_messages m
        LEFT JOIN group_chat_attachments a ON a.message_id = m.id AND a.group_id = m.group_id
        LEFT JOIN group_chat_polls p ON p.message_id = m.id AND p.group_id = m.group_id
-       WHERE m.group_id = ?
+       WHERE m.group_id = ? AND m.topic_id IS NULL
        UNION ALL
        SELECT e.id, e.group_id, NULL AS sender_id, NULL AS sender_name,
               NULL AS sender_grade_section, NULL AS text, e.created_at AS timestamp,
@@ -1080,9 +1104,9 @@ export async function handleSetGroupMessagePin(
 
   const message = await env.DB.prepare(
     `SELECT id FROM chat_messages
-     WHERE id = ? AND group_id = ? AND deleted_at IS NULL LIMIT 1`
+     WHERE id = ? AND group_id = ? AND topic_id IS NULL AND deleted_at IS NULL LIMIT 1`
   ).bind(messageId, groupId).first<{ id: string }>();
-  if (!message) return errorResponse('MESSAGE_NOT_FOUND', 'الرسالة غير موجودة أو حُذفت.', 404);
+  if (!message) return errorResponse('MESSAGE_NOT_FOUND', 'الرسالة غير موجودة أو حُذفت من الخط الزمني العام.', 404);
 
   const actorGlobalRole = normalizeRole(user.role);
   const hasGlobalPinPrivilege = actorGlobalRole === Role.ADMIN || actorGlobalRole === Role.SYSTEM_OWNER;
@@ -1231,6 +1255,7 @@ export async function handleSearchGroupMessages(
     'm.group_id = ?',
     'm.deleted_at IS NULL',
     "COALESCE(m.message_type, 'USER') <> 'SYSTEM'",
+    'm.topic_id IS NULL',
     "(COALESCE(m.text, '') LIKE ? ESCAPE '\\' OR COALESCE(a.file_name, '') LIKE ? ESCAPE '\\')",
   ];
   const bindings: unknown[] = [groupId, pattern, pattern];
@@ -1255,7 +1280,7 @@ export async function handleSearchGroupMessages(
   try {
     const sql =
       'SELECT m.id, m.group_id, m.sender_id, m.sender_name, m.sender_grade_section, ' +
-      'm.text, m.timestamp, m.reply_to_message_id, m.message_type, m.edited_at, m.deleted_at, ' +
+      'm.text, m.timestamp, m.reply_to_message_id, m.message_type, m.topic_id, m.edited_at, m.deleted_at, ' +
       'a.id AS attachment_id, a.file_name AS attachment_file_name, ' +
       'a.mime_type AS attachment_mime_type, a.file_size AS attachment_file_size ' +
       'FROM chat_messages m ' +
@@ -1312,7 +1337,7 @@ export async function handleGetGroupMessagePins(
        FROM chat_message_pins p
        JOIN chat_messages m ON m.id = p.message_id AND m.group_id = p.group_id
        LEFT JOIN group_chat_attachments a ON a.message_id = m.id AND a.group_id = m.group_id
-       WHERE p.group_id = ? AND m.deleted_at IS NULL
+       WHERE p.group_id = ? AND m.topic_id IS NULL AND m.deleted_at IS NULL
        ORDER BY p.pinned_at DESC, p.message_id ASC
        LIMIT 5`
     ).bind(groupId).all<any>();

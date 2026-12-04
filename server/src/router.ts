@@ -56,6 +56,7 @@ import {
 import { handleGetGroupMessages, handlePostGroupMessage, handleDeleteGroupMessage, handleEditGroupMessage, handleGetGroupMessageEdits, handleToggleGroupMessageReaction, handleGetChatSettings, handleUpdateChatSettings, handleSetGroupMessagePin, handleSearchGroupMessages, handleGetGroupMessagePins } from './services/chat';
 import { handleUploadGroupChatAttachment, handleGetGroupChatAttachment } from './services/groupChatAttachments';
 import { handleGetGroupChatPolls, handleCreateGroupChatPoll, handleVoteGroupChatPoll, handleCloseGroupChatPoll } from './services/groupChatFeatures';
+import { handleGetGroupChatTopics, handleCreateGroupChatTopic, handleGetGroupChatTopicMessages, handleSendGroupChatTopicMessage, handleCloseGroupChatTopic } from './services/groupChatTopics';
 import { handleReportPrivateMessage, handleMarkPrivateMessageDelivered, handleListPrivateContacts, handleUploadPrivateChatAttachment, handleGetPrivateChatAttachment, handleDeletePrivateChatAttachment, handleListPrivateConversations, handleCreatePrivateConversation, handleGetPrivateMessages, handleSendPrivateMessage, handleMarkPrivateConversationRead, handleUpdatePrivateConversationSettings, handleBlockPrivateUser, handleUnblockPrivateUser, handleSearchPrivateMessages, handleMarkPrivateConversationUnread } from './services/privateChat';
 import { handleGetProfile, handleUpdateProfile, handleUpdateSchoolStudentStatus, handleRemoveSchoolStudentFromClass } from './services/users';
 import { handleGetMedia, handleUploadMedia } from './services/media';
@@ -397,6 +398,21 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
     if (parts.length === 7 && parts[5] === 'attachments' && parts[6] && method === 'GET') {
       return handleGetGroupChatAttachment(groupId, decodeURIComponent(parts[6]), user, env);
     }
+  }
+  const groupTopicsMatch = path.match(/^\/api\/v1\/groups\/([^/]+)\/topics$/);
+  if (groupTopicsMatch) {
+    const groupId = decodeURIComponent(groupTopicsMatch[1]);
+    if (method === 'GET') return handleGetGroupChatTopics(groupId, user, env);
+    if (method === 'POST') return handleCreateGroupChatTopic(groupId, user, request, env);
+  }
+  const groupTopicActionMatch = path.match(/^\/api\/v1\/groups\/([^/]+)\/topics\/([^/]+)(?:\/(messages|close))?$/);
+  if (groupTopicActionMatch) {
+    const [, rawGroupId, rawTopicId, action] = groupTopicActionMatch;
+    const groupId = decodeURIComponent(rawGroupId);
+    const topicId = decodeURIComponent(rawTopicId);
+    if (action === 'messages' && method === 'GET') return handleGetGroupChatTopicMessages(groupId, topicId, user, env);
+    if (action === 'messages' && method === 'POST') return handleSendGroupChatTopicMessage(groupId, topicId, user, request, env);
+    if (action === 'close' && method === 'POST') return handleCloseGroupChatTopic(groupId, topicId, user, env);
   }
   const groupPollsMatch = path.match(/^\/api\/v1\/groups\/([^/]+)\/polls$/);
   if (groupPollsMatch) {

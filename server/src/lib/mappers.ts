@@ -193,6 +193,7 @@ export function mapChatMessage(r: any) {
     text: r.text ?? displayText,
     timestamp: Number(r.timestamp ?? Date.now()),
     replyToMessageId: r.reply_to_message_id ?? r.replyToMessageId ?? null,
+    topicId: r.topic_id ?? r.topicId ?? null,
     messageType,
     pollId: r.poll_id ?? r.pollId ?? null,
     systemEventType: r.system_event_type ?? r.systemEventType ?? null,
@@ -211,5 +212,6 @@ export function mapChatMessage(r: any) {
     isPinned: Number(r.is_pinned ?? r.isPinned ?? 0) === 1,
     pinnedAt: r.pinned_at == null && r.pinnedAt == null ? null : Number(r.pinned_at ?? r.pinnedAt),
     attachmentFileSize: r.attachment_file_size == null && r.attachmentFileSize == null ? null : Number(r.attachment_file_size ?? r.attachmentFileSize),
+    attachmentDurationMs: r.attachment_duration_ms == null && r.attachmentDurationMs == null ? null : Number(r.attachment_duration_ms ?? r.attachmentDurationMs),
   };
 }

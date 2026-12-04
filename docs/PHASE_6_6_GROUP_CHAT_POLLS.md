@@ -1,6 +1,6 @@
 # Phase 6.6 - Group chat polls
 
-**Status:** Implemented and locally verified on top of the Phase 6.5 checkpoint. Staging rollout is the next controlled step. No Production Worker or Production D1 changes were made.
+**Status:** Implemented and locally verified as part of the complete Phase 6 feature set. Rollout remains gated on all Phase 6.1–6.8 checks passing together. No deployment is authorized by this implementation record.
 
 ## User behavior
 
@@ -47,7 +47,7 @@
 
 ## Rollout notes and limits
 
-- Phase 6.5 was committed and deployed to Staging separately. This Phase 6.6 checkpoint adds migration 0048 on top of the already-applied 0047.
+- Migration 0048 follows 0047 in the consolidated Phase 6 rollout sequence. Confirm the complete pending migration set before applying any Phase 6 schema changes.
 - Poll refresh is periodic (15 seconds), not a push/WebSocket event. Immediate cross-device poll updates can be added later without changing vote persistence correctness.
 - No physical-device test was performed for simultaneous voting or dialog refresh latency.
-- Phases 6.7 (discussion topics) and 6.8 (voice notes) remain deferred and are not part of this checkpoint.
+- Discussion topics and voice notes are implemented in the Phase 6.7 and Phase 6.8 records. All eight Phase 6 items are gated as one rollout package.

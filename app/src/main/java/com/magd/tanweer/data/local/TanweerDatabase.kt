@@ -26,6 +26,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CachedPrivateMessageEntity::class,
         CachedPrivateAttachmentOutboxEntity::class,
         CachedGroupAttachmentOutboxEntity::class,
+        GroupChatTopicEntity::class,
         BookReadingStateEntity::class,
         BookBookmarkEntity::class,
         BookNoteEntity::class,
@@ -37,7 +38,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DailyPlanEntity::class,
         BookExtractedPageEntity::class
     ],
-    version = 28,
+    version = 30,
     exportSchema = false
 )
 abstract class TanweerDatabase : RoomDatabase() {
@@ -53,6 +54,7 @@ abstract class TanweerDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
     abstract fun privateChatDao(): PrivateChatDao
     abstract fun groupChatAttachmentDao(): GroupChatAttachmentDao
+    abstract fun groupChatTopicDao(): GroupChatTopicDao
     abstract fun bookReadingDao(): BookReadingDao
     abstract fun syncMetaDao(): SyncMetaDao
     abstract fun outboxDao(): OutboxDao
@@ -433,6 +435,19 @@ abstract class TanweerDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN pinnedAt INTEGER")
             }
         }
+        val MIGRATION_28_29 = object : Migration(28, 29) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN topicId TEXT")
+                db.execSQL("CREATE TABLE IF NOT EXISTS cached_group_chat_topics (id TEXT NOT NULL PRIMARY KEY, groupId TEXT NOT NULL, rootMessageId TEXT NOT NULL, title TEXT NOT NULL, createdBy TEXT NOT NULL, createdAt INTEGER NOT NULL, lastActivityAt INTEGER NOT NULL, closedAt INTEGER, messageCount INTEGER NOT NULL, rootSenderName TEXT NOT NULL, rootText TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cached_group_chat_topics_groupId_lastActivityAt ON cached_group_chat_topics(groupId, lastActivityAt)")
+            }
+        }
+        val MIGRATION_29_30 = object : Migration(29, 30) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN attachmentDurationMs INTEGER")
+                db.execSQL("ALTER TABLE cached_group_attachment_outbox ADD COLUMN durationMs INTEGER")
+            }
+        }
         fun getInstance(context: Context): TanweerDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -462,6 +477,8 @@ abstract class TanweerDatabase : RoomDatabase() {
                         MIGRATION_25_26,
                         MIGRATION_26_27,
                         MIGRATION_27_28,
+                        MIGRATION_28_29,
+                        MIGRATION_29_30,
                     )
                     // Never silently erase a user's academic cache on an app downgrade.
                     // Unsupported schema transitions must fail visibly until a preserving
