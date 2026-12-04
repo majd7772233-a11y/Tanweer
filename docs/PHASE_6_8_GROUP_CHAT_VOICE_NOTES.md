@@ -38,3 +38,6 @@
 - No physical microphone/audio-routing, Bluetooth headset, background playback, or multi-device test is claimed; these remain Phase 5/manual acceptance work.
 - The current recorder creates a local M4A preview and deletes it after an explicit send handoff; it uses the common attachment outbox for persistence/retry. The server validates the media bytes before D1 persistence.
 - No Staging/Production D1 migration apply or Worker deployment is part of this implementation checkpoint. Migration 0050 must be deployed in the same complete Phase 6 rollout as 0049 and all earlier Phase 6 migrations.
+## Consolidated Phase 6 Staging rollout
+
+After the full Phase 6 verification and pushed completion commit `f9cbe8e`, migration `0050_group_chat_voice_notes.sql` was applied successfully to Staging with `0049_group_chat_topics.sql`. Worker `tanweer-staging` was deployed as version `a183e8da-b271-4a47-8b9b-b7b46ffebd9a`; its `/api/v1/health` endpoint returned HTTP 200. The full record is in `PHASE_6_GROUP_CHAT_FEATURES.md`. No Production deployment occurred.

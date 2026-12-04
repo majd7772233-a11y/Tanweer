@@ -49,7 +49,7 @@ The complete Phase 6 source checkpoint is accepted for rollout only when all of 
 
 - No emulator or physical-device test is included in this local implementation verification.
 - No microphone hardware, Bluetooth route, background audio, multi-device voice playback, simultaneous poll voting, notification interaction, or topic cross-device UX acceptance is claimed.
-- No Staging D1 apply, Staging Worker deployment, Production action, or release-signing test is performed by this implementation checkpoint. Those actions require the whole Phase 6 package to pass and a separate rollout decision.
+- No emulator or physical-device acceptance is claimed. No Production Worker deployment or Production D1 migration was performed. The complete Staging rollout was executed only after all Phase 6.1–6.8 checks passed and commit `f9cbe8e` was pushed; see the rollout record below.
 
 ## Current feature boundaries
 
@@ -67,3 +67,16 @@ The complete Phase 6 source checkpoint is accepted for rollout only when all of 
 - `wrangler deploy --dry-run --env staging`: PASS; dry-run exited without publishing.
 - `git diff --check`: PASS; Git reported only expected LF/CRLF working-copy normalization notices.
 - No emulator/physical device was run. No remote D1 migration was applied and no Worker deployment was performed.
+## Consolidated Staging rollout — 2026-12-04
+
+The complete Phase 6 package was committed and pushed before deployment: `f9cbe8e` (`feat: complete group chat phase 6 (topics and voice notes)`). The remote D1 migration list showed only `0049_group_chat_topics.sql` and `0050_group_chat_voice_notes.sql` pending; both were applied successfully to `tanweer-staging-db` (`603edee6-c5f7-4158-8256-24b109110ec0`). A follow-up migration list returned **No migrations to apply**.
+
+The Worker was then deployed to the Staging environment only:
+
+- Worker: `tanweer-staging`
+- URL: `https://tanweer-staging.magd.workers.dev`
+- Version ID: `a183e8da-b271-4a47-8b9b-b7b46ffebd9a`
+- Startup time: 7 ms
+- Health: `GET /api/v1/health` returned HTTP 200 with `status: ok` and `app: Tanweer`.
+
+No Production Worker, Production D1 database, or `main` branch was changed. The Android APK was built but not installed; no emulator or physical device was started.

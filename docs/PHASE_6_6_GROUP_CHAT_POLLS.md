@@ -1,6 +1,6 @@
 # Phase 6.6 - Group chat polls
 
-**Status:** Implemented and locally verified as part of the complete Phase 6 feature set. Rollout remains gated on all Phase 6.1–6.8 checks passing together. No deployment is authorized by this implementation record.
+**Status:** Implemented and locally verified as part of the complete Phase 6 feature set. The consolidated Staging rollout was performed after all Phase 6.1–6.8 checks passed; no Production deployment occurred.
 
 ## User behavior
 
