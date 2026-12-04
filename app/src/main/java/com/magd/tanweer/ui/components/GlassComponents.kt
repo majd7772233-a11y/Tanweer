@@ -1,4 +1,4 @@
-package com.magd.tanweer.ui.components
+﻿package com.magd.tanweer.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -228,7 +228,10 @@ fun GlassTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
-    testTag: String = "glass_text_field"
+    testTag: String = "glass_text_field",
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else 5,
+    enabled: Boolean = true
 ) {
     Column(modifier = modifier) {
         if (label.isNotBlank()) {
@@ -241,6 +244,7 @@ fun GlassTextField(
             )
         }
         OutlinedTextField(
+            enabled = enabled,
             value = value,
             onValueChange = onValueChange,
             placeholder = { Text(placeholder, color = TextMuted, fontSize = tanweerTextSize(14f)) },
@@ -249,6 +253,8 @@ fun GlassTextField(
             } else null,
             isError = isError,
             singleLine = singleLine,
+            minLines = minLines,
+            maxLines = maxLines,
             visualTransformation = visualTransformation,
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,

@@ -18,6 +18,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -33,8 +36,52 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.Buffer
+import okio.BufferedSink
+import okio.ForwardingSink
+import okio.buffer
+import java.util.UUID
 import okhttp3.RequestBody.Companion.asRequestBody
 
+enum class GroupChatPinActionResult { SUCCESS, LIMIT_REACHED, FAILED }
+
+data class GroupChatTypingEvent(
+    val groupId: String,
+    val userId: String,
+    val fullName: String,
+    val isTyping: Boolean
+)
+data class GroupChatSearchPage(
+    val messages: List<ChatMessageItem>,
+    val nextCursor: GroupChatSearchCursor?,
+    val cachedOnly: Boolean
+)
+private const val MAX_GROUP_CHAT_ATTACHMENT_BYTES = 1_800_000
+private const val MAX_PENDING_GROUP_CHAT_ATTACHMENTS = 3
+
+private class GroupAttachmentProgressRequestBody(
+    private val delegate: RequestBody,
+    private val onProgress: (uploadedBytes: Long, totalBytes: Long) -> Unit
+) : RequestBody() {
+    override fun contentType() = delegate.contentType()
+    override fun contentLength(): Long = delegate.contentLength()
+    override fun writeTo(sink: BufferedSink) {
+        val totalBytes = contentLength()
+        var uploadedBytes = 0L
+        val countingSink = object : ForwardingSink(sink) {
+            override fun write(source: Buffer, byteCount: Long) {
+                super.write(source, byteCount)
+                uploadedBytes += byteCount
+                onProgress(uploadedBytes, totalBytes)
+            }
+        }
+        val bufferedSink = countingSink.buffer()
+        delegate.writeTo(bufferedSink)
+        bufferedSink.flush()
+    }
+}
 private fun mapExamEntity(entity: ExamEntity): ExamItem = ExamItem(
     id = entity.id,
     groupId = entity.groupId,
@@ -78,6 +125,7 @@ class TanweerRepository(
     val chatManager: RealtimeChatManager = RealtimeChatManager()
 ) {
     val mutationQueue = UnifiedMutationQueue.getInstance(db, api)
+    val privateChat = PrivateChatRepository(db, api)
     private val examMutationMutex = Mutex()
     private val homeworkMutationMutex = Mutex()
     private val issueDataMutex = IssueDataSyncCoordinator.mutex
@@ -2206,6 +2254,38 @@ class TanweerRepository(
         }
     }
 
+    suspend fun updateGroupMetadata(
+        groupId: String,
+        name: String,
+        description: String,
+        icon: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.updateGroupMetadata(
+                groupId,
+                UpdateGroupMetadataRequest(
+                    name = name.trim(),
+                    description = description.trim(),
+                    icon = icon.trim()
+                )
+            )
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(body.message ?: "Group information updated.")
+            } else {
+                val serverMessage = body?.error?.message ?: body?.message
+                    ?: response.errorBody()?.string()?.takeIf { it.isNotBlank() }
+                Result.failure(
+                    IllegalStateException(
+                        serverMessage ?: "Unable to update group information (HTTP " + response.code() + ")."
+                    )
+                )
+            }
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
     suspend fun updateGroupMemberRole(groupId: String, targetUserId: String, newRole: String): Result<String> = withContext(Dispatchers.IO) {
         try {
             val res = api.updateGroupMemberRole(groupId, targetUserId, com.magd.tanweer.data.model.UpdateMemberRoleRequest(newRole))
@@ -2425,7 +2505,7 @@ class TanweerRepository(
             Result.failure(e)
         }
     }
- 
+
     suspend fun getMyAttendanceStatus(): Result<com.magd.tanweer.data.model.MyAttendanceStatusResponse> = withContext(Dispatchers.IO) {
         try {
             val response = api.getMyAttendanceStatus()
@@ -2899,25 +2979,268 @@ class TanweerRepository(
         }
     }
 
+    fun observePendingGroupChatAttachments(accountId: String, groupId: String): Flow<List<CachedGroupAttachmentOutboxEntity>> =
+        db.groupChatAttachmentDao().observePendingAttachments(accountId, groupId)
+
+    private fun detectGroupChatAttachmentMime(bytes: ByteArray): String? = when {
+        bytes.size >= 3 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte() && bytes[2] == 0xff.toByte() -> "image/jpeg"
+        bytes.size >= 8 && bytes.sliceArray(0..7).contentEquals(byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) -> "image/png"
+        bytes.size >= 12 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" && String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> "image/webp"
+        bytes.size >= 6 && String(bytes, 0, 6, Charsets.US_ASCII) in setOf("GIF87a", "GIF89a") -> "image/gif"
+        bytes.size >= 5 && String(bytes, 0, 5, Charsets.US_ASCII) == "%PDF-" -> "application/pdf"
+        else -> null
+    }
+
+    private fun sanitizeGroupChatAttachmentName(fileName: String): String =
+        fileName.replace(Regex("[\\\\/\\u0000-\\u001f\\u007f<>:\"|?*]"), "_")
+            .trim().take(120).ifBlank { "attachment" }
+
+    suspend fun sendGroupChatAttachment(
+        groupId: String,
+        accountId: String,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        onProgress: (Float) -> Unit = {}
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cleanName = sanitizeGroupChatAttachmentName(fileName)
+        val supported = setOf("image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf")
+        if (groupId.isBlank() || accountId.isBlank() || db.userDao().getUserSync()?.id != accountId ||
+            bytes.isEmpty() || bytes.size > MAX_GROUP_CHAT_ATTACHMENT_BYTES || mimeType !in supported ||
+            detectGroupChatAttachmentMime(bytes) != mimeType
+        ) return@withContext false
+        if (db.groupChatAttachmentDao().countPendingAttachments(accountId) >= MAX_PENDING_GROUP_CHAT_ATTACHMENTS) {
+            return@withContext false
+        }
+        val pending = CachedGroupAttachmentOutboxEntity(
+            accountId = accountId,
+            clientNonce = UUID.randomUUID().toString(),
+            groupId = groupId,
+            fileName = cleanName,
+            mimeType = mimeType,
+            bytes = bytes.copyOf(),
+            createdAt = System.currentTimeMillis(),
+            status = "PENDING"
+        )
+        db.groupChatAttachmentDao().upsertPendingAttachment(pending)
+        transmitPendingGroupChatAttachment(pending, onProgress)
+    }
+
+    private suspend fun transmitPendingGroupChatAttachment(
+        pending: CachedGroupAttachmentOutboxEntity,
+        onProgress: (Float) -> Unit = {}
+    ): Boolean {
+        val accountId = pending.accountId
+        if (accountId.isBlank() || db.userDao().getUserSync()?.id != accountId) return false
+        db.groupChatAttachmentDao().updatePendingAttachmentStatus(accountId, pending.clientNonce, "UPLOADING")
+        return try {
+            val rawBody = pending.bytes.toRequestBody(pending.mimeType.toMediaTypeOrNull())
+            val trackedBody = GroupAttachmentProgressRequestBody(rawBody) { uploaded, total ->
+                if (total > 0L) onProgress((uploaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+            }
+            val filePart = MultipartBody.Part.createFormData("file", pending.fileName, trackedBody)
+            val response = api.uploadGroupChatAttachment(
+                pending.groupId,
+                filePart,
+                pending.clientNonce.toRequestBody("text/plain".toMediaTypeOrNull())
+            )
+            val body = response.body()
+            val message = body?.message
+            val confirmed = response.isSuccessful && body?.success == true && message != null &&
+                message.id.isNotBlank() && message.groupId == pending.groupId &&
+                message.senderId == accountId && message.attachmentId?.isNotBlank() == true &&
+                message.attachmentFileName == pending.fileName &&
+                message.attachmentMimeType == pending.mimeType &&
+                message.attachmentFileSize == pending.bytes.size.toLong()
+            if (!confirmed) {
+                db.groupChatAttachmentDao().updatePendingAttachmentStatus(accountId, pending.clientNonce, "FAILED")
+                return false
+            }
+            db.withTransaction {
+                db.chatDao().insertMessage(message!!.toChatRoomEntity())
+                db.groupChatAttachmentDao().deletePendingAttachment(accountId, pending.clientNonce)
+            }
+            true
+        } catch (cancelled: CancellationException) {
+            db.groupChatAttachmentDao().updatePendingAttachmentStatus(accountId, pending.clientNonce, "FAILED")
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group chat attachment upload failed", error)
+            db.groupChatAttachmentDao().updatePendingAttachmentStatus(accountId, pending.clientNonce, "FAILED")
+            false
+        }
+    }
+
+    suspend fun retryPendingGroupChatAttachments(
+        accountId: String,
+        groupId: String,
+        onProgress: (Float) -> Unit = {}
+    ): Int = withContext(Dispatchers.IO) {
+        if (accountId.isBlank() || db.userDao().getUserSync()?.id != accountId || groupId.isBlank()) return@withContext 0
+        var succeeded = 0
+        db.groupChatAttachmentDao().getPendingAttachments(accountId, groupId).forEach { pending ->
+            if (transmitPendingGroupChatAttachment(pending, onProgress)) succeeded++
+        }
+        succeeded
+    }
+
+    suspend fun downloadGroupChatAttachment(accountId: String, groupId: String, attachmentId: String): ByteArray? =
+        withContext(Dispatchers.IO) {
+            if (accountId.isBlank() || db.userDao().getUserSync()?.id != accountId ||
+                groupId.isBlank() || attachmentId.isBlank() || attachmentId.length > 128
+            ) return@withContext null
+            try {
+                val response = api.downloadGroupChatAttachment(groupId, attachmentId)
+                if (!response.isSuccessful) return@withContext null
+                val body = response.body() ?: return@withContext null
+                body.use {
+                    if (it.contentLength() > MAX_GROUP_CHAT_ATTACHMENT_BYTES) return@withContext null
+                    val source = it.source()
+                    val buffer = Buffer()
+                    while (!source.exhausted()) {
+                        val remaining = MAX_GROUP_CHAT_ATTACHMENT_BYTES.toLong() + 1L - buffer.size
+                        if (remaining <= 0L) return@withContext null
+                        source.read(buffer, minOf(8192L, remaining))
+                    }
+                    if (buffer.size !in 1..MAX_GROUP_CHAT_ATTACHMENT_BYTES.toLong()) return@withContext null
+                    buffer.readByteArray()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("TanweerRepository", "Group chat attachment download failed", error)
+                null
+            }
+        }
+    suspend fun loadGroupChatDraft(groupId: String, expectedUserId: String): String = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || expectedUserId.isBlank()) return@withContext ""
+        if (db.userDao().getUserSync()?.id != expectedUserId) return@withContext ""
+        db.chatDao().getDraft(expectedUserId, groupId)?.text.orEmpty()
+    }
+
+    suspend fun saveGroupChatDraft(groupId: String, expectedUserId: String, text: String) = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || expectedUserId.isBlank()) return@withContext
+        if (db.userDao().getUserSync()?.id != expectedUserId) return@withContext
+        val userId = expectedUserId
+        if (text.isBlank()) {
+            db.chatDao().deleteDraft(userId, groupId)
+        } else {
+            db.chatDao().saveDraft(
+                ChatDraftEntity(
+                    userId = userId,
+                    groupId = groupId,
+                    text = text,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+    private fun ChatMessageItem.toChatRoomEntity(): ChatMessageEntity {
+        val encodedReactions = org.json.JSONArray().apply {
+            reactions.forEach { reaction ->
+                put(org.json.JSONObject().apply {
+                    put("emoji", reaction.emoji)
+                    put("count", reaction.count)
+                    put("reactedByMe", reaction.reactedByMe)
+                })
+            }
+        }.toString()
+        return ChatMessageEntity(
+            id = id,
+            groupId = groupId,
+            senderId = senderId,
+            senderName = senderName,
+            senderGradeSection = senderGradeSection,
+            text = text,
+            timestamp = timestamp,
+            status = status,
+            replyToMessageId = replyToMessageId,
+            messageType = messageType,
+            systemEventType = systemEventType,
+            systemEventPayload = systemEventPayload,
+            editedAt = editedAt,
+            deletedAt = deletedAt,
+            recipientCount = recipientCount,
+            deliveredCount = deliveredCount,
+            readCount = readCount,
+            readReceiptEligibleCount = readReceiptEligibleCount,
+            reactionsJson = encodedReactions,
+            isPinned = isPinned,
+            pinnedAt = pinnedAt,
+            attachmentId = attachmentId,
+            attachmentFileName = attachmentFileName,
+            attachmentMimeType = attachmentMimeType,
+            attachmentFileSize = attachmentFileSize
+        )
+    }
+
+    private fun ChatMessageEntity.toChatUiItem(currentUserId: String): ChatMessageItem {
+        val parsedReactions = ArrayList<ChatReactionItem>()
+        val array = runCatching { org.json.JSONArray(reactionsJson ?: "[]") }.getOrNull()
+        if (array != null) {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val emoji = item.optString("emoji")
+                if (emoji.isNotBlank()) {
+                    parsedReactions += ChatReactionItem(
+                        emoji = emoji,
+                        count = item.optInt("count", 0),
+                        reactedByMe = item.optBoolean("reactedByMe", false)
+                    )
+                }
+            }
+        }
+        return ChatMessageItem(
+            id = id,
+            groupId = groupId,
+            senderId = senderId,
+            senderName = senderName,
+            senderGradeSection = senderGradeSection,
+            text = text,
+            timestamp = timestamp,
+            isMe = senderId == currentUserId,
+            status = status,
+            replyToMessageId = replyToMessageId,
+            messageType = messageType,
+            systemEventType = systemEventType,
+            systemEventPayload = systemEventPayload,
+            editedAt = editedAt,
+            deletedAt = deletedAt,
+            recipientCount = recipientCount ?: 0,
+            deliveredCount = deliveredCount ?: 0,
+            readCount = readCount ?: 0,
+            readReceiptEligibleCount = readReceiptEligibleCount ?: 0,
+            reactions = parsedReactions,
+            isPinned = isPinned,
+            pinnedAt = pinnedAt,
+            attachmentId = attachmentId,
+            attachmentFileName = attachmentFileName,
+            attachmentMimeType = attachmentMimeType,
+            attachmentFileSize = attachmentFileSize
+        )
+    }
+
+    private fun encodeChatReactions(array: org.json.JSONArray?): String {
+        return array?.toString() ?: "[]"
+    }
+
+    private fun sendChatReceiptBatch(type: String, messageIds: List<String>) {
+        if (messageIds.isEmpty()) return
+        val uniqueIds = messageIds.filter { it.isNotBlank() }.distinct().take(100)
+        if (uniqueIds.isEmpty()) return
+        val payload = JSONObject().apply {
+            put("type", type)
+            put("messageIds", org.json.JSONArray(uniqueIds))
+        }
+        chatManager.sendMessage(payload)
+    }
     // Chat with real WebSocket + Server REST API
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun getChatMessages(groupId: String): Flow<List<ChatMessageItem>> {
         return db.userDao().getUser().flatMapLatest { user ->
             val currentUserId = user?.id ?: ""
             db.chatDao().getMessages(groupId).map { list ->
-                list.map {
-                    ChatMessageItem(
-                        id = it.id,
-                        groupId = it.groupId,
-                        senderId = it.senderId,
-                        senderName = it.senderName,
-                        senderGradeSection = it.senderGradeSection,
-                        text = it.text,
-                        timestamp = it.timestamp,
-                        isMe = (it.senderId == currentUserId),
-                        status = it.status
-                    )
-                }
+                list.map { it.toChatUiItem(currentUserId) }
             }
         }
     }
@@ -2938,18 +3261,7 @@ class TanweerRepository(
                         "رد الخادم للمحادثة لا يطابق المجموعة المطلوبة؛ احتُفظ بالرسائل المحلية"
                     )
                 }
-                val messages = body.messages.map {
-                    ChatMessageEntity(
-                        id = it.id,
-                        groupId = it.groupId,
-                        senderId = it.senderId,
-                        senderName = it.senderName,
-                        senderGradeSection = it.senderGradeSection,
-                        text = it.text,
-                        timestamp = it.timestamp,
-                        status = "SENT"
-                    )
-                }
+                val messages = body.messages.map { it.toChatRoomEntity() }
                 if (messages.isNotEmpty()) db.chatDao().insertMessages(messages)
                 SyncResult.Success(messages.size)
             } else {
@@ -2962,6 +3274,99 @@ class TanweerRepository(
         }
     }
 
+    /**
+     * Searches the complete server-side group history. Room fallback is used only for
+     * transport-level offline failures; authorization and server errors never fall back
+     * to stale cached data.
+     */
+    suspend fun searchGroupChatMessages(
+        groupId: String,
+        query: String,
+        senderId: String? = null,
+        fromTimestamp: Long? = null,
+        toTimestamp: Long? = null,
+        cursor: GroupChatSearchCursor? = null,
+        limit: Int = 25
+    ): GroupChatSearchPage = withContext(Dispatchers.IO) {
+        val scopedGroupId = groupId.trim()
+        val normalizedQuery = query.trim()
+        require(scopedGroupId.isNotEmpty()) { "المجموعة المطلوبة غير صالحة." }
+        require(normalizedQuery.length in 2..80) { "اكتب حرفين على الأقل للبحث." }
+        require(limit in 1..50) { "عدد نتائج البحث غير صالح." }
+        require(fromTimestamp == null || toTimestamp == null || fromTimestamp <= toTimestamp) {
+            "نطاق التاريخ غير صالح."
+        }
+
+        val currentUserId = db.userDao().getUserSync()?.id.orEmpty()
+        try {
+            val response = api.searchGroupChatMessages(
+                groupId = scopedGroupId,
+                query = normalizedQuery,
+                senderId = senderId,
+                from = fromTimestamp,
+                to = toTimestamp,
+                beforeTimestamp = cursor?.beforeTimestamp,
+                beforeId = cursor?.beforeId,
+                limit = limit
+            )
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                require(body.groupId == scopedGroupId) {
+                    "رد البحث لا يطابق المجموعة المطلوبة؛ لم تُحفظ النتائج."
+                }
+                require(body.results.all {
+                    it.groupId == scopedGroupId && it.id.isNotBlank() &&
+                        it.deletedAt == null && it.messageType != "SYSTEM"
+                }) {
+                    "تضمن رد البحث رسائل خارج النطاق المسموح؛ لم تُحفظ النتائج."
+                }
+
+                val messages = body.results.map { item ->
+                    item.copy(isMe = item.senderId == currentUserId)
+                }
+                if (messages.isNotEmpty()) {
+                    db.chatDao().insertMessages(messages.map { it.toChatRoomEntity() })
+                }
+                GroupChatSearchPage(
+                    messages = messages,
+                    nextCursor = body.nextCursor,
+                    cachedOnly = false
+                )
+            } else {
+                val message = when (response.code()) {
+                    401, 403 -> "لم يعد حسابك مخولاً لعرض سجل هذه المجموعة."
+                    429 -> "أُجريت عمليات بحث كثيرة خلال وقت قصير. انتظر قليلاً ثم أعد المحاولة."
+                    else -> "تعذر البحث في سجل المجموعة حالياً (HTTP ${response.code()})."
+                }
+                throw IllegalStateException(message)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (offline: IOException) {
+            val cached = db.chatDao().searchCachedMessages(
+                groupId = scopedGroupId,
+                query = normalizedQuery,
+                senderId = senderId,
+                fromTimestamp = fromTimestamp,
+                toTimestamp = toTimestamp,
+                limit = limit
+            ).map { it.toChatUiItem(currentUserId) }
+                .filter { it.groupId == scopedGroupId && it.deletedAt == null && it.messageType != "SYSTEM" }
+
+            GroupChatSearchPage(
+                messages = cached,
+                nextCursor = null,
+                cachedOnly = true
+            )
+        }
+    }
+    private val _groupChatTypingEvents = MutableSharedFlow<GroupChatTypingEvent>(extraBufferCapacity = 64)
+    val groupChatTypingEvents: SharedFlow<GroupChatTypingEvent> = _groupChatTypingEvents.asSharedFlow()
+
+    fun sendGroupChatTypingState(groupId: String, isTyping: Boolean): Boolean {
+        val isActive = activeChatGroupId == groupId
+        return isActive && chatManager.sendTypingState(isTyping)
+    }
     private val chatConnectionLock = Any()
     @Volatile private var chatConnectionGeneration = 0L
     @Volatile private var activeChatGroupId: String? = null
@@ -2970,6 +3375,7 @@ class TanweerRepository(
         activeChatGroupId == groupId && chatConnectionGeneration == generation
 
     private fun invalidateChatConnection() {
+        activeChatGroupId?.let { chatManager.sendTypingState(false) }
         synchronized(chatConnectionLock) {
             chatConnectionGeneration += 1
             activeChatGroupId = null
@@ -2995,18 +3401,7 @@ class TanweerRepository(
                 if (body.messages.any { it.groupId != groupId || it.id.isBlank() }) {
                     SyncResult.Error("رد سجل المحادثة لا يطابق المجموعة المطلوبة؛ احتُفظ بالرسائل المحلية")
                 } else {
-                    val messages = body.messages.map { item ->
-                        ChatMessageEntity(
-                            id = item.id,
-                            groupId = item.groupId,
-                            senderId = item.senderId,
-                            senderName = item.senderName,
-                            senderGradeSection = item.senderGradeSection,
-                            text = item.text,
-                            timestamp = item.timestamp,
-                            status = "SENT"
-                        )
-                    }
+                    val messages = body.messages.map { item -> item.toChatRoomEntity() }
 
                     if (!isActiveChatConnection(groupId, generation)) {
                         return SyncResult.Error("تم تغيير المجموعة قبل حفظ سجل المحادثة")
@@ -3014,6 +3409,12 @@ class TanweerRepository(
                     if (messages.isNotEmpty()) {
                         db.chatDao().insertMessages(messages)
                         recentMessageIds.addAll(messages.map { it.id })
+                        val currentUserId = db.userDao().getUserSync()?.id.orEmpty()
+                        val incomingIds = messages.filter {
+                            it.messageType == "USER" && it.senderId != currentUserId && it.deletedAt == null
+                        }.map { it.id }
+                        sendChatReceiptBatch("message_delivered", incomingIds)
+                        sendChatReceiptBatch("message_read", incomingIds.takeLast(20))
                     }
                     SyncResult.Success(messages.size)
                 }
@@ -3035,6 +3436,7 @@ class TanweerRepository(
         myUserId: String,
         onHistoryReconciled: ((SyncResult) -> Unit)? = null
     ) = withContext(Dispatchers.IO) {
+        if (activeChatGroupId != null && activeChatGroupId != groupId) chatManager.sendTypingState(false)
         val generation = synchronized(chatConnectionLock) {
             chatConnectionGeneration += 1
             activeChatGroupId = groupId
@@ -3051,6 +3453,21 @@ class TanweerRepository(
             if (!isActiveChatConnection(groupId, generation)) return@connect
             try {
                 val type = json.optString("type", "")
+                if (type == "typing_start" || type == "typing_stop") {
+                    val eventGroupId = json.optString("groupId", "")
+                    val typingUserId = json.optString("userId", "")
+                    if (eventGroupId == groupId && typingUserId.isNotBlank()) {
+                        _groupChatTypingEvents.tryEmit(
+                            GroupChatTypingEvent(
+                                groupId = groupId,
+                                userId = typingUserId,
+                                fullName = json.optString("fullName", "").take(60),
+                                isTyping = type == "typing_start"
+                            )
+                        )
+                    }
+                    return@connect
+                }
                 if (type == "message_deleted") {
                     val deletedGroupId = json.optString("groupId", "")
                     val deletedMessageId = json.optString("messageId", "")
@@ -3058,7 +3475,62 @@ class TanweerRepository(
                         recentMessageIds.remove(deletedMessageId)
                         CoroutineScope(Dispatchers.IO).launch {
                             if (isActiveChatConnection(groupId, generation)) {
-                                db.chatDao().deleteMessage(groupId, deletedMessageId)
+                                db.chatDao().markMessageDeleted(groupId, deletedMessageId, json.optLong("deletedAt", System.currentTimeMillis()))
+                            }
+                        }
+                    }
+                    return@connect
+                }
+                if (type == "message_receipt_update") {
+                    val id = json.optString("messageId", "")
+                    if (id.isNotBlank()) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            if (isActiveChatConnection(groupId, generation)) {
+                                db.chatDao().updateMessageReceipts(
+                                    id,
+                                    json.optString("status", "SENT_TO_SERVER"),
+                                    json.optInt("recipientCount"),
+                                    json.optInt("deliveredCount"),
+                                    json.optInt("readCount"),
+                                    json.optInt("readReceiptEligibleCount")
+                                )
+                            }
+                        }
+                    }
+                    return@connect
+                }
+                if (type == "message_edited") {
+                    val id = json.optString("messageId", "")
+                    val editedText = json.optString("text", "")
+                    if (id.isNotBlank()) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            if (isActiveChatConnection(groupId, generation)) {
+                                db.chatDao().updateMessageText(groupId, id, editedText, json.optLong("editedAt"))
+                            }
+                        }
+                    }
+                    return@connect
+                }
+                if (type == "message_pin_update") {
+                    val id = json.optString("messageId", "")
+                    if (id.isNotBlank()) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            if (isActiveChatConnection(groupId, generation)) {
+                                val isPinned = json.optBoolean("isPinned", false)
+                                val pinnedAt = json.optLong("pinnedAt").takeIf { it > 0L }
+                                db.chatDao().updateMessagePin(groupId, id, isPinned, pinnedAt)
+                                refreshGroupMessagePins(groupId)
+                            }
+                        }
+                    }
+                    return@connect
+                }
+                if (type == "message_reactions_updated") {
+                    val id = json.optString("messageId", "")
+                    if (id.isNotBlank()) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            if (isActiveChatConnection(groupId, generation)) {
+                                db.chatDao().updateMessageReactions(groupId, id, encodeChatReactions(json.optJSONArray("reactions")))
                             }
                         }
                     }
@@ -3071,7 +3543,7 @@ class TanweerRepository(
                         pendingChatAcks.remove(ackId)?.complete(true)
                         CoroutineScope(Dispatchers.IO).launch {
                             if (isActiveChatConnection(groupId, generation)) {
-                                db.chatDao().updateMessageStatus(ackId, "SENT")
+                                db.chatDao().updateMessageStatusUnlessReceiptConfirmed(ackId, "SENT_TO_SERVER")
                             }
                         }
                     }
@@ -3091,6 +3563,31 @@ class TanweerRepository(
                     return@connect
                 }
 
+                if (type == "system_event") {
+                    val eventId = json.optString("id", "")
+                    if (eventId.isNotBlank() && recentMessageIds.add(eventId)) {
+                        val systemEvent = ChatMessageEntity(
+                            id = eventId,
+                            groupId = groupId,
+                            senderId = "SYSTEM_EVENT",
+                            senderName = "Tanweer",
+                            senderGradeSection = "SYSTEM",
+                            text = json.optString("text", ""),
+                            timestamp = json.optLong("timestamp", System.currentTimeMillis()),
+                            status = "SENT_TO_SERVER",
+                            messageType = "SYSTEM",
+                            systemEventType = json.optString("eventType").takeIf { it.isNotBlank() },
+                            systemEventPayload = json.optJSONObject("payload")?.toString()
+                        )
+                        CoroutineScope(Dispatchers.IO).launch {
+                            if (isActiveChatConnection(groupId, generation)) {
+                                db.chatDao().insertMessage(systemEvent)
+                            }
+                        }
+                    }
+                    return@connect
+                }
+
                 val id = json.optString("id", "")
                 val senderId = json.optString("senderId", "")
                 val senderName = json.optString("senderName", "")
@@ -3104,7 +3601,14 @@ class TanweerRepository(
                         pendingChatAcks.remove(id)?.complete(true)
                         CoroutineScope(Dispatchers.IO).launch {
                             if (isActiveChatConnection(groupId, generation)) {
-                                db.chatDao().updateMessageStatus(id, "SENT")
+                                db.chatDao().updateMessageReceipts(
+                                    id,
+                                    json.optString("status", "SENT_TO_SERVER"),
+                                    json.optInt("recipientCount"),
+                                    json.optInt("deliveredCount"),
+                                    json.optInt("readCount"),
+                                    json.optInt("readReceiptEligibleCount")
+                                )
                             }
                         }
                     } else if (recentMessageIds.add(id)) {
@@ -3116,11 +3620,23 @@ class TanweerRepository(
                             senderGradeSection = senderGradeSection,
                             text = text,
                             timestamp = timestamp,
-                            status = "SENT"
+                            status = json.optString("status", "SENT_TO_SERVER"),
+                            replyToMessageId = json.optString("replyToMessageId").takeIf { it.isNotBlank() },
+                            messageType = json.optString("messageType", "USER"),
+                            editedAt = json.optLong("editedAt").takeIf { it > 0 },
+                            deletedAt = json.optLong("deletedAt").takeIf { it > 0 },
+                            recipientCount = json.optInt("recipientCount"),
+                            deliveredCount = json.optInt("deliveredCount"),
+                            readCount = json.optInt("readCount"),
+                            readReceiptEligibleCount = json.optInt("readReceiptEligibleCount")
                         )
                         CoroutineScope(Dispatchers.IO).launch {
                             if (isActiveChatConnection(groupId, generation)) {
                                 db.chatDao().insertMessage(entity)
+                                // The socket delivers this message to the active chat screen;
+                                // only now report device delivery and the visible conversation read.
+                                sendChatReceiptBatch("message_delivered", listOf(id))
+                                sendChatReceiptBatch("message_read", listOf(id))
                             }
                         }
                     }
@@ -3175,12 +3691,14 @@ class TanweerRepository(
     private suspend fun sendChatMessageOverHttp(
         groupId: String,
         messageId: String,
-        text: String
+        text: String,
+        replyToMessageId: String? = null,
+        mentionUserIds: List<String> = emptyList()
     ): Boolean {
         return try {
             val response = api.postGroupMessage(
                 groupId,
-                PostMessageRequest(id = messageId, text = text)
+                PostMessageRequest(id = messageId, text = text, replyToMessageId = replyToMessageId, mentionUserIds = mentionUserIds)
             )
             response.isSuccessful && response.body()?.confirmsMessage(messageId, groupId, text) == true
         } catch (error: Exception) {
@@ -3194,7 +3712,9 @@ class TanweerRepository(
         senderId: String,
         senderName: String,
         senderGradeSection: String,
-        text: String
+        text: String,
+        replyToMessageId: String? = null,
+        mentionUserIds: List<String> = emptyList()
     ): Boolean = withContext(Dispatchers.IO) {
         val cleanText = text.trim()
         if (cleanText.isBlank() || groupId.isBlank()) return@withContext false
@@ -3202,7 +3722,7 @@ class TanweerRepository(
         // Debouncing must never report success for an earlier message that is
         // still awaiting confirmation.
         val now = System.currentTimeMillis()
-        val signature = "$groupId|$senderId|$cleanText"
+        val signature = "$groupId|$senderId|$cleanText|$replyToMessageId"
         if (signature == lastSentMessageSignature && now - lastSentMessageTime < 1_500L) {
             return@withContext false
         }
@@ -3221,7 +3741,8 @@ class TanweerRepository(
                 senderGradeSection = senderGradeSection,
                 text = cleanText,
                 timestamp = now,
-                status = "SENDING"
+                status = "SENDING",
+                replyToMessageId = replyToMessageId
             )
         )
 
@@ -3233,16 +3754,18 @@ class TanweerRepository(
             put("senderGradeSection", senderGradeSection)
             put("text", cleanText)
             put("timestamp", now)
+            if (replyToMessageId != null) put("replyToMessageId", replyToMessageId)
+            if (mentionUserIds.isNotEmpty()) put("mentionUserIds", org.json.JSONArray(mentionUserIds))
         }
 
         val webSocketConfirmation = sendChatMessageOverWebSocketAndAwaitAck(messageId, payload)
         val confirmed = when (webSocketConfirmation) {
             true -> true
             false -> false // The server explicitly rejected persistence/permission.
-            null -> sendChatMessageOverHttp(groupId, messageId, cleanText)
+            null -> sendChatMessageOverHttp(groupId, messageId, cleanText, replyToMessageId, mentionUserIds)
         }
 
-        db.chatDao().updateMessageStatus(messageId, if (confirmed) "SENT" else "FAILED")
+        db.chatDao().updateMessageStatusUnlessReceiptConfirmed(messageId, if (confirmed) "SENT_TO_SERVER" else "FAILED")
         confirmed
     }
 
@@ -3264,7 +3787,7 @@ class TanweerRepository(
             }
 
             // The server has confirmed this precise deletion. Only now remove the local cache row.
-            db.chatDao().deleteMessage(groupId, messageId)
+            db.chatDao().markMessageDeleted(groupId, messageId, acknowledgement.deletedAt ?: System.currentTimeMillis())
 
             val activeGeneration = synchronized(chatConnectionLock) {
                 if (activeChatGroupId == groupId) chatConnectionGeneration else null
@@ -3286,6 +3809,170 @@ class TanweerRepository(
         }
     }
 
+    suspend fun editGroupChatMessage(groupId: String, messageId: String, text: String): Boolean = withContext(Dispatchers.IO) {
+        val cleanText = text.trim()
+        if (groupId.isBlank() || messageId.isBlank() || cleanText.isBlank()) return@withContext false
+        try {
+            val response = api.editGroupMessage(groupId, messageId, EditGroupMessageRequest(cleanText))
+            if (!response.isSuccessful || response.body()?.success != true) return@withContext false
+            db.chatDao().updateMessageText(groupId, messageId, cleanText, System.currentTimeMillis())
+            val generation = synchronized(chatConnectionLock) {
+                if (activeChatGroupId == groupId) chatConnectionGeneration else null
+            }
+            if (generation != null) refreshActiveChatHistory(groupId, generation)
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group message edit failed for $groupId/$messageId", error)
+            false
+        }
+    }
+
+    suspend fun toggleGroupChatReaction(groupId: String, messageId: String, emoji: String, active: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || messageId.isBlank() || emoji.isBlank()) return@withContext false
+        try {
+            val response = api.toggleGroupMessageReaction(groupId, messageId, SetChatReactionRequest(emoji, active))
+            if (!response.isSuccessful || response.body()?.success != true) return@withContext false
+            val generation = synchronized(chatConnectionLock) {
+                if (activeChatGroupId == groupId) chatConnectionGeneration else null
+            }
+            if (generation != null) refreshActiveChatHistory(groupId, generation)
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group message reaction failed for $groupId/$messageId", error)
+            false
+        }
+    }
+
+    fun observeGroupMessagePins(groupId: String): Flow<List<ChatMessageItem>> {
+        if (groupId.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.chatDao().observePinnedMessages(groupId).map { entities ->
+            entities.map { it.toChatUiItem("") }
+        }
+    }
+
+    suspend fun refreshGroupMessagePins(groupId: String): Boolean = withContext(Dispatchers.IO) {
+        if (groupId.isBlank()) return@withContext false
+        try {
+            val response = api.getGroupMessagePins(groupId)
+            val body = response.body()
+            if (!response.isSuccessful || body?.success != true || body.groupId != groupId) {
+                return@withContext false
+            }
+            if (body.maxPins != 5 || body.count != body.pins.size || body.pins.size > 5) {
+                return@withContext false
+            }
+            if (body.pins.any { pin ->
+                    pin.groupId != groupId ||
+                        pin.id.isBlank() ||
+                        !pin.isPinned ||
+                        pin.pinnedAt == null ||
+                        pin.deletedAt != null ||
+                        pin.messageType != "USER"
+                }
+            ) {
+                return@withContext false
+            }
+
+            val pinnedEntities = body.pins
+                .sortedByDescending { it.pinnedAt ?: 0L }
+                .map { it.toChatRoomEntity() }
+            db.chatDao().replaceGroupMessagePins(groupId, pinnedEntities)
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Pinned group messages refresh failed for $groupId", error)
+            false
+        }
+    }
+    suspend fun setGroupChatMessagePin(
+        groupId: String,
+        messageId: String,
+        pinned: Boolean
+    ): GroupChatPinActionResult = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || messageId.isBlank()) return@withContext GroupChatPinActionResult.FAILED
+        try {
+            val response = api.setGroupMessagePin(groupId, messageId, SetChatMessagePinRequest(pinned))
+            if (!response.isSuccessful) {
+                val errorCode = runCatching {
+                    JSONObject(response.errorBody()?.string().orEmpty())
+                        .optJSONObject("error")?.optString("code")
+                }.getOrNull()
+                return@withContext if (errorCode == "PIN_LIMIT_REACHED") {
+                    GroupChatPinActionResult.LIMIT_REACHED
+                } else {
+                    GroupChatPinActionResult.FAILED
+                }
+            }
+            val body = response.body()
+            if (body?.success != true || body.isPinned != pinned ||
+                (pinned && body.pinnedAt == null) || (!pinned && body.pinnedAt != null)) {
+                return@withContext GroupChatPinActionResult.FAILED
+            }
+            db.chatDao().updateMessagePin(groupId, messageId, body.isPinned, body.pinnedAt)
+            refreshGroupMessagePins(groupId)
+            GroupChatPinActionResult.SUCCESS
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group message pin update failed for $groupId/$messageId", error)
+            GroupChatPinActionResult.FAILED
+        }
+    }
+    suspend fun getGroupMessageEdits(groupId: String, messageId: String): List<GroupMessageEditItem> = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || messageId.isBlank()) return@withContext emptyList()
+        try {
+            val response = api.getGroupMessageEdits(groupId, messageId)
+            if (response.isSuccessful && response.body()?.success == true) response.body()?.edits.orEmpty()
+            else emptyList()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group message edit history failed for $groupId/$messageId", error)
+            emptyList()
+        }
+    }
+
+    suspend fun getChatSettings(): ChatSettingsResponse? = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getChatSettings()
+            if (response.isSuccessful && response.body()?.success == true) response.body() else null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Chat settings fetch failed", error)
+            null
+        }
+    }
+
+    suspend fun updateChatReadReceipts(enabled: Boolean): ChatSettingsResponse? = withContext(Dispatchers.IO) {
+        try {
+            val response = api.updateChatSettings(UpdateChatSettingsRequest(readReceiptsEnabled = enabled))
+            if (response.isSuccessful && response.body()?.success == true) response.body() else null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Chat privacy settings update failed", error)
+            null
+        }
+    }
+
+    suspend fun updateGlobalChatSettings(request: UpdateChatSettingsRequest): ChatSettingsResponse? =
+        withContext(Dispatchers.IO) {
+            try {
+                val response = api.updateChatSettings(request)
+                if (response.isSuccessful && response.body()?.success == true) response.body() else null
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("TanweerRepository", "Global chat settings update failed", error)
+                null
+            }
+        }
     suspend fun retryChatMessage(msg: ChatMessageItem) = withContext(Dispatchers.IO) {
         db.chatDao().updateMessageStatus(msg.id, "SENDING")
         val payload = JSONObject().apply {
@@ -3296,15 +3983,16 @@ class TanweerRepository(
             put("senderGradeSection", msg.senderGradeSection)
             put("text", msg.text)
             put("timestamp", msg.timestamp)
+            if (msg.replyToMessageId != null) put("replyToMessageId", msg.replyToMessageId)
         }
 
         val webSocketConfirmation = sendChatMessageOverWebSocketAndAwaitAck(msg.id, payload)
         val confirmed = when (webSocketConfirmation) {
             true -> true
             false -> false
-            null -> sendChatMessageOverHttp(msg.groupId, msg.id, msg.text)
+            null -> sendChatMessageOverHttp(msg.groupId, msg.id, msg.text, msg.replyToMessageId)
         }
-        db.chatDao().updateMessageStatus(msg.id, if (confirmed) "SENT" else "FAILED")
+        db.chatDao().updateMessageStatusUnlessReceiptConfirmed(msg.id, if (confirmed) "SENT_TO_SERVER" else "FAILED")
     }
 
     suspend fun addLesson(

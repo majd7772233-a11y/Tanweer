@@ -78,10 +78,15 @@ fun ExtraSectionsHubScreen(
 
     val showDecisionsCard = matchesHubSearch("قرارات تصويت جماعي حوكمة ديمقراطية نصاب")
     val showGroupsCard = matchesHubSearch("مجموعات شعب دردشة حية صف أعضاء")
+    val showPrivateChatsCard = matchesHubSearch(
+        stringResource(R.string.private_chats_title) + " " +
+            stringResource(R.string.private_chats_subtitle) +
+            " private chats direct messages one-to-one private messaging"
+    )
     val showEventsCard = matchesHubSearch("فعاليات انشطة مسابقات مناسبات اجازات احداث")
     val showGlobalSearchCard = matchesHubSearch("بحث شامل دروس واجبات كتب وسائط")
     val showCommunitySection = (selectedCategoryFilter == "ALL" || selectedCategoryFilter == "COMMUNITY") &&
-        (showDecisionsCard || showGroupsCard || showEventsCard || showGlobalSearchCard)
+        (showDecisionsCard || showGroupsCard || showPrivateChatsCard || showEventsCard || showGlobalSearchCard)
 
     val roleCenterAvailability = roleCenterAccess(userRole, selectedCategoryFilter)
     val showTeacherRoleCard = roleCenterAvailability == RoleCenterAccess.AVAILABLE &&
@@ -307,6 +312,18 @@ fun ExtraSectionsHubScreen(
                             icon = Icons.Default.HowToVote,
                             accentColor = EmeraldGreen,
                             onClick = { viewModel.setSubScreen(SubScreen.COMMUNITY_DECISIONS) }
+                        )
+                    }
+
+                    if (showPrivateChatsCard) {
+                        HubActionCard(
+                            title = stringResource(R.string.private_chats_title),
+                            subtitle = stringResource(R.string.private_chats_subtitle),
+                            badge = stringResource(R.string.private_chats_hub_badge),
+                            badgeColor = PurpleAccent,
+                            icon = Icons.Default.Chat,
+                            accentColor = PurpleAccent,
+                            onClick = { viewModel.setSubScreen(SubScreen.PRIVATE_CHATS) }
                         )
                     }
 

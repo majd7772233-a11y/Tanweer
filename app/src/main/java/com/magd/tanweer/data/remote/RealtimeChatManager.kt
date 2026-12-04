@@ -270,6 +270,16 @@ class RealtimeChatManager(
         }
     }
 
+    fun sendTypingState(isTyping: Boolean): Boolean {
+        val groupId = synchronized(lock) {
+            currentGroupId?.takeIf { _status.value == ConnectionStatus.CONNECTED }
+        } ?: return false
+        return sendMessage(
+            JSONObject()
+                .put("type", if (isTyping) "typing_start" else "typing_stop")
+                .put("groupId", groupId)
+        )
+    }
     fun sendMessage(json: JSONObject): Boolean {
         val socket = synchronized(lock) {
             webSocket.takeIf { _status.value == ConnectionStatus.CONNECTED }

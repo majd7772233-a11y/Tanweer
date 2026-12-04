@@ -120,6 +120,7 @@ fun TanweerApp(
                 viewModel.refreshEvents()
             }
             SubScreen.GROUPS -> viewModel.refreshGroups()
+            SubScreen.PRIVATE_CHATS -> viewModel.refreshPrivateConversations()
             SubScreen.LIBRARY, SubScreen.STORAGE_MANAGER -> viewModel.refreshBooks()
             SubScreen.SCHEDULE -> viewModel.refreshSchedule()
             SubScreen.TIMELINE -> {
@@ -286,6 +287,7 @@ fun TanweerApp(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Text(
                                     text = when (subScreen) {
+                                        SubScreen.PRIVATE_CHATS -> context.getString(R.string.private_chats_title)
                                         SubScreen.GROUPS -> "المجموعات والشعب"
                                         SubScreen.LIBRARY -> "مكتبة المناهج والكتب"
                                         SubScreen.SCHEDULE -> "جدول الحصص المدرسي"
@@ -318,6 +320,7 @@ fun TanweerApp(
                         navigationStateHolder.SaveableStateProvider(key = "subscreen-${subScreen.name}") {
                             when (subScreen) {
                                 SubScreen.EXTRA_SECTIONS_HUB -> ExtraSectionsHubScreen(viewModel = viewModel)
+                                SubScreen.PRIVATE_CHATS -> PrivateChatsScreen(viewModel = viewModel)
                                 SubScreen.GROUPS -> GroupsScreen(viewModel = viewModel)
                                 SubScreen.LIBRARY, SubScreen.STORAGE_MANAGER -> LibraryScreen(viewModel = viewModel)
                                 SubScreen.SCHEDULE -> ScheduleScreen(viewModel = viewModel)

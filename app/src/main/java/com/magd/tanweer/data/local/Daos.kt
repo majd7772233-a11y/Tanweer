@@ -553,6 +553,77 @@ interface BookReadingDao {
 interface ChatDao {
     @Query("SELECT * FROM cached_chat_messages WHERE groupId = :groupId ORDER BY timestamp ASC")
     fun getMessages(groupId: String): Flow<List<ChatMessageEntity>>
+    @Query("""
+        SELECT * FROM cached_chat_messages
+        WHERE groupId = :groupId
+          AND deletedAt IS NULL
+          AND messageType != 'SYSTEM'
+          AND (
+              instr(LOWER(COALESCE(text, '')), LOWER(:query)) > 0
+              OR instr(LOWER(COALESCE(attachmentFileName, '')), LOWER(:query)) > 0
+          )
+          AND (:senderId IS NULL OR senderId = :senderId)
+          AND (:fromTimestamp IS NULL OR timestamp >= :fromTimestamp)
+          AND (:toTimestamp IS NULL OR timestamp <= :toTimestamp)
+        ORDER BY timestamp DESC, id DESC
+        LIMIT :limit
+    """)
+    suspend fun searchCachedMessages(
+        groupId: String,
+        query: String,
+        senderId: String?,
+        fromTimestamp: Long?,
+        toTimestamp: Long?,
+        limit: Int
+    ): List<ChatMessageEntity>
+
+    @Query("""
+        SELECT * FROM cached_chat_messages
+        WHERE groupId = :groupId
+          AND isPinned = 1
+          AND deletedAt IS NULL
+          AND messageType = 'USER'
+        ORDER BY COALESCE(pinnedAt, timestamp) DESC, timestamp DESC, id ASC
+        LIMIT 5
+    """)
+    fun observePinnedMessages(groupId: String): Flow<List<ChatMessageEntity>>
+
+    @Query("""
+        UPDATE cached_chat_messages
+        SET isPinned = 0, pinnedAt = NULL
+        WHERE groupId = :groupId
+    """)
+    suspend fun clearGroupMessagePins(groupId: String)
+
+    @Query("SELECT * FROM cached_chat_messages WHERE groupId = :groupId AND id = :messageId LIMIT 1")
+    suspend fun getGroupMessage(groupId: String, messageId: String): ChatMessageEntity?
+
+    @Query("""
+        UPDATE cached_chat_messages
+        SET isPinned = 1, pinnedAt = :pinnedAt
+        WHERE groupId = :groupId AND id = :messageId
+          AND deletedAt IS NULL AND messageType = 'USER'
+    """)
+    suspend fun updatePinnedMessageSnapshot(groupId: String, messageId: String, pinnedAt: Long)
+
+    @Transaction
+    suspend fun replaceGroupMessagePins(groupId: String, pinnedMessages: List<ChatMessageEntity>) {
+        clearGroupMessagePins(groupId)
+        val safePins = pinnedMessages
+            .filter { it.groupId == groupId && it.id.isNotBlank() && it.deletedAt == null && it.messageType == "USER" }
+            .distinctBy { it.id }
+        for (pin in safePins) {
+            val cached = getGroupMessage(groupId, pin.id)
+            if (cached == null) {
+                insertMessage(pin.copy(isPinned = true, pinnedAt = pin.pinnedAt ?: pin.timestamp))
+            } else {
+                // Preserve local receipts, reactions, attachment metadata and send state.
+                updatePinnedMessageSnapshot(groupId, pin.id, pin.pinnedAt ?: pin.timestamp)
+            }
+        }
+    }
+    @Query("SELECT * FROM cached_chat_messages WHERE id = :messageId LIMIT 1")
+    suspend fun getMessage(messageId: String): ChatMessageEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(msg: ChatMessageEntity)
@@ -563,12 +634,38 @@ interface ChatDao {
     @Query("UPDATE cached_chat_messages SET status = :status WHERE id = :id")
     suspend fun updateMessageStatus(id: String, status: String)
 
+    @Query("UPDATE cached_chat_messages SET status = :status WHERE id = :id AND status NOT IN ('DELIVERED_TO_ALL', 'READ_BY_ALL')")
+    suspend fun updateMessageStatusUnlessReceiptConfirmed(id: String, status: String)
+
+    @Query("UPDATE cached_chat_messages SET status = CASE WHEN status = 'READ_BY_ALL' THEN status WHEN status = 'DELIVERED_TO_ALL' AND :status = 'SENT_TO_SERVER' THEN status ELSE :status END, recipientCount = :recipientCount, deliveredCount = :deliveredCount, readCount = :readCount, readReceiptEligibleCount = :readReceiptEligibleCount WHERE id = :id")
+    suspend fun updateMessageReceipts(id: String, status: String, recipientCount: Int, deliveredCount: Int, readCount: Int, readReceiptEligibleCount: Int)
+
+    @Query("UPDATE cached_chat_messages SET text = :text, editedAt = :editedAt WHERE id = :id AND groupId = :groupId")
+    suspend fun updateMessageText(groupId: String, id: String, text: String, editedAt: Long?)
+
+    @Query("UPDATE cached_chat_messages SET text = '', deletedAt = :deletedAt, reactionsJson = NULL WHERE id = :id AND groupId = :groupId")
+    suspend fun markMessageDeleted(groupId: String, id: String, deletedAt: Long)
+
+    @Query("UPDATE cached_chat_messages SET isPinned = :isPinned, pinnedAt = :pinnedAt WHERE id = :id AND groupId = :groupId")
+    suspend fun updateMessagePin(groupId: String, id: String, isPinned: Boolean, pinnedAt: Long?)
+
+    @Query("UPDATE cached_chat_messages SET reactionsJson = :reactionsJson WHERE id = :id AND groupId = :groupId")
+    suspend fun updateMessageReactions(groupId: String, id: String, reactionsJson: String)
+
     @Query("DELETE FROM cached_chat_messages WHERE groupId = :groupId AND id = :messageId")
     suspend fun deleteMessage(groupId: String, messageId: String)
 
     @Query("SELECT * FROM cached_chat_messages WHERE status = 'SENDING' AND timestamp < :threshold")
     suspend fun getSendingMessagesSync(threshold: Long): List<ChatMessageEntity>
 
+    @Query("SELECT * FROM chat_drafts WHERE userId = :userId AND groupId = :groupId LIMIT 1")
+    suspend fun getDraft(userId: String, groupId: String): ChatDraftEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveDraft(draft: ChatDraftEntity)
+
+    @Query("DELETE FROM chat_drafts WHERE userId = :userId AND groupId = :groupId")
+    suspend fun deleteDraft(userId: String, groupId: String)
     @Query("DELETE FROM cached_chat_messages WHERE groupId = :groupId")
     suspend fun clearMessages(groupId: String)
 }

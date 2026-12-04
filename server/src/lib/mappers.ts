@@ -170,14 +170,46 @@ export function mapIssueComment(r: any) {
 }
 
 export function mapChatMessage(r: any) {
+  const messageType = (r.message_type ?? r.messageType ?? 'USER').toString().toUpperCase();
+  const systemEventPayload = r.system_event_payload ?? r.systemEventPayload ?? null;
+  let parsedPayload: Record<string, unknown> = {};
+  if (typeof systemEventPayload === 'string') {
+    try {
+      const parsed = JSON.parse(systemEventPayload) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        parsedPayload = parsed as Record<string, unknown>;
+      }
+    } catch {
+      parsedPayload = {};
+    }
+  }
+  const displayText = typeof parsedPayload.displayText === 'string' ? parsedPayload.displayText : '';
   return {
     id: r.id,
     groupId: r.group_id ?? r.groupId,
-    senderId: r.sender_id ?? r.senderId,
-    senderName: r.sender_name ?? r.senderName,
+    senderId: r.sender_id ?? r.senderId ?? (messageType === 'SYSTEM' ? 'SYSTEM_EVENT' : ''),
+    senderName: r.sender_name ?? r.senderName ?? (messageType === 'SYSTEM' ? 'Tanweer' : ''),
     senderGradeSection: r.sender_grade_section ?? r.senderGradeSection ?? '',
-    text: r.text,
+    text: r.text ?? displayText,
     timestamp: Number(r.timestamp ?? Date.now()),
-    status: 'SENT',
+    replyToMessageId: r.reply_to_message_id ?? r.replyToMessageId ?? null,
+    messageType,
+    pollId: r.poll_id ?? r.pollId ?? null,
+    systemEventType: r.system_event_type ?? r.systemEventType ?? null,
+    systemEventPayload,
+    editedAt: r.edited_at ?? r.editedAt ?? null,
+    deletedAt: r.deleted_at ?? r.deletedAt ?? null,
+    recipientCount: Number(r.recipient_count ?? r.recipientCount ?? 0),
+    deliveredCount: Number(r.delivered_count ?? r.deliveredCount ?? 0),
+    readCount: Number(r.read_count ?? r.readCount ?? 0),
+    readReceiptEligibleCount: Number(r.read_receipt_eligible_count ?? r.readReceiptEligibleCount ?? 0),
+    reactions: r.reactions ?? [],
+    status: (r.delivery_status ?? r.status ?? 'SENT_TO_SERVER').toString().toUpperCase(),
+    attachmentId: r.attachment_id ?? r.attachmentId ?? null,
+    attachmentFileName: r.attachment_file_name ?? r.attachmentFileName ?? null,
+    attachmentMimeType: r.attachment_mime_type ?? r.attachmentMimeType ?? null,
+    isPinned: Number(r.is_pinned ?? r.isPinned ?? 0) === 1,
+    pinnedAt: r.pinned_at == null && r.pinnedAt == null ? null : Number(r.pinned_at ?? r.pinnedAt),
+    attachmentFileSize: r.attachment_file_size == null && r.attachmentFileSize == null ? null : Number(r.attachment_file_size ?? r.attachmentFileSize),
   };
 }

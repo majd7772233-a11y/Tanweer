@@ -21,6 +21,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         IssueCommentEntity::class,
         BookEntity::class,
         ChatMessageEntity::class,
+        ChatDraftEntity::class,
+        CachedPrivateConversationEntity::class,
+        CachedPrivateMessageEntity::class,
+        CachedPrivateAttachmentOutboxEntity::class,
+        CachedGroupAttachmentOutboxEntity::class,
         BookReadingStateEntity::class,
         BookBookmarkEntity::class,
         BookNoteEntity::class,
@@ -32,7 +37,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DailyPlanEntity::class,
         BookExtractedPageEntity::class
     ],
-    version = 21,
+    version = 28,
     exportSchema = false
 )
 abstract class TanweerDatabase : RoomDatabase() {
@@ -46,6 +51,8 @@ abstract class TanweerDatabase : RoomDatabase() {
     abstract fun issueDao(): IssueDao
     abstract fun bookDao(): BookDao
     abstract fun chatDao(): ChatDao
+    abstract fun privateChatDao(): PrivateChatDao
+    abstract fun groupChatAttachmentDao(): GroupChatAttachmentDao
     abstract fun bookReadingDao(): BookReadingDao
     abstract fun syncMetaDao(): SyncMetaDao
     abstract fun outboxDao(): OutboxDao
@@ -314,6 +321,118 @@ abstract class TanweerDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN replyToMessageId TEXT")
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN messageType TEXT NOT NULL DEFAULT 'USER'")
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN systemEventType TEXT")
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN systemEventPayload TEXT")
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN editedAt INTEGER")
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN deletedAt INTEGER")
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN recipientCount INTEGER")
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN deliveredCount INTEGER")
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN readCount INTEGER")
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN readReceiptEligibleCount INTEGER")
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN reactionsJson TEXT")
+                db.execSQL("UPDATE cached_chat_messages SET status = 'SENT_TO_SERVER' WHERE status = 'SENT'")
+            }
+        }
+
+        val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN isPinned INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS chat_drafts (" +
+                        "userId TEXT NOT NULL, " +
+                        "groupId TEXT NOT NULL, " +
+                        "text TEXT NOT NULL, " +
+                        "updatedAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(userId, groupId))"
+                )
+            }
+        }
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS cached_private_conversations (" +
+                        "accountId TEXT NOT NULL, id TEXT NOT NULL, peerUserId TEXT NOT NULL, " +
+                        "peerName TEXT NOT NULL, lastMessage TEXT, lastMessageAt INTEGER, " +
+                        "unreadCount INTEGER NOT NULL, mutedUntil INTEGER, archivedAt INTEGER, " +
+                        "notificationsEnabled INTEGER NOT NULL, blockedByMe INTEGER NOT NULL, " +
+                        "blockedByPeer INTEGER NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(accountId, id))"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_cached_private_conversations_accountId_updatedAt " +
+                        "ON cached_private_conversations(accountId, updatedAt)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS cached_private_messages (" +
+                        "accountId TEXT NOT NULL, id TEXT NOT NULL, conversationId TEXT NOT NULL, " +
+                        "senderId TEXT NOT NULL, body TEXT NOT NULL, clientNonce TEXT NOT NULL, " +
+                        "createdAt INTEGER NOT NULL, editedAt INTEGER, deletedAt INTEGER, " +
+                        "deliveredAt INTEGER, readAt INTEGER, status TEXT NOT NULL, " +
+                        "PRIMARY KEY(accountId, id))"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_cached_private_messages_accountId_conversationId_createdAt " +
+                        "ON cached_private_messages(accountId, conversationId, createdAt)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_cached_private_messages_accountId_clientNonce " +
+                        "ON cached_private_messages(accountId, clientNonce)"
+                )
+            }
+        }
+        val MIGRATION_24_25 = object : Migration(24, 25) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_private_messages ADD COLUMN attachmentId TEXT")
+                db.execSQL("ALTER TABLE cached_private_messages ADD COLUMN attachmentFileName TEXT")
+                db.execSQL("ALTER TABLE cached_private_messages ADD COLUMN attachmentMimeType TEXT")
+                db.execSQL("ALTER TABLE cached_private_messages ADD COLUMN attachmentFileSize INTEGER")
+            }
+        }
+
+        val MIGRATION_25_26 = object : Migration(25, 26) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS cached_private_attachment_outbox (" +
+                        "accountId TEXT NOT NULL, clientNonce TEXT NOT NULL, conversationId TEXT NOT NULL, " +
+                        "fileName TEXT NOT NULL, mimeType TEXT NOT NULL, bytes BLOB NOT NULL, " +
+                        "createdAt INTEGER NOT NULL, status TEXT NOT NULL, " +
+                        "PRIMARY KEY(accountId, clientNonce))"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_cached_private_attachment_outbox_accountId_conversationId_createdAt " +
+                        "ON cached_private_attachment_outbox(accountId, conversationId, createdAt)"
+                )
+            }
+        }
+
+        val MIGRATION_26_27 = object : Migration(26, 27) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN attachmentId TEXT")
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN attachmentFileName TEXT")
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN attachmentMimeType TEXT")
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN attachmentFileSize INTEGER")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS cached_group_attachment_outbox (" +
+                        "accountId TEXT NOT NULL, clientNonce TEXT NOT NULL, groupId TEXT NOT NULL, " +
+                        "fileName TEXT NOT NULL, mimeType TEXT NOT NULL, bytes BLOB NOT NULL, " +
+                        "createdAt INTEGER NOT NULL, status TEXT NOT NULL, " +
+                        "PRIMARY KEY(accountId, clientNonce))"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_cached_group_attachment_outbox_accountId_groupId_createdAt " +
+                        "ON cached_group_attachment_outbox(accountId, groupId, createdAt)"
+                )
+            }
+        }
+        val MIGRATION_27_28 = object : Migration(27, 28) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cached_chat_messages ADD COLUMN pinnedAt INTEGER")
+            }
+        }
         fun getInstance(context: Context): TanweerDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -335,7 +454,14 @@ abstract class TanweerDatabase : RoomDatabase() {
                         MIGRATION_17_18,
                         MIGRATION_18_19,
                         MIGRATION_19_20,
-                        MIGRATION_20_21
+                        MIGRATION_20_21,
+                        MIGRATION_21_22,
+                        MIGRATION_22_23,
+                        MIGRATION_23_24,
+                        MIGRATION_24_25,
+                        MIGRATION_25_26,
+                        MIGRATION_26_27,
+                        MIGRATION_27_28,
                     )
                     // Never silently erase a user's academic cache on an app downgrade.
                     // Unsupported schema transitions must fail visibly until a preserving

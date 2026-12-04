@@ -1,5 +1,8 @@
 package com.magd.tanweer.ui
 
+import com.magd.tanweer.data.remote.GroupMessageEditItem
+import com.magd.tanweer.data.remote.GroupChatSearchCursor
+
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
@@ -10,10 +13,13 @@ import com.magd.tanweer.data.remote.ConnectionStatus
 import com.magd.tanweer.data.remote.NetworkModule
 import com.magd.tanweer.data.repository.SyncResult
 import com.magd.tanweer.data.repository.TanweerRepository
+import com.magd.tanweer.data.repository.GroupChatPinActionResult
+import com.magd.tanweer.data.repository.GroupChatSearchPage
 import com.magd.tanweer.data.notifications.NotificationDestination
 import com.magd.tanweer.data.notifications.NotificationLaunchStore
 import com.magd.tanweer.data.notifications.NotificationNavigationPolicy
 import com.magd.tanweer.util.AcademicSessionSelection
+import com.magd.tanweer.util.GroupChatTypingPolicy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +28,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.text.SimpleDateFormat
@@ -38,10 +46,33 @@ enum class NavigationTab {
 
 enum class GroupSyncSource { CONTENTS, HOME, SCHEDULE, HOMEWORKS, EXAMS, CALENDAR, ISSUES, EVENTS }
 
+data class GroupChatTypingUser(
+    val userId: String,
+    val fullName: String
+)
+data class GroupChatSearchUiState(
+    val groupId: String? = null,
+    val query: String = "",
+    val senderId: String? = null,
+    val fromTimestamp: Long? = null,
+    val toTimestamp: Long? = null,
+    val messages: List<ChatMessageItem> = emptyList(),
+    val nextCursor: GroupChatSearchCursor? = null,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val cachedOnly: Boolean = false,
+    val error: String? = null
+)
+data class PrivateChatNavigationRequest(
+    val requestId: Long,
+    val conversationId: String
+)
+
 enum class SubScreen {
     NONE,
     EXTRA_SECTIONS_HUB,
     GROUPS,
+    PRIVATE_CHATS,
     LIBRARY,
     PDF_VIEWER,
     SCHEDULE,
@@ -460,6 +491,88 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     val searchChatHistorySyncGroupId: StateFlow<String?> = _searchChatHistorySyncGroupId.asStateFlow()
 
     val chatConnectionStatus: StateFlow<ConnectionStatus> = repository.chatManager.status
+    private val _groupChatTypingUsers = MutableStateFlow<Map<String, List<GroupChatTypingUser>>>(emptyMap())
+    val groupChatTypingUsers: StateFlow<Map<String, List<GroupChatTypingUser>>> = _groupChatTypingUsers.asStateFlow()
+    private val remoteTypingExpiryJobs = mutableMapOf<String, Job>()
+    private val localTypingStopJobs = mutableMapOf<String, Job>()
+    private val localTypingLastInputAt = mutableMapOf<String, Long>()
+    private val localTypingLastSentAt = mutableMapOf<String, Long>()
+    private fun applyGroupChatTypingEvent(event: com.magd.tanweer.data.repository.GroupChatTypingEvent) {
+        if (event.groupId.isBlank() || event.userId.isBlank() || event.userId == currentUser.value?.id) return
+        val key = "${event.groupId}:${event.userId}"
+        if (event.isTyping) {
+            val name = event.fullName.trim().take(60)
+            if (name.isBlank()) return
+            _groupChatTypingUsers.update { current ->
+                val groupUsers = current[event.groupId].orEmpty().filterNot { it.userId == event.userId }
+                current + (event.groupId to (groupUsers + GroupChatTypingUser(event.userId, name)))
+            }
+            remoteTypingExpiryJobs.remove(key)?.cancel()
+            remoteTypingExpiryJobs[key] = viewModelScope.launch {
+                delay(GroupChatTypingPolicy.REMOTE_INDICATOR_TTL_MS)
+                removeRemoteTypingUser(event.groupId, event.userId)
+                remoteTypingExpiryJobs.remove(key)
+            }
+        } else {
+            removeRemoteTypingUser(event.groupId, event.userId)
+            remoteTypingExpiryJobs.remove(key)?.cancel()
+        }
+    }
+
+    private fun removeRemoteTypingUser(groupId: String, userId: String) {
+        _groupChatTypingUsers.update { current ->
+            val remaining = current[groupId].orEmpty().filterNot { it.userId == userId }
+            if (remaining.isEmpty()) current - groupId else current + (groupId to remaining)
+        }
+    }
+
+    fun updateGroupChatTyping(groupId: String, hasText: Boolean) {
+        if (groupId.isBlank()) return
+        if (!hasText) {
+            stopGroupChatTyping(groupId)
+            return
+        }
+        val now = android.os.SystemClock.elapsedRealtime()
+        localTypingLastInputAt[groupId] = now
+        val lastSent = localTypingLastSentAt[groupId] ?: 0L
+        if (GroupChatTypingPolicy.shouldSendStart(now, lastSent)) {
+            repository.sendGroupChatTypingState(groupId, true)
+            localTypingLastSentAt[groupId] = now
+        }
+        localTypingStopJobs.remove(groupId)?.cancel()
+        localTypingStopJobs[groupId] = viewModelScope.launch {
+            delay(5_000L)
+            val lastInput = localTypingLastInputAt[groupId] ?: return@launch
+            if (android.os.SystemClock.elapsedRealtime() - lastInput >= 4_500L) {
+                stopGroupChatTyping(groupId)
+            }
+        }
+    }
+
+    fun stopGroupChatTyping(groupId: String) {
+        if (groupId.isBlank()) return
+        localTypingStopJobs.remove(groupId)?.cancel()
+        localTypingLastInputAt.remove(groupId)
+        localTypingLastSentAt.remove(groupId)
+        repository.sendGroupChatTypingState(groupId, false)
+    }
+
+    private fun clearGroupChatTypingState() {
+        localTypingStopJobs.keys.toList().forEach { repository.sendGroupChatTypingState(it, false) }
+        localTypingStopJobs.values.forEach { it.cancel() }
+        localTypingStopJobs.clear()
+        remoteTypingExpiryJobs.values.forEach { it.cancel() }
+        remoteTypingExpiryJobs.clear()
+        localTypingLastInputAt.clear()
+        localTypingLastSentAt.clear()
+        _groupChatTypingUsers.value = emptyMap()
+    }
+
+    init {
+        viewModelScope.launch {
+            repository.groupChatTypingEvents.collect(::applyGroupChatTypingEvent)
+        }
+    }
     private val dataGenerationReady = CompletableDeferred<Unit>()
     private val dataGenerationMutex = Mutex()
     private var hasSeenInitialResume = false
@@ -488,6 +601,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     if (user == null) {
                         dataGenerationVerified = false
                         repository.mutationQueue.isDrainAllowed = false
+                        clearGroupChatTypingState()
                         resetUserScopedUiState()
                         _isCheckingAuth.value = false
                     } else {
@@ -1101,6 +1215,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 loadScheduleData()
             }
             SubScreen.GROUPS -> syncGroups(isRefresh = true)
+            SubScreen.PRIVATE_CHATS -> Unit // The inbox screen owns its account-scoped refresh lifecycle.
             SubScreen.LIBRARY, SubScreen.STORAGE_MANAGER ->
                 // The Library grade strip displays counts for every grade, so fetch the
                 // complete catalogue on entry instead of only the signed-in user's grade.
@@ -1300,6 +1415,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 SubScreen.NOTIFICATIONS -> {
                     _subScreen.value = SubScreen.PROFILE
                 }
+                SubScreen.PRIVATE_CHATS,
                 SubScreen.GROUPS -> {
                     val returnDestination = GroupsNavigationPolicy.resolve(
                         origin = groupsReturnDestination,
@@ -1774,6 +1890,118 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     // ACTIONS & MUTATIONS
     // =========================================================================
 
+    fun clearGroupChatSearch() {
+        groupChatSearchRequestGeneration++
+        _groupChatSearchState.value = GroupChatSearchUiState()
+    }
+
+    fun searchGroupChatMessages(
+        groupId: String,
+        query: String,
+        senderId: String? = null,
+        fromTimestamp: Long? = null,
+        toTimestamp: Long? = null
+    ) {
+        val targetGroupId = groupId.trim()
+        val normalizedQuery = query.trim()
+        if (targetGroupId.isBlank() || normalizedQuery.length !in 2..80) {
+            _groupChatSearchState.value = GroupChatSearchUiState(
+                groupId = targetGroupId.takeIf { it.isNotBlank() },
+                query = normalizedQuery,
+                senderId = senderId,
+                fromTimestamp = fromTimestamp,
+                toTimestamp = toTimestamp,
+                error = "اكتب حرفين على الأقل للبحث."
+            )
+            return
+        }
+
+        val requestId = ++groupChatSearchRequestGeneration
+        _groupChatSearchState.value = GroupChatSearchUiState(
+            groupId = targetGroupId,
+            query = normalizedQuery,
+            senderId = senderId,
+            fromTimestamp = fromTimestamp,
+            toTimestamp = toTimestamp,
+            isLoading = true
+        )
+
+        viewModelScope.launch {
+            try {
+                val page = repository.searchGroupChatMessages(
+                    groupId = targetGroupId,
+                    query = normalizedQuery,
+                    senderId = senderId,
+                    fromTimestamp = fromTimestamp,
+                    toTimestamp = toTimestamp
+                )
+                if (requestId == groupChatSearchRequestGeneration && getActiveGroupId() == targetGroupId) {
+                    _groupChatSearchState.value = GroupChatSearchUiState(
+                        groupId = targetGroupId,
+                        query = normalizedQuery,
+                        senderId = senderId,
+                        fromTimestamp = fromTimestamp,
+                        toTimestamp = toTimestamp,
+                        messages = page.messages,
+                        nextCursor = page.nextCursor,
+                        cachedOnly = page.cachedOnly
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (requestId == groupChatSearchRequestGeneration && getActiveGroupId() == targetGroupId) {
+                    _groupChatSearchState.value = _groupChatSearchState.value.copy(
+                        isLoading = false,
+                        error = error.message ?: "تعذر البحث داخل محادثة المجموعة."
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadMoreGroupChatSearchMessages() {
+        val current = _groupChatSearchState.value
+        val cursor = current.nextCursor ?: return
+        val groupId = current.groupId ?: return
+        if (current.isLoading || current.isLoadingMore || current.cachedOnly) return
+        val requestId = groupChatSearchRequestGeneration
+        _groupChatSearchState.value = current.copy(isLoadingMore = true, error = null)
+
+        viewModelScope.launch {
+            try {
+                val page = repository.searchGroupChatMessages(
+                    groupId = groupId,
+                    query = current.query,
+                    senderId = current.senderId,
+                    fromTimestamp = current.fromTimestamp,
+                    toTimestamp = current.toTimestamp,
+                    cursor = cursor
+                )
+                if (requestId == groupChatSearchRequestGeneration &&
+                    getActiveGroupId() == groupId &&
+                    _groupChatSearchState.value.query == current.query
+                ) {
+                    val latest = _groupChatSearchState.value
+                    _groupChatSearchState.value = latest.copy(
+                        messages = (latest.messages + page.messages).distinctBy { it.id },
+                        nextCursor = page.nextCursor,
+                        isLoadingMore = false,
+                        cachedOnly = page.cachedOnly
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (requestId == groupChatSearchRequestGeneration && _groupChatSearchState.value.groupId == groupId) {
+                    _groupChatSearchState.value = _groupChatSearchState.value.copy(
+                        isLoadingMore = false,
+                        error = error.message ?: "تعذر تحميل بقية نتائج البحث."
+                    )
+                }
+            }
+        }
+    }
     fun navigateToGroupChatMessage(groupId: String, messageId: String) {
         _pendingDeepLinkChatGroupId.value = groupId
         _pendingDeepLinkMessageId.value = messageId
@@ -1993,6 +2221,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     private val _scheduleProposalsSyncState = MutableStateFlow<SyncState>(SyncState.Idle)
     val scheduleProposalsSyncState: StateFlow<SyncState> = _scheduleProposalsSyncState.asStateFlow()
 
+    @Volatile private var groupChatSearchRequestGeneration = 0L
+    private val _groupChatSearchState = MutableStateFlow(GroupChatSearchUiState())
+    val groupChatSearchState: StateFlow<GroupChatSearchUiState> = _groupChatSearchState.asStateFlow()
     @Volatile private var groupMembersRequestGeneration = 0
     @Volatile private var groupMembersSourceGroupId: String? = null
     private val _groupMembersState = MutableStateFlow<com.magd.tanweer.data.model.GroupMembersResponse?>(null)
@@ -2054,6 +2285,13 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     val attendanceMutationLoading: StateFlow<Boolean> = _attendanceMutationLoading.asStateFlow()
     private val _myNotifications = MutableStateFlow<List<AppNotification>>(emptyList())
     val myNotifications: StateFlow<List<AppNotification>> = _myNotifications.asStateFlow()
+    private var privateChatNavigationSequence = 0L
+    private val _privateChatNavigationRequest = MutableStateFlow<PrivateChatNavigationRequest?>(null)
+    val privateChatNavigationRequest: StateFlow<PrivateChatNavigationRequest?> = _privateChatNavigationRequest.asStateFlow()
+    private val _privateAttachmentUploadProgress = MutableStateFlow<Float?>(null)
+    val privateAttachmentUploadProgress: StateFlow<Float?> = _privateAttachmentUploadProgress.asStateFlow()
+    private val _groupChatAttachmentUploadProgress = MutableStateFlow<Float?>(null)
+    val groupChatAttachmentUploadProgress: StateFlow<Float?> = _groupChatAttachmentUploadProgress.asStateFlow()
     private val _myArchivedNotifications = MutableStateFlow<List<AppNotification>>(emptyList())
     val myArchivedNotifications: StateFlow<List<AppNotification>> = _myArchivedNotifications.asStateFlow()
     private val _myNotificationsSyncState = MutableStateFlow<SyncState>(SyncState.Idle)
@@ -2780,6 +3018,29 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             }.onFailure { err ->
                 onResult(false, err.message ?: "تعذر رفض المقترح")
             }
+        }
+    }
+
+    fun updateGroupMetadata(
+        groupId: String,
+        name: String,
+        description: String,
+        icon: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        if (groupId.isBlank()) {
+            onResult(false, "Invalid group.")
+            return
+        }
+        viewModelScope.launch {
+            repository.updateGroupMetadata(groupId, name, description, icon)
+                .onSuccess { message ->
+                    refreshGroups()
+                    onResult(true, message)
+                }
+                .onFailure { error ->
+                    onResult(false, error.message ?: "Unable to update group information.")
+                }
         }
     }
 
@@ -4079,9 +4340,232 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun openPrivateChatFromNotification(conversationId: String) {
+        val target = conversationId.trim()
+        if (target.isBlank() || target.length > 128 || currentUser.value?.id.isNullOrBlank()) return
+        _privateChatNavigationRequest.value = PrivateChatNavigationRequest(
+            requestId = ++privateChatNavigationSequence,
+            conversationId = target
+        )
+        _currentTab.value = NavigationTab.MORE
+        setSubScreen(SubScreen.PRIVATE_CHATS)
+    }
+
+    fun consumePrivateChatNavigationRequest(requestId: Long) {
+        if (_privateChatNavigationRequest.value?.requestId == requestId) {
+            _privateChatNavigationRequest.value = null
+        }
+    }
+
+    fun loadPrivateChatContacts(onResult: (List<com.magd.tanweer.data.remote.PrivateChatContact>) -> Unit) {
+        viewModelScope.launch {
+            onResult(repository.privateChat.loadContacts())
+        }
+    }
+
+    fun refreshPrivateConversations(archived: Boolean = false, onComplete: ((Boolean) -> Unit)? = null) {
+        val accountId = currentUser.value?.id ?: return
+        viewModelScope.launch {
+            onComplete?.invoke(repository.privateChat.refreshConversations(accountId, archived))
+        }
+    }
+
+    fun createPrivateConversation(targetUserId: String, onComplete: (String?) -> Unit) {
+        val accountId = currentUser.value?.id ?: run {
+            onComplete(null)
+            return
+        }
+        viewModelScope.launch {
+            onComplete(repository.privateChat.createConversation(accountId, targetUserId))
+        }
+    }
+
+    fun syncPrivateMessages(conversationId: String, onComplete: ((Boolean) -> Unit)? = null) {
+        val accountId = currentUser.value?.id ?: return
+        viewModelScope.launch {
+            val synced = repository.privateChat.syncMessages(accountId, conversationId)
+            repository.privateChat.retryPendingMessages(accountId, conversationId)
+            onComplete?.invoke(synced)
+        }
+    }
+
+    fun sendPrivateChatMessage(conversationId: String, text: String, onComplete: (Boolean) -> Unit) {
+        val accountId = currentUser.value?.id ?: run {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            onComplete(repository.privateChat.sendMessage(accountId, conversationId, text))
+        }
+    }
+
+    fun sendPrivateChatAttachment(
+        conversationId: String,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        onComplete: (Boolean) -> Unit
+    ) {
+        val accountId = currentUser.value?.id ?: run {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            _privateAttachmentUploadProgress.value = 0f
+            val sent = try {
+                val confirmed = repository.privateChat.sendAttachment(
+                    accountId, conversationId, fileName, mimeType, bytes
+                ) { progress ->
+                    _privateAttachmentUploadProgress.value = progress
+                }
+                if (confirmed) repository.privateChat.syncMessages(accountId, conversationId)
+                confirmed
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            } finally {
+                _privateAttachmentUploadProgress.value = null
+            }
+            onComplete(sent)
+        }
+    }
+
+    fun retryPrivateChatAttachments(conversationId: String, onComplete: (Int) -> Unit) {
+        val accountId = currentUser.value?.id ?: run {
+            onComplete(0)
+            return
+        }
+        viewModelScope.launch {
+            _privateAttachmentUploadProgress.value = 0f
+            val retried = try {
+                repository.privateChat.retryPendingAttachments(accountId, conversationId) { progress ->
+                    _privateAttachmentUploadProgress.value = progress
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                0
+            } finally {
+                _privateAttachmentUploadProgress.value = null
+            }
+            onComplete(retried)
+        }
+    }
+
+    fun deletePrivateChatAttachment(
+        conversationId: String,
+        attachmentId: String,
+        onComplete: (Boolean) -> Unit
+    ) {
+        val accountId = currentUser.value?.id ?: run {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            onComplete(repository.privateChat.deleteAttachment(accountId, conversationId, attachmentId))
+        }
+    }
+
+    fun downloadPrivateChatAttachment(attachmentId: String, onComplete: (ByteArray?) -> Unit) {
+        val accountId = currentUser.value?.id ?: run {
+            onComplete(null)
+            return
+        }
+        viewModelScope.launch {
+            onComplete(repository.privateChat.downloadAttachment(accountId, attachmentId))
+        }
+    }
+
+    fun searchPrivateChatMessages(
+        query: String,
+        onResult: (List<com.magd.tanweer.data.remote.PrivateChatSearchResult>) -> Unit
+    ) {
+        val accountId = currentUser.value?.id ?: run {
+            onResult(emptyList())
+            return
+        }
+        viewModelScope.launch {
+            onResult(repository.privateChat.searchMessages(accountId, query))
+        }
+    }
+
+    fun markPrivateConversationUnread(conversationId: String, onComplete: (Boolean) -> Unit) {
+        val accountId = currentUser.value?.id ?: run {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            onComplete(repository.privateChat.markUnread(accountId, conversationId))
+        }
+    }
+
+    fun markPrivateConversationRead(conversationId: String, onComplete: ((Boolean) -> Unit)? = null) {
+        val accountId = currentUser.value?.id ?: return
+        viewModelScope.launch {
+            onComplete?.invoke(repository.privateChat.markRead(accountId, conversationId))
+        }
+    }
+
+    fun updatePrivateConversationSettings(
+        conversationId: String,
+        archived: Boolean? = null,
+        notificationsEnabled: Boolean? = null,
+        mutedUntil: Long? = null,
+        clearMute: Boolean = false,
+        onComplete: (Boolean) -> Unit
+    ) {
+        val accountId = currentUser.value?.id ?: run {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            onComplete(repository.privateChat.updateSettings(
+                accountId, conversationId, archived, notificationsEnabled, mutedUntil, clearMute
+            ))
+        }
+    }
+
+    fun blockPrivateChatUser(targetUserId: String, onComplete: (Boolean) -> Unit) {
+        val accountId = currentUser.value?.id ?: run {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            onComplete(repository.privateChat.blockUser(accountId, targetUserId))
+        }
+    }
+
+    fun unblockPrivateChatUser(targetUserId: String, onComplete: (Boolean) -> Unit) {
+        val accountId = currentUser.value?.id ?: run {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            onComplete(repository.privateChat.unblockUser(accountId, targetUserId))
+        }
+    }
+
+    fun reportPrivateChatMessage(
+        messageId: String,
+        reasonCode: String,
+        details: String?,
+        onComplete: (Boolean) -> Unit
+    ) {
+        val accountId = currentUser.value?.id ?: run {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            onComplete(repository.privateChat.reportMessage(accountId, messageId, reasonCode, details))
+        }
+    }
+
     suspend fun sendChatMessageSuspend(
         text: String,
-        targetGroupId: String? = null
+        targetGroupId: String? = null,
+        replyToMessageId: String? = null,
+        mentionUserIds: List<String> = emptyList()
     ): Boolean {
         val user = currentUser.value ?: return false
         val groupId = targetGroupId ?: getActiveGroupId()
@@ -4095,7 +4579,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 senderId = user.id,
                 senderName = user.fullName,
                 senderGradeSection = "$gradeName — $secAr",
-                text = cleanText
+                text = cleanText,
+                replyToMessageId = replyToMessageId,
+                mentionUserIds = mentionUserIds
             )
         } catch (e: Exception) {
             false
@@ -4105,14 +4591,75 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     fun sendChatMessage(
         text: String,
         targetGroupId: String? = null,
-        onComplete: ((Boolean) -> Unit)? = null
+        onComplete: ((Boolean) -> Unit)? = null,
+        replyToMessageId: String? = null,
+        mentionUserIds: List<String> = emptyList()
     ) {
         viewModelScope.launch {
-            val success = sendChatMessageSuspend(text, targetGroupId)
+            val success = sendChatMessageSuspend(text, targetGroupId, replyToMessageId, mentionUserIds)
             onComplete?.invoke(success)
         }
     }
 
+    fun sendGroupChatAttachment(
+        groupId: String,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        onComplete: (Boolean) -> Unit
+    ) {
+        val accountId = currentUser.value?.id ?: run {
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            _groupChatAttachmentUploadProgress.value = 0f
+            val success = try {
+                repository.sendGroupChatAttachment(groupId, accountId, fileName, mimeType, bytes) { progress ->
+                    _groupChatAttachmentUploadProgress.value = progress
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            } finally {
+                _groupChatAttachmentUploadProgress.value = null
+            }
+            onComplete(success)
+        }
+    }
+
+    fun retryPendingGroupChatAttachments(groupId: String, onComplete: (Int) -> Unit) {
+        val accountId = currentUser.value?.id ?: run {
+            onComplete(0)
+            return
+        }
+        viewModelScope.launch {
+            _groupChatAttachmentUploadProgress.value = 0f
+            val retried = try {
+                repository.retryPendingGroupChatAttachments(accountId, groupId) { progress ->
+                    _groupChatAttachmentUploadProgress.value = progress
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                0
+            } finally {
+                _groupChatAttachmentUploadProgress.value = null
+            }
+            onComplete(retried)
+        }
+    }
+
+    fun downloadGroupChatAttachment(groupId: String, attachmentId: String, onComplete: (ByteArray?) -> Unit) {
+        val accountId = currentUser.value?.id ?: run {
+            onComplete(null)
+            return
+        }
+        viewModelScope.launch {
+            onComplete(repository.downloadGroupChatAttachment(accountId, groupId, attachmentId))
+        }
+    }
     fun retryChatMessage(message: ChatMessageItem) {
         viewModelScope.launch {
             repository.retryChatMessage(message)
@@ -4122,6 +4669,76 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     fun deleteGroupChatMessage(message: ChatMessageItem, onComplete: (Boolean) -> Unit) {
         viewModelScope.launch {
             onComplete(repository.deleteGroupChatMessage(message.groupId, message.id))
+        }
+    }
+
+    fun loadGroupChatDraft(groupId: String, userId: String, onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            onResult(repository.loadGroupChatDraft(groupId, userId))
+        }
+    }
+
+    fun saveGroupChatDraft(groupId: String, userId: String, text: String) {
+        viewModelScope.launch {
+            repository.saveGroupChatDraft(groupId, userId, text)
+        }
+    }
+    fun editGroupChatMessage(message: ChatMessageItem, text: String, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            onComplete(repository.editGroupChatMessage(message.groupId, message.id, text))
+        }
+    }
+
+    fun loadChatSettings(onResult: (com.magd.tanweer.data.remote.ChatSettingsResponse?) -> Unit) {
+        viewModelScope.launch {
+            onResult(repository.getChatSettings())
+        }
+    }
+
+    fun updateGlobalChatSettings(
+        request: com.magd.tanweer.data.remote.UpdateChatSettingsRequest,
+        onComplete: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            onComplete(repository.updateGlobalChatSettings(request) != null)
+        }
+    }
+
+    fun loadChatReadReceiptsPreference(onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            onResult(repository.getChatSettings()?.readReceiptsEnabled ?: true)
+        }
+    }
+
+    fun updateChatReadReceiptsPreference(enabled: Boolean, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            onComplete(repository.updateChatReadReceipts(enabled) != null)
+        }
+    }
+
+    fun observeGroupMessagePins(groupId: String): kotlinx.coroutines.flow.Flow<List<ChatMessageItem>> =
+        repository.observeGroupMessagePins(groupId)
+
+    fun refreshGroupMessagePins(groupId: String) {
+        if (groupId.isBlank()) return
+        viewModelScope.launch {
+            repository.refreshGroupMessagePins(groupId)
+        }
+    }
+    fun setGroupChatMessagePin(message: ChatMessageItem, pinned: Boolean, onComplete: (GroupChatPinActionResult) -> Unit) {
+        viewModelScope.launch {
+            onComplete(repository.setGroupChatMessagePin(message.groupId, message.id, pinned))
+        }
+    }
+    fun loadGroupMessageEditHistory(message: ChatMessageItem, onResult: (List<GroupMessageEditItem>) -> Unit) {
+        viewModelScope.launch {
+            onResult(repository.getGroupMessageEdits(message.groupId, message.id))
+        }
+    }
+    fun toggleGroupChatReaction(message: ChatMessageItem, emoji: String, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val active = message.reactions.firstOrNull { it.emoji == emoji }?.reactedByMe != true
+            onComplete(repository.toggleGroupChatReaction(message.groupId, message.id, emoji, active))
         }
     }
 

@@ -24,9 +24,9 @@ class ChatMessageTimelinePresentationTest {
 
         assertEquals(listOf("first", "second", "third"), presentation.map { it.message.id })
         assertEquals(listOf(true, false, true), presentation.map { it.startsNewDay })
-        assertEquals("8:05 AM", presentation[0].timeLabel)
-        assertEquals("11:30 AM", presentation[1].timeLabel)
-        assertEquals("12:15 AM", presentation[2].timeLabel)
+        assertEquals("8:05 AM", normalizeUnicodeSpacing(presentation[0].timeLabel))
+        assertEquals("11:30 AM", normalizeUnicodeSpacing(presentation[1].timeLabel))
+        assertEquals("12:15 AM", normalizeUnicodeSpacing(presentation[2].timeLabel))
         assertTrue(presentation[0].dateLabel.isNotBlank())
         assertTrue(presentation[2].dateLabel.isNotBlank())
         assertEquals("2026-11-26", presentation[0].dayKey)
@@ -55,6 +55,10 @@ class ChatMessageTimelinePresentationTest {
         assertEquals("2026-11-26", utcPresentation.single().dayKey)
         assertEquals("2026-11-27", adenPresentation.single().dayKey)
     }
+
+    // ICU may use NBSP or narrow NBSP before AM/PM; both are valid Unicode spacing.
+    private fun normalizeUnicodeSpacing(value: String): String =
+        value.replace('\u00A0', ' ').replace('\u202F', ' ')
 
     private fun message(id: String, timestamp: Long) = ChatMessageItem(
         id = id,

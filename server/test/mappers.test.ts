@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+﻿import { describe, it, expect } from 'vitest';
 import {
   mapGroup,
   mapScheduleSlot,
@@ -210,6 +210,26 @@ describe('Server-to-Android Mappers (snake_case -> camelCase Contract)', () => {
     expect((teacherAnswer as any).is_teacher_answer).toBeUndefined();
   });
 
+  it('maps persisted system events without impersonating a user account', () => {
+    const mapped = mapChatMessage({
+      id: 'event-1',
+      group_id: 'group-1',
+      sender_id: null,
+      sender_name: null,
+      text: null,
+      timestamp: 1700000000000,
+      message_type: 'SYSTEM',
+      system_event_type: 'MEMBER_JOINED',
+      system_event_payload: JSON.stringify({ displayText: '???? ??? ???? ??? ????????.' }),
+    });
+
+    expect(mapped.messageType).toBe('SYSTEM');
+    expect(mapped.senderId).toBe('SYSTEM_EVENT');
+    expect(mapped.senderName).toBe('Tanweer');
+    expect(mapped.systemEventType).toBe('MEMBER_JOINED');
+    expect(mapped.text).toBe('???? ??? ???? ??? ????????.');
+  });
+
   it('maps Chat message correctly', () => {
     const raw = {
       id: 'msg_1',
@@ -224,6 +244,11 @@ describe('Server-to-Android Mappers (snake_case -> camelCase Contract)', () => {
     expect(mapped.senderId).toBe('usr_1');
     expect(mapped.senderName).toBe('محمد');
     expect(mapped.senderGradeSection).toBe('تاسع — ب');
-    expect(mapped.status).toBe('SENT');
+    expect(mapped.status).toBe('SENT_TO_SERVER');
+    expect(mapped.messageType).toBe('USER');
+    expect(mapped.recipientCount).toBe(0);
+    expect(mapped.deliveredCount).toBe(0);
+    expect(mapped.readCount).toBe(0);
+    expect(mapped.reactions).toEqual([]);
   });
 });

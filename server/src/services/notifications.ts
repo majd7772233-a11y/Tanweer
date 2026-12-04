@@ -72,8 +72,8 @@ export async function handleGetMyNotifications(
   const pepper = env.SESSION_PEPPER || env.PASSWORD_PEPPER;
   if (!pepper) return errorResponse('CONFIG_ERROR', 'مفتاح قراءة الإشعارات الخاصة غير مهيأ في الخادم', 500);
 
-  const activeQuery = `SELECT n.id, n.type, n.title, n.body, n.encrypted_payload,
-          n.created_at, n.read_at, n.archived_at
+  const activeQuery = `SELECT n.id, n.type, n.title, n.body, n.encrypted_payload, n.related_id,
+          n.created_at, n.read_at, n.archived_at, n.group_id
        FROM user_notifications n
        WHERE n.user_id = ?
          AND n.archived_at IS NULL
@@ -85,8 +85,8 @@ export async function handleGetMyNotifications(
              AND r.token_hash = u.recovery_code_hash
          ))
        ORDER BY n.created_at DESC LIMIT 100`;
-  const archivedQuery = `SELECT n.id, n.type, n.title, n.body, n.encrypted_payload,
-          n.created_at, n.read_at, n.archived_at
+  const archivedQuery = `SELECT n.id, n.type, n.title, n.body, n.encrypted_payload, n.related_id,
+          n.created_at, n.read_at, n.archived_at, n.group_id
        FROM user_notifications n
        WHERE n.user_id = ?
          AND n.archived_at IS NOT NULL
@@ -97,13 +97,13 @@ export async function handleGetMyNotifications(
     const rows = archived
       ? await env.DB.prepare(archivedQuery).bind(user.userId, RECOVERY_NOTIFICATION_TYPE).all<{
           id: string; type: string; title: string; body: string;
-          encrypted_payload: string | null; created_at: number;
-          read_at: number | null; archived_at: number | null;
+          encrypted_payload: string | null; related_id: string | null; created_at: number;
+          read_at: number | null; archived_at: number | null; group_id: string | null;
         }>()
       : await env.DB.prepare(activeQuery).bind(user.userId, RECOVERY_NOTIFICATION_TYPE).all<{
           id: string; type: string; title: string; body: string;
-          encrypted_payload: string | null; created_at: number;
-          read_at: number | null; archived_at: number | null;
+          encrypted_payload: string | null; related_id: string | null; created_at: number;
+          read_at: number | null; archived_at: number | null; group_id: string | null;
         }>();
 
     const notifications = await Promise.all((rows.results || []).map(async row => {
@@ -120,6 +120,8 @@ export async function handleGetMyNotifications(
         createdAt: row.created_at,
         readAt: row.read_at ?? null,
         archivedAt: row.archived_at ?? null,
+        relatedId: ['PRIVATE_MESSAGE', 'GROUP_CHAT_MENTION'].includes(row.type) ? row.related_id : null,
+        groupId: row.type === 'GROUP_CHAT_MENTION' ? row.group_id : null,
         recoveryCode,
       };
     }));

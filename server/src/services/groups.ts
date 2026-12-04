@@ -1,3 +1,4 @@
+﻿import { readChatRequestBody, recordGroupSystemEvent } from './chat';
 import { Env, UserContext } from '../env';
 import { generateId } from '../lib/ids';
 import { mapGroup } from '../lib/mappers';
@@ -56,7 +57,7 @@ export async function handleJoinGroupRequest(groupId: string, user: UserContext,
 
   const existing = await env.DB.prepare(
     `SELECT status FROM group_members WHERE group_id = ? AND user_id = ?`
-  ).bind(groupId, user.userId).first<{ status: string }>();
+  ).bind(groupId, user.userId).first<{ status: string; full_name: string }>();
 
   let requestBody: { reason?: unknown };
   try {
@@ -111,7 +112,7 @@ export async function handleJoinGroupRequest(groupId: string, user: UserContext,
     if (retry.meta?.changes !== 1) {
       const latest = await env.DB.prepare(
         `SELECT status FROM group_members WHERE group_id = ? AND user_id = ?`
-      ).bind(groupId, user.userId).first<{ status: string }>();
+      ).bind(groupId, user.userId).first<{ status: string; full_name: string }>();
       return latest ? existingStatusResponse(latest.status) :
         errorResponse('JOIN_REQUEST_CONFLICT', 'تعذر إعادة تقديم طلب الانضمام بسبب تغيير متزامن. حدّث القائمة وحاول مجدداً.', 409);
     }
@@ -125,7 +126,7 @@ export async function handleJoinGroupRequest(groupId: string, user: UserContext,
       // Another request may have created or changed the membership after our first read.
       const latest = await env.DB.prepare(
         `SELECT status FROM group_members WHERE group_id = ? AND user_id = ?`
-      ).bind(groupId, user.userId).first<{ status: string }>();
+      ).bind(groupId, user.userId).first<{ status: string; full_name: string }>();
 
       if (latest) {
         return existingStatusResponse(latest.status);
@@ -135,7 +136,7 @@ export async function handleJoinGroupRequest(groupId: string, user: UserContext,
   }
 
   if (initialStatus === 'ACTIVE') {
-    await postGroupSystemEvent(groupId, `انضم ${user.fullName} إلى المجموعة 🌟`, env);
+    await postGroupSystemEvent(groupId, `انضم ${user.fullName} إلى المجموعة 🌟`, env, { eventType: 'MEMBER_JOINED', actorId: user.userId, targetUserId: user.userId, payload: { memberName: user.fullName } });
   } else {
     await notifyGroupManagers(
       groupId,
@@ -287,6 +288,13 @@ export async function handleUpdateGroupMemberRole(
     return errorResponse('MEMBER_NOT_ACTIVE', 'تغيرت حالة العضو قبل تحديث رتبته. حدّث القائمة وحاول مجدداً.', 409);
   }
 
+  await postGroupSystemEvent(
+    groupId,
+    'تم تحديث رتبة أحد الأعضاء إلى ' + requestedRole + '.',
+    env,
+    { eventType: 'MEMBER_ROLE_CHANGED', actorId: user.userId, targetUserId, payload: { newRole: requestedRole } }
+  );
+
   return jsonResponse({
     success: true,
     message: 'تم تحديث رتبة العضو داخل المجموعة بنجاح ✅',
@@ -318,7 +326,7 @@ export async function handleRemoveGroupMember(
   if (isBan) {
     const target = await env.DB.prepare(
       `SELECT status FROM group_members WHERE group_id = ? AND user_id = ?`
-    ).bind(groupId, targetUserId).first<{ status: string }>();
+    ).bind(groupId, targetUserId).first<{ status: string; full_name: string }>();
 
     if (!target) {
       return errorResponse('MEMBER_NOT_FOUND', 'العضو غير موجود في هذه المجموعة', 404);
@@ -335,8 +343,17 @@ export async function handleRemoveGroupMember(
     if (banResult.meta?.changes !== 1) {
       return errorResponse('MEMBER_STATE_CHANGED', 'تغيرت حالة العضو قبل إتمام الحظر. حدّث القائمة وحاول مجدداً.', 409);
     }
+    await postGroupSystemEvent(
+      groupId,
+      'تم حظر ' + target.full_name + ' من المجموعة.',
+      env,
+      { eventType: 'MEMBER_BANNED', actorId: user.userId, targetUserId, payload: { memberName: target.full_name } }
+    );
     return jsonResponse({ success: true, message: 'تم حظر العضو من المجموعة بنجاح 🚫' });
   } else {
+    const target = await env.DB.prepare(
+      `SELECT full_name FROM users WHERE id = ?`
+    ).bind(targetUserId).first<{ full_name: string }>();
     const removeResult = await env.DB.prepare(
       `DELETE FROM group_members WHERE group_id = ? AND user_id = ?`
     ).bind(groupId, targetUserId).run();
@@ -344,6 +361,12 @@ export async function handleRemoveGroupMember(
     if (removeResult.meta?.changes !== 1) {
       return errorResponse('MEMBER_NOT_FOUND', 'العضو غير موجود في هذه المجموعة', 404);
     }
+    await postGroupSystemEvent(
+      groupId,
+      'تمت إزالة ' + (target?.full_name || 'عضو') + ' من المجموعة.',
+      env,
+      { eventType: 'MEMBER_REMOVED', actorId: user.userId, targetUserId, payload: { memberName: target?.full_name || '' } }
+    );
     return jsonResponse({ success: true, message: 'تمت إزالة العضو من المجموعة بنجاح' });
   }
 }
@@ -379,7 +402,7 @@ export async function handleApproveGroupJoinRequest(
     env.DB.prepare(`SELECT name FROM groups WHERE id = ?`).bind(groupId).first<{ name: string }>(),
   ]);
   if (targetUser?.full_name) {
-    await postGroupSystemEvent(groupId, `انضم ${targetUser.full_name} إلى المجموعة 🌟`, env);
+    await postGroupSystemEvent(groupId, `انضم ${targetUser.full_name} إلى المجموعة 🌟`, env, { eventType: 'MEMBER_JOINED', actorId: user.userId, targetUserId, payload: { memberName: targetUser.full_name } });
     await createUserNotification(
       targetUserId,
       'GROUP_JOIN_ACCEPTED',
@@ -496,35 +519,24 @@ async function notifyGroupManagers(
   }
 }
 
-async function postGroupSystemEvent(groupId: string, text: string, env: Env): Promise<void> {
-  try {
-    await env.DB.prepare(
-      `INSERT INTO chat_messages (
-         id, group_id, sender_id, sender_name, sender_grade_section, text, timestamp
-       ) VALUES (?, ?, 'SYSTEM_OWNER', 'تنويه المجموعة', 'النظام', ?, ?)`
-    ).bind(generateId('msg'), groupId, text, Date.now()).run();
-    try {
-      const doId = env.CHAT?.idFromName(groupId);
-      if (doId) {
-        const stub = env.CHAT.get(doId);
-        await stub.fetch(new Request('http://internal/broadcast', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: 'system_message',
-            groupId,
-            senderId: 'SYSTEM_OWNER',
-            senderName: 'تنويه المجموعة',
-            senderGradeSection: 'النظام',
-            text,
-            timestamp: Date.now(),
-          }),
-        }));
-      }
-    } catch {}
-  } catch (error) {
-    console.error('Could not persist group system event:', error);
-  }
+async function postGroupSystemEvent(
+  groupId: string,
+  text: string,
+  env: Env,
+  metadata: {
+    eventType?: string;
+    actorId?: string | null;
+    targetUserId?: string | null;
+    payload?: Record<string, unknown>;
+  } = {}
+): Promise<void> {
+  await recordGroupSystemEvent(env, {
+    groupId,
+    eventType: metadata.eventType || 'GROUP_NOTICE',
+    actorId: metadata.actorId ?? null,
+    targetUserId: metadata.targetUserId ?? null,
+    payload: { ...(metadata.payload || {}), displayText: text },
+  });
 }
 
 export async function handleLeaveGroup(groupId: string, user: UserContext, env: Env): Promise<Response> {
@@ -537,7 +549,7 @@ export async function handleLeaveGroup(groupId: string, user: UserContext, env: 
   }
   const current = await env.DB.prepare(
     `SELECT status FROM group_members WHERE group_id = ? AND user_id = ?`
-  ).bind(groupId, user.userId).first<{ status: string }>();
+  ).bind(groupId, user.userId).first<{ status: string; full_name: string }>();
   if (!current) return errorResponse('NOT_A_MEMBER', 'أنت لست مسجلاً في هذه المجموعة', 404);
 
   const removed = await env.DB.prepare(
@@ -548,7 +560,7 @@ export async function handleLeaveGroup(groupId: string, user: UserContext, env: 
   }
 
   if (current.status === 'ACTIVE') {
-    await postGroupSystemEvent(groupId, `غادر ${user.fullName} المجموعة.`, env);
+    await postGroupSystemEvent(groupId, `غادر ${user.fullName} المجموعة.`, env, { eventType: 'MEMBER_LEFT', actorId: user.userId, targetUserId: user.userId, payload: { memberName: user.fullName } });
   }
   return jsonResponse({
     success: true,
@@ -658,5 +670,112 @@ export async function handleCreatePublicGroup(request: Request, user: UserContex
       ? 'تم إنشاء المجموعة العامة بنجاح 🎉'
       : 'تم إنشاء المجموعة الخاصة بنجاح. سيحتاج الأعضاء إلى موافقة مشرفيها للانضمام.',
 
+  });
+}
+
+
+
+
+
+export async function handleUpdateGroupMetadata(
+  groupId: string,
+  user: UserContext,
+  request: Request,
+  env: Env
+): Promise<Response> {
+  const memberCheck = await requireGroupMember(user, groupId, env.DB);
+  if (memberCheck) return memberCheck;
+
+  const member = await env.DB.prepare(
+    `SELECT role FROM group_members
+     WHERE group_id = ? AND user_id = ? AND status = 'ACTIVE'
+     LIMIT 1`
+  ).bind(groupId, user.userId).first<{ role: string }>();
+  if (!member) return errorResponse('FORBIDDEN', 'يجب أن تكون عضواً نشطاً في المجموعة.', 403);
+
+  const canManage = await hasPermission(user, Permission.MANAGE_GROUP_SETTINGS, {
+    db: env.DB,
+    groupId,
+    memberRole: member.role,
+  });
+  if (!canManage) return errorResponse('FORBIDDEN', 'لا تملك صلاحية تعديل بيانات هذه المجموعة.', 403);
+
+  const bodyRead = await readChatRequestBody(request.body);
+  if (!bodyRead.ok) return errorResponse('INVALID_INPUT', 'حجم طلب تعديل المجموعة أكبر من الحد المسموح.', 413);
+  let body: any;
+  try { body = JSON.parse(bodyRead.text); } catch {
+    return errorResponse('INVALID_INPUT', 'صيغة بيانات المجموعة غير صالحة.', 400);
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return errorResponse('INVALID_INPUT', 'صيغة بيانات المجموعة غير صالحة.', 400);
+  }
+
+  const allowedKeys = new Set(['name', 'description', 'icon']);
+  const suppliedKeys = Object.keys(body);
+  if (suppliedKeys.length === 0 || suppliedKeys.some(key => !allowedKeys.has(key))) {
+    return errorResponse('INVALID_INPUT', 'يسمح بتعديل اسم المجموعة ووصفها وأيقونتها فقط.', 400);
+  }
+
+  const current = await env.DB.prepare(
+    `SELECT id, name, description, icon FROM groups WHERE id = ? LIMIT 1`
+  ).bind(groupId).first<{ id: string; name: string; description: string | null; icon: string | null }>();
+  if (!current) return errorResponse('GROUP_NOT_FOUND', 'المجموعة غير موجودة.', 404);
+
+  const next = {
+    name: current.name,
+    description: current.description ?? '',
+    icon: current.icon ?? '',
+  };
+  if (Object.prototype.hasOwnProperty.call(body, 'name')) {
+    if (typeof body.name !== 'string') return errorResponse('INVALID_INPUT', 'اسم المجموعة غير صالح.', 400);
+    const name = body.name.trim();
+    if (Array.from(name).length < 2 || Array.from(name).length > 60) {
+      return errorResponse('INVALID_INPUT', 'يجب أن يكون اسم المجموعة بين حرفين و60 حرفاً.', 400);
+    }
+    next.name = name;
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'description')) {
+    if (body.description !== null && typeof body.description !== 'string') {
+      return errorResponse('INVALID_INPUT', 'وصف المجموعة غير صالح.', 400);
+    }
+    const description = typeof body.description === 'string' ? body.description.trim() : '';
+    if (Array.from(description).length > 300) {
+      return errorResponse('INVALID_INPUT', 'الحد الأقصى لوصف المجموعة 300 حرف.', 400);
+    }
+    next.description = description;
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'icon')) {
+    if (body.icon !== null && typeof body.icon !== 'string') {
+      return errorResponse('INVALID_INPUT', 'أيقونة المجموعة غير صالحة.', 400);
+    }
+    const icon = typeof body.icon === 'string' ? body.icon.trim() : '';
+    if (Array.from(icon).length > 8) return errorResponse('INVALID_INPUT', 'أيقونة المجموعة طويلة أكثر من اللازم.', 400);
+    next.icon = icon;
+  }
+
+  const changedFields = (['name', 'description', 'icon'] as const).filter(key => next[key] !== (current[key] ?? ''));
+  if (changedFields.length === 0) {
+    return jsonResponse({ success: true, unchanged: true, group: { ...next, id: groupId } });
+  }
+
+  const update = await env.DB.prepare(
+    `UPDATE groups SET name = ?, description = ?, icon = ? WHERE id = ?`
+  ).bind(next.name, next.description, next.icon, groupId).run();
+  if (update.meta?.changes !== 1) return errorResponse('GROUP_UPDATE_FAILED', 'تعذر حفظ بيانات المجموعة.', 503);
+
+  const eventId = await recordGroupSystemEvent(env, {
+    groupId,
+    eventType: 'GROUP_METADATA_UPDATED',
+    actorId: user.userId,
+    payload: {
+      changedFields,
+      displayText: 'تم تحديث بيانات المجموعة.',
+    },
+  });
+  return jsonResponse({
+    success: true,
+    unchanged: false,
+    eventRecorded: eventId !== null,
+    group: { id: groupId, ...next },
   });
 }

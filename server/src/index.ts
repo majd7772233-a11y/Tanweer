@@ -1,4 +1,4 @@
-import { Env } from './env';
+﻿import { Env } from './env';
 import { handleApiRoute } from './router';
 import { checkRateLimit } from './middleware/rateLimit';
 import { errorResponse, jsonResponse } from './lib/response';
@@ -121,6 +121,7 @@ export default {
         modifiedHeaders.set('X-User-Name', encodeURIComponent(user.fullName));
         modifiedHeaders.set('X-User-Grade-Section', encodeURIComponent(gradeSection));
         modifiedHeaders.set('X-User-Role', user.role);
+        modifiedHeaders.set('X-Device-Id', user.deviceId || '');
         modifiedHeaders.set('X-Group-Id', groupId);
         modifiedHeaders.set('X-Can-Send', chatPermission.allowed ? '1' : '0');
 

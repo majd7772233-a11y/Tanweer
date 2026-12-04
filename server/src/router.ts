@@ -14,6 +14,7 @@ import {
   handleApproveGroupJoinRequest,
   handleRejectGroupJoinRequest,
   handleCreatePublicGroup,
+  handleUpdateGroupMetadata,
 } from './services/groups';
 import {
   handleGetSchedule,
@@ -52,7 +53,9 @@ import {
   handleGetModeratorDashboardData,
   handleGetAdminDashboardData,
 } from './services/governance';
-import { handleGetGroupMessages, handlePostGroupMessage, handleDeleteGroupMessage } from './services/chat';
+import { handleGetGroupMessages, handlePostGroupMessage, handleDeleteGroupMessage, handleEditGroupMessage, handleGetGroupMessageEdits, handleToggleGroupMessageReaction, handleGetChatSettings, handleUpdateChatSettings, handleSetGroupMessagePin, handleSearchGroupMessages, handleGetGroupMessagePins } from './services/chat';
+import { handleUploadGroupChatAttachment, handleGetGroupChatAttachment } from './services/groupChatAttachments';
+import { handleReportPrivateMessage, handleMarkPrivateMessageDelivered, handleListPrivateContacts, handleUploadPrivateChatAttachment, handleGetPrivateChatAttachment, handleDeletePrivateChatAttachment, handleListPrivateConversations, handleCreatePrivateConversation, handleGetPrivateMessages, handleSendPrivateMessage, handleMarkPrivateConversationRead, handleUpdatePrivateConversationSettings, handleBlockPrivateUser, handleUnblockPrivateUser, handleSearchPrivateMessages, handleMarkPrivateConversationUnread } from './services/privateChat';
 import { handleGetProfile, handleUpdateProfile, handleUpdateSchoolStudentStatus, handleRemoveSchoolStudentFromClass } from './services/users';
 import { handleGetMedia, handleUploadMedia } from './services/media';
 import { handleGetMyDevices, handleRevokeMyDevice, handleLogoutCurrentDevice } from './services/devices';
@@ -326,23 +329,97 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
     return handleRejectGroupJoinRequest(groupId, targetUserId, user, env);
   }
 
-  // Group Chat Messages
+  // Group metadata updates are manager-only and create structured timeline events.
+  if (path.startsWith('/api/v1/groups/') && path.endsWith('/metadata') && method === 'PATCH') {
+    const groupId = path.split('/')[4];
+    return handleUpdateGroupMetadata(groupId, user, request, env);
+  }
+  // Bounded shared-group contacts; this is intentionally not an account directory.
+  if (path === '/api/v1/chat/private/contacts' && method === 'GET') {
+    return handleListPrivateContacts(user, env);
+  }
+  // Search is scoped by the service to the authenticated user's own conversations.
+  if (path === '/api/v1/chat/private/search' && method === 'GET') {
+    return handleSearchPrivateMessages(user, request, env);
+  }
+  // Private one-to-one chat is a separate domain from group chat.
+  if (path === '/api/v1/chat/private/conversations') {
+    if (method === 'GET') return handleListPrivateConversations(user, request, env);
+    if (method === 'POST') return handleCreatePrivateConversation(user, request, env);
+  }
+  if (path.startsWith('/api/v1/chat/private/conversations/')) {
+    const parts = path.split('/');
+    const conversationId = decodeURIComponent(parts[6] || '');
+    const action = parts[7] || '';
+    if (action === 'messages' && method === 'GET') return handleGetPrivateMessages(conversationId, user, env);
+    if (action === 'messages' && method === 'POST') return handleSendPrivateMessage(conversationId, user, request, env);
+    if (action === 'read' && method === 'POST') return handleMarkPrivateConversationRead(conversationId, user, env);
+    if (action === 'unread' && method === 'POST') return handleMarkPrivateConversationUnread(conversationId, user, env);
+    if (action === 'settings' && method === 'PATCH') return handleUpdatePrivateConversationSettings(conversationId, user, request, env);
+  }
+  if (path.startsWith('/api/v1/chat/private/attachments/')) {
+    const attachmentId = decodeURIComponent(path.split('/')[6] || '');
+    if (method === 'GET') return handleGetPrivateChatAttachment(attachmentId, user, env);
+    if (method === 'DELETE') return handleDeletePrivateChatAttachment(attachmentId, user, env);
+  }
+  if (path.startsWith('/api/v1/chat/private/conversations/') && path.endsWith('/attachments') && method === 'POST') {
+    const conversationId = decodeURIComponent(path.split('/')[6] || '');
+    return handleUploadPrivateChatAttachment(conversationId, user, request, env);
+  }
+  if (path.startsWith('/api/v1/chat/private/users/') && path.endsWith('/block')) {
+    const targetUserId = decodeURIComponent(path.split('/')[6] || '');
+    if (method === 'POST') return handleBlockPrivateUser(targetUserId, user, env);
+    if (method === 'DELETE') return handleUnblockPrivateUser(targetUserId, user, env);
+  }
+  if (path.startsWith('/api/v1/chat/private/messages/') && path.endsWith('/delivered') && method === 'POST') {
+    const messageId = decodeURIComponent(path.split('/')[6] || '');
+    return handleMarkPrivateMessageDelivered(messageId, user, env);
+  }
+  if (path.startsWith('/api/v1/chat/private/messages/') && path.endsWith('/report') && method === 'POST') {
+    const messageId = decodeURIComponent(path.split('/')[6] || '');
+    return handleReportPrivateMessage(messageId, user, request, env);
+  }
+
+  // Per-account chat privacy preferences.
+  if (path === '/api/v1/chat/settings') {
+    if (method === 'GET') return handleGetChatSettings(user, env);
+    if (method === 'PATCH') return handleUpdateChatSettings(user, request, env);
+  }
+
+  // Group chat attachments are always served through the authenticated group ACL.
+  if (path.startsWith('/api/v1/groups/') && path.includes('/attachments')) {
+    const parts = path.split('/');
+    const groupId = parts[4] || '';
+    if (parts.length === 6 && parts[5] === 'attachments' && method === 'POST') {
+      return handleUploadGroupChatAttachment(groupId, user, request, env);
+    }
+    if (parts.length === 7 && parts[5] === 'attachments' && parts[6] && method === 'GET') {
+      return handleGetGroupChatAttachment(groupId, decodeURIComponent(parts[6]), user, env);
+    }
+  }
+  const groupPinsMatch = path.match(/^\/api\/v1\/groups\/([^/]+)\/messages\/pins$/);
+  if (groupPinsMatch && method === 'GET') {
+    return handleGetGroupMessagePins(decodeURIComponent(groupPinsMatch[1]), user, env);
+  }  // Group search is matched before generic message-ID actions.
+  const groupSearchMatch = path.match(/^\/api\/v1\/groups\/([^/]+)\/messages\/search$/);
+  if (groupSearchMatch && method === 'GET') {
+    return handleSearchGroupMessages(decodeURIComponent(groupSearchMatch[1]), user, request, env);
+  }  // Group messages and message-level actions.
   if (path.startsWith('/api/v1/groups/') && path.includes('/messages/')) {
     const parts = path.split('/');
     const groupId = parts[4];
     const messageId = parts[6];
-    if (method === 'DELETE') {
-      return handleDeleteGroupMessage(groupId, messageId, user, env);
-    }
+    const action = parts[7] || '';
+    if (action === 'reactions' && method === 'POST') return handleToggleGroupMessageReaction(groupId, messageId, user, request, env);
+    if (action === 'edits' && method === 'GET') return handleGetGroupMessageEdits(groupId, messageId, user, env);
+    if (action === 'pin' && method === 'POST') return handleSetGroupMessagePin(groupId, messageId, user, request, env);
+    if (!action && method === 'DELETE') return handleDeleteGroupMessage(groupId, messageId, user, env);
+    if (!action && method === 'PATCH') return handleEditGroupMessage(groupId, messageId, user, request, env);
   }
   if (path.startsWith('/api/v1/groups/') && path.endsWith('/messages')) {
     const groupId = path.split('/')[4];
-    if (method === 'GET') {
-      return handleGetGroupMessages(groupId, user, env);
-    }
-    if (method === 'POST') {
-      return handlePostGroupMessage(groupId, user, request, env);
-    }
+    if (method === 'GET') return handleGetGroupMessages(groupId, user, env);
+    if (method === 'POST') return handlePostGroupMessage(groupId, user, request, env);
   }
 
   // Schedule CRUD & Lifecycle

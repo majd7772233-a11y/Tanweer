@@ -270,6 +270,13 @@ data class CreateGroupRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class UpdateGroupMetadataRequest(
+    val name: String,
+    val description: String,
+    val icon: String
+)
+
+@JsonClass(generateAdapter = true)
 data class GroupMembersResponse(
     val success: Boolean = true,
     val canManageMembers: Boolean = false,
@@ -396,6 +403,8 @@ data class AppNotification(
     val createdAt: Long = 0L,
     val readAt: Long? = null,
     val archivedAt: Long? = null,
+    val relatedId: String? = null,
+    val groupId: String? = null,
     val recoveryCode: String? = null
 )
 
@@ -754,6 +763,13 @@ data class DeletionRequestItem(
 )
 
 @JsonClass(generateAdapter = true)
+data class ChatReactionItem(
+    val emoji: String,
+    val count: Int = 0,
+    val reactedByMe: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
 data class ChatMessageItem(
     val id: String,
     val groupId: String,
@@ -763,7 +779,24 @@ data class ChatMessageItem(
     val text: String,
     val timestamp: Long = System.currentTimeMillis(),
     val isMe: Boolean = false,
-    val status: String = "SENT" // "SENDING", "SENT", "FAILED"
+    val status: String = "SENT_TO_SERVER",
+    val replyToMessageId: String? = null,
+    val messageType: String = "USER",
+    val systemEventType: String? = null,
+    val systemEventPayload: String? = null,
+    val editedAt: Long? = null,
+    val deletedAt: Long? = null,
+    val recipientCount: Int = 0,
+    val deliveredCount: Int = 0,
+    val readCount: Int = 0,
+    val readReceiptEligibleCount: Int = 0,
+    val reactions: List<ChatReactionItem> = emptyList(),
+    val isPinned: Boolean = false,
+    val pinnedAt: Long? = null,
+    val attachmentId: String? = null,
+    val attachmentFileName: String? = null,
+    val attachmentMimeType: String? = null,
+    val attachmentFileSize: Long? = null
 )
 
 @JsonClass(generateAdapter = true)

@@ -148,10 +148,11 @@ class GroupsManagementDb {
           return { success: true, meta: { changes: 1 } };
         }
 
-        if (normalized.startsWith('INSERT INTO chat_messages')) {
+        if (normalized.startsWith('INSERT INTO chat_group_events')) {
+          const payload = JSON.parse(String(params[5])) as { displayText?: string };
           db.systemMessages.push({
             group_id: String(params[1]),
-            text: String(params[2]),
+            text: String(payload.displayText || ''),
           });
           return { success: true, meta: { changes: 1 } };
         }
@@ -598,8 +599,9 @@ class GroupJoinDb {
           });
           return { success: true, meta: { changes: 1 } };
         }
-        if (sql.includes('INSERT INTO chat_messages')) {
-          db.messages.push({ group_id: params[1], text: params[2] });
+        if (sql.includes('INSERT INTO chat_group_events')) {
+          const payload = JSON.parse(String(params[5])) as { displayText?: string };
+          db.messages.push({ group_id: params[1], text: payload.displayText || '' });
           return { success: true, meta: { changes: 1 } };
         }
         return { success: true, meta: { changes: 0 } };

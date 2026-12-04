@@ -1,5 +1,13 @@
 package com.magd.tanweer.ui.screens
+import com.magd.tanweer.data.repository.GroupChatPinActionResult
 
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import java.io.File
+import kotlinx.coroutines.flow.flowOf
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
@@ -31,9 +39,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.magd.tanweer.R
 import com.magd.tanweer.data.model.ChatMessageItem
 import com.magd.tanweer.data.model.GroupItem
@@ -56,17 +68,21 @@ fun GroupsScreen(
     viewModel: TanweerViewModel
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val myGroups by viewModel.repository.getMyGroups().collectAsStateWithLifecycle(initialValue = emptyList())
     val discoverGroups by viewModel.repository.getDiscoverGroups().collectAsStateWithLifecycle(initialValue = emptyList())
     val selectedGroupId by viewModel.selectedGroupId.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val chatStatus by viewModel.chatConnectionStatus.collectAsStateWithLifecycle()
+    val groupChatTypingUsers by viewModel.groupChatTypingUsers.collectAsStateWithLifecycle()
     val chatHistorySyncState by viewModel.chatHistorySyncState.collectAsStateWithLifecycle()
     val chatHistorySyncGroupId by viewModel.chatHistorySyncGroupId.collectAsStateWithLifecycle()
     val groupsSyncState by viewModel.groupsSyncState.collectAsStateWithLifecycle()
     val groupMembersState by viewModel.groupMembersState.collectAsStateWithLifecycle()
+    val groupMembersSnapshotGroupId by viewModel.groupMembersSnapshotGroupId.collectAsStateWithLifecycle()
     val isGroupMembersLoading by viewModel.isGroupMembersLoading.collectAsStateWithLifecycle()
     val groupMembersError by viewModel.groupMembersError.collectAsStateWithLifecycle()
+    val groupChatSearchState by viewModel.groupChatSearchState.collectAsStateWithLifecycle()
     val userRole = currentUser?.getRoleEnum() ?: Role.STUDENT
     val canManageMembers = userRole == Role.ADMIN || userRole == Role.TEACHER || userRole == Role.MODERATOR ||
         currentUser?.role == "SYSTEM_OWNER"
@@ -91,8 +107,14 @@ fun GroupsScreen(
         }
     }
     var activeChatGroup by remember { mutableStateOf<GroupItem?>(null) }
+    var showPrivateChats by remember { mutableStateOf(false) }
     val scopedChatHistorySyncState = syncStateForScope(chatHistorySyncState, chatHistorySyncGroupId, activeChatGroup?.id.orEmpty())
     var managingGroup by remember { mutableStateOf<GroupItem?>(null) }
+    var editingMetadataGroup by remember { mutableStateOf<GroupItem?>(null) }
+    var groupMetadataName by remember { mutableStateOf("") }
+    var groupMetadataDescription by remember { mutableStateOf("") }
+    var groupMetadataIcon by remember { mutableStateOf("") }
+    var isSavingGroupMetadata by remember { mutableStateOf(false) }
     var joinRequestGroup by remember { mutableStateOf<GroupItem?>(null) }
     var joinReasonText by remember { mutableStateOf("") }
     var isSubmittingJoin by remember { mutableStateOf(false) }
@@ -107,7 +129,21 @@ fun GroupsScreen(
     } ?: false
     val chatMessages by viewModel.repository.getChatMessages(activeChatGroup?.id ?: "")
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val groupChatAttachmentUploadProgress by viewModel.groupChatAttachmentUploadProgress.collectAsStateWithLifecycle()
+    val pendingGroupAttachmentsFlow = remember(activeChatGroup?.id, currentUser?.id) {
+        val accountId = currentUser?.id.orEmpty()
+        val groupId = activeChatGroup?.id.orEmpty()
+        if (accountId.isBlank() || groupId.isBlank()) flowOf(emptyList())
+        else viewModel.repository.observePendingGroupChatAttachments(accountId, groupId)
+    }
+    val pendingGroupAttachments by pendingGroupAttachmentsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val activeChatGroupId = activeChatGroup?.id
+    val pinnedGroupMessagesFlow = remember(activeChatGroupId) {
+        activeChatGroupId?.let(viewModel::observeGroupMessagePins) ?: flowOf(emptyList())
+    }
+    val pinnedGroupMessages by pinnedGroupMessagesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    var pinnedBannerIndex by remember(activeChatGroupId) { mutableStateOf(0) }
+    val activeChatCanPin = activeChatGroup?.let { canManageGroupMembers(it) } ?: false
     // A previous group's last Room emission must never flash or affect the new group's scroll state.
     val visibleChatMessages = remember(chatMessages, activeChatGroupId) {
         chatMessages.filter { it.groupId == activeChatGroupId }
@@ -119,11 +155,98 @@ fun GroupsScreen(
     var chatScrollInitialized by remember(activeChatGroupId) { mutableStateOf(false) }
     var knownChatMessageIds by remember(activeChatGroupId) { mutableStateOf(emptyList<String>()) }
     var unreadChatMessageIds by remember(activeChatGroupId) { mutableStateOf(emptySet<String>()) }
-    var chatInputText by remember { mutableStateOf("") }
+    var chatInputText by remember(activeChatGroupId, currentUser?.id) { mutableStateOf("") }
+    val visibleTypingUsers = groupChatTypingUsers[activeChatGroupId].orEmpty().take(3)
+    var loadedChatDraftScopeKey by remember { mutableStateOf<String?>(null) }
     var isSendingChat by remember { mutableStateOf(false) }
+    var replyingToMessage by remember { mutableStateOf<ChatMessageItem?>(null) }
+    var showMarkdownPreview by remember { mutableStateOf(false) }
+    var showGroupChatSearch by remember { mutableStateOf(false) }
+    var groupChatSearchQuery by remember(activeChatGroupId) { mutableStateOf("") }
+    var groupChatSearchSenderId by remember(activeChatGroupId) { mutableStateOf<String?>(null) }
+    var groupChatSearchDays by remember(activeChatGroupId) { mutableStateOf<Int?>(null) }
+    var showGroupChatSearchSenderMenu by remember { mutableStateOf(false) }
+    val activeGroupSearchMembers = remember(
+        groupMembersState,
+        groupMembersSnapshotGroupId,
+        activeChatGroupId
+    ) {
+        if (groupMembersSnapshotGroupId == activeChatGroupId) {
+            groupMembersState?.members.orEmpty().filter { it.status == "ACTIVE" }
+        } else emptyList()
+    }
+    var selectedMentionIds by remember(activeChatGroupId, currentUser?.id) { mutableStateOf(emptySet<String>()) }
+    val mentionTokenStart = remember(chatInputText) {
+        val at = chatInputText.lastIndexOf('@')
+        if (at >= 0 && (at == 0 || chatInputText[at - 1].isWhitespace()) && chatInputText.substring(at + 1).none { it.isWhitespace() }) at else -1
+    }
+    val mentionQuery = if (mentionTokenStart >= 0) chatInputText.substring(mentionTokenStart + 1) else ""
+    val mentionSuggestions = remember(mentionQuery, mentionTokenStart, activeGroupSearchMembers, currentUser?.id) {
+        if (mentionTokenStart < 0) emptyList() else activeGroupSearchMembers
+            .filter { it.userId != currentUser?.id && it.fullName.contains(mentionQuery, ignoreCase = true) }
+            .take(6)
+    }
+    var showGroupInformation by remember { mutableStateOf(false) }
     var pendingDeleteMessage by remember { mutableStateOf<ChatMessageItem?>(null) }
     var deletingMessageId by remember { mutableStateOf<String?>(null) }
+    var reactionPickerMessage by remember { mutableStateOf<ChatMessageItem?>(null) }
+    var editingMessage by remember { mutableStateOf<ChatMessageItem?>(null) }
+    var editMessageText by remember { mutableStateOf("") }
+    var editHistoryText by remember { mutableStateOf<String?>(null) }
+    var chatReadReceiptsEnabled by remember { mutableStateOf(true) }
+    var chatSettingsSaving by remember { mutableStateOf(false) }
 
+    val groupAttachmentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        val groupId = activeChatGroup?.id
+        if (uri != null && groupId != null) {
+            val mimeType = (context.contentResolver.getType(uri) ?: "").lowercase()
+                .let { if (it == "image/jpg") "image/jpeg" else it }
+            val fileName = queryPrivateAttachmentName(context, uri)
+            val bytes = readPrivateAttachment(context, uri, 1_800_000)
+            when {
+                bytes == null || bytes.isEmpty() -> Toast.makeText(
+                    context, R.string.group_chat_attachment_too_large, Toast.LENGTH_LONG
+                ).show()
+                mimeType !in setOf("image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf") ->
+                    Toast.makeText(context, R.string.group_chat_attachment_type, Toast.LENGTH_LONG).show()
+                else -> viewModel.sendGroupChatAttachment(groupId, fileName, mimeType, bytes) { success ->
+                    Toast.makeText(
+                        context,
+                        if (success) R.string.group_chat_attachment_sent else R.string.group_chat_attachment_failed,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    fun openGroupChatAttachment(message: ChatMessageItem) {
+        val attachmentId = message.attachmentId ?: return
+        viewModel.downloadGroupChatAttachment(message.groupId, attachmentId) { bytes ->
+            if (bytes == null) {
+                Toast.makeText(context, R.string.group_chat_attachment_download_failed, Toast.LENGTH_LONG).show()
+            } else {
+                runCatching {
+                    val directory = File(context.cacheDir, "group_chat_attachments").apply { mkdirs() }
+                    val safeName = (message.attachmentFileName ?: "attachment")
+                        .replace(Regex("[\\\\/\\u0000-\\u001f\\u007f<>:\"|?*]"), "_")
+                        .take(120).ifBlank { "attachment" }
+                    val file = File(directory, safeName)
+                    file.writeBytes(bytes)
+                    val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, message.attachmentMimeType ?: "*/*")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(intent, context.getString(R.string.group_chat_attachment_open)))
+                }.onFailure {
+                    Toast.makeText(context, R.string.group_chat_attachment_download_failed, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
     val pendingChatGroupId by viewModel.pendingDeepLinkChatGroupId.collectAsStateWithLifecycle()
     val pendingMessageId by viewModel.pendingDeepLinkMessageId.collectAsStateWithLifecycle()
     val chatListState = remember(activeChatGroupId) { LazyListState() }
@@ -142,6 +265,80 @@ fun GroupsScreen(
     }
 
     var highlightedMessageId by remember { mutableStateOf<String?>(null) }
+    val jumpToChatMessage: (String) -> Unit = { targetMessageId ->
+        val targetIndex = chatMessageIndex(chatMessageIds, targetMessageId)
+        if (targetIndex < 0) {
+            Toast.makeText(context, context.getString(R.string.chat_reply_target_not_loaded), Toast.LENGTH_SHORT).show()
+        } else {
+            highlightedMessageId = targetMessageId
+            chatScrollScope.launch {
+                chatListState.animateScrollToItem(targetIndex)
+                kotlinx.coroutines.delay(2500)
+                if (highlightedMessageId == targetMessageId) highlightedMessageId = null
+            }
+        }
+    }
+
+    LaunchedEffect(activeChatGroupId) {
+        pinnedBannerIndex = 0
+        activeChatGroupId?.let { groupId ->
+            viewModel.refreshGroupMessagePins(groupId)
+            viewModel.loadGroupMembers(groupId)
+        }
+    }
+    DisposableEffect(activeChatGroupId, lifecycleOwner) {
+        val typingGroupId = activeChatGroupId
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                typingGroupId?.let(viewModel::stopGroupChatTyping)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            typingGroupId?.let(viewModel::stopGroupChatTyping)
+        }
+    }
+    LaunchedEffect(activeChatGroupId, currentUser?.id) {
+        val targetGroupId = activeChatGroupId
+        val targetUserId = currentUser?.id.orEmpty()
+        val targetScopeKey = chatDraftScopeKey(targetUserId, targetGroupId)
+        loadedChatDraftScopeKey = null
+        chatInputText = ""
+        replyingToMessage = null
+        showMarkdownPreview = false
+        if (targetGroupId != null && targetScopeKey != null) {
+            viewModel.loadGroupChatDraft(targetGroupId, targetUserId) { draft ->
+                if (activeChatGroup?.id == targetGroupId && currentUser?.id == targetUserId) {
+                    chatInputText = draft
+                    loadedChatDraftScopeKey = targetScopeKey
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(activeChatGroupId, currentUser?.id, chatInputText, loadedChatDraftScopeKey) {
+        val targetGroupId = activeChatGroupId ?: return@LaunchedEffect
+        val targetUserId = currentUser?.id.orEmpty()
+        val targetScopeKey = chatDraftScopeKey(targetUserId, targetGroupId)
+            ?: return@LaunchedEffect
+        if (loadedChatDraftScopeKey != targetScopeKey) return@LaunchedEffect
+        kotlinx.coroutines.delay(400)
+        if (activeChatGroup?.id == targetGroupId &&
+            currentUser?.id == targetUserId &&
+            loadedChatDraftScopeKey == targetScopeKey
+        ) {
+            viewModel.saveGroupChatDraft(targetGroupId, targetUserId, chatInputText)
+        }
+    }
+
+    LaunchedEffect(showGroupInformation) {
+        if (showGroupInformation) {
+            viewModel.loadChatReadReceiptsPreference { enabled ->
+                chatReadReceiptsEnabled = enabled
+            }
+        }
+    }
 
     // Scroll to a message reached through Search without letting initial auto-follow override it.
     LaunchedEffect(pendingMessageId, visibleChatMessages) {
@@ -238,6 +435,9 @@ fun GroupsScreen(
     // Connect WebSocket when inside chat, disconnect cleanly when activeChatGroup becomes null
     LaunchedEffect(activeChatGroup?.id) {
         val g = activeChatGroup
+        replyingToMessage = null
+        showMarkdownPreview = false
+        chatInputText = ""
         if (g != null) {
             viewModel.connectGroupChat(g.id)
         } else {
@@ -251,6 +451,14 @@ fun GroupsScreen(
             viewModel.disconnectGroupChat()
             viewModel.clearPendingDeepLink()
         }
+    }
+
+    if (showPrivateChats) {
+        PrivateChatScreen(
+            viewModel = viewModel,
+            onBack = { showPrivateChats = false }
+        )
+        return
     }
 
     if (activeChatGroup != null) {
@@ -270,6 +478,7 @@ fun GroupsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .imePadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 GlassCard(
@@ -308,6 +517,32 @@ fun GroupsScreen(
                                     color = TextSecondary
                                 )
                             }
+                            IconButton(
+                                onClick = {
+                                    activeChatGroup?.id?.let { groupId ->
+                                        groupChatSearchQuery = ""
+                                        groupChatSearchSenderId = null
+                                        groupChatSearchDays = null
+                                        showGroupChatSearch = true
+                                        viewModel.clearGroupChatSearch()
+                                        viewModel.loadGroupMembers(groupId)
+                                    }
+                                },
+                                modifier = Modifier.testTag("group_chat_search_open")
+                            ) {
+                                Icon(
+                                    Icons.Default.Search,
+                                    contentDescription = stringResource(R.string.group_chat_search),
+                                    tint = CyanAccent
+                                )
+                            }
+                            IconButton(onClick = { showGroupInformation = true }) {
+                                Icon(
+                                    Icons.Default.Info,
+                                    contentDescription = stringResource(R.string.chat_group_info),
+                                    tint = CyanAccent
+                                )
+                            }
                         }
 
                         when (chatStatus) {
@@ -332,6 +567,88 @@ fun GroupsScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
+                if (pinnedGroupMessages.isNotEmpty() && activeChatGroupId != null) {
+                    val selectedPinIndex = pinnedBannerIndex.coerceIn(0, pinnedGroupMessages.lastIndex)
+                    val selectedPin = pinnedGroupMessages[selectedPinIndex]
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("group_pinned_messages_banner")
+                            .clickable {
+                                viewModel.navigateToGroupChatMessage(activeChatGroupId, selectedPin.id)
+                            },
+                        colors = CardDefaults.cardColors(containerColor = CyanGlow.copy(alpha = 0.72f)),
+                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.36f)),
+                        shape = RoundedCornerShape(13.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 11.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.PushPin,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    stringResource(R.string.group_chat_pinned),
+                                    color = CyanAccent,
+                                    fontSize = tanweerTextSize(10f),
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    selectedPin.text.ifBlank {
+                                        selectedPin.attachmentFileName.orEmpty().ifBlank {
+                                            stringResource(R.string.group_chat_pinned_attachment)
+                                        }
+                                    },
+                                    color = TextPrimary,
+                                    fontSize = tanweerTextSize(11f),
+                                    maxLines = 1
+                                )
+                            }
+                            Text(
+                                stringResource(
+                                    R.string.group_chat_pinned_count,
+                                    selectedPinIndex + 1,
+                                    pinnedGroupMessages.size
+                                ),
+                                color = TextSecondary,
+                                fontSize = tanweerTextSize(10f),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (pinnedGroupMessages.size > 1) {
+                                TextButton(
+                                    onClick = {
+                                        pinnedBannerIndex = (selectedPinIndex - 1 + pinnedGroupMessages.size) % pinnedGroupMessages.size
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                                    modifier = Modifier.testTag("group_pinned_previous")
+                                ) {
+                                    Text("‹", color = CyanAccent, fontSize = tanweerTextSize(20f))
+                                }
+                                TextButton(
+                                    onClick = {
+                                        pinnedBannerIndex = (selectedPinIndex + 1) % pinnedGroupMessages.size
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                                    modifier = Modifier.testTag("group_pinned_next")
+                                ) {
+                                    Text("›", color = CyanAccent, fontSize = tanweerTextSize(20f))
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(7.dp))
+                }
                 if (!hasAuthoritativeSnapshot(scopedChatHistorySyncState)) {
                     SyncStatusBar(
                         syncState = scopedChatHistorySyncState,
@@ -375,6 +692,11 @@ fun GroupsScreen(
                                 user = currentUser,
                                 group = activeChatGroup
                             )
+                            val canEditMessage = GroupChatMessageEditPolicy.canEdit(
+                                message = msg,
+                                currentUserId = currentUser?.id,
+                                nowMillis = System.currentTimeMillis()
+                            )
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -398,11 +720,15 @@ fun GroupsScreen(
                                 }
                                 Box(
                                     modifier = Modifier.fillMaxWidth(),
-                                    contentAlignment = if (isMe) Alignment.CenterEnd else Alignment.CenterStart
+                                    contentAlignment = when {
+                                        msg.messageType == "SYSTEM" -> Alignment.Center
+                                        isMe -> Alignment.CenterEnd
+                                        else -> Alignment.CenterStart
+                                    }
                                 ) {
                                 Column(
                                     modifier = Modifier
-                                        .fillMaxWidth(0.82f)
+                                        .fillMaxWidth(if (msg.messageType == "SYSTEM") 0.9f else 0.82f)
                                         .clip(
                                             RoundedCornerShape(
                                                 topStart = 16.dp,
@@ -413,24 +739,26 @@ fun GroupsScreen(
                                         )
                                         .background(
                                             if (isHighlighted) WarmAmber.copy(alpha = 0.25f)
+                                            else if (msg.messageType == "SYSTEM") GlassSurface
                                             else if (isMe) CyanGlow
                                             else MidnightSurface
                                         )
                                         .border(
                                             if (isHighlighted) 2.dp else 1.dp,
                                             if (isHighlighted) WarmAmber
+                                            else if (msg.messageType == "SYSTEM") WarmAmber.copy(alpha = 0.3f)
                                             else if (isMe) CyanAccent.copy(alpha = 0.4f)
                                             else GlassBorderSubtle,
                                             RoundedCornerShape(16.dp)
                                         )
                                         .combinedClickable(
-                                            enabled = canDeleteMessage,
+                                            enabled = msg.messageType != "SYSTEM",
                                             onClick = {},
                                             onLongClick = { isMessageMenuExpanded = true }
                                         )
                                         .padding(10.dp)
                                 ) {
-                                    if (!isMe) {
+                                    if (!isMe && msg.messageType != "SYSTEM") {
                                         Text(
                                             text = "${msg.senderName} (${msg.senderGradeSection})",
                                             fontSize = tanweerTextSize(11f),
@@ -439,12 +767,49 @@ fun GroupsScreen(
                                         )
                                     }
 
-                                    Text(
-                                        text = msg.text,
-                                        fontSize = tanweerTextSize(13f),
-                                        color = TextPrimary,
-                                        modifier = Modifier.padding(top = 2.dp)
+                                    val repliedMessage = remember(visibleChatMessages, msg.replyToMessageId) {
+                                        visibleChatMessages.firstOrNull { it.id == msg.replyToMessageId }
+                                    }
+                                    if (repliedMessage != null) {
+                                        ChatReplyPreview(
+                                            message = repliedMessage,
+                                            onJump = jumpToChatMessage,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color.Black.copy(alpha = 0.16f))
+                                        )
+                                        Spacer(modifier = Modifier.height(5.dp))
+                                    }
+                                    ChatMessageContent(
+                                        message = msg,
+                                        bodyColor = TextPrimary,
+                                        bodyFontSize = tanweerTextSize(13f)
                                     )
+                                    if (msg.deletedAt == null && !msg.attachmentId.isNullOrBlank()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                                .background(Color.Black.copy(alpha = 0.12f))
+                                                .clickable { openGroupChatAttachment(msg) }
+                                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Default.AttachFile, contentDescription = null, tint = CyanAccent)
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(msg.attachmentFileName ?: stringResource(R.string.group_chat_attachment_file),
+                                                color = TextPrimary, fontSize = tanweerTextSize(11f), maxLines = 1,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f))
+                                            Text(stringResource(R.string.group_chat_attachment_download),
+                                                color = CyanAccent, fontSize = tanweerTextSize(10f))
+                                        }
+                                    }
+                                    if (msg.deletedAt == null) {
+                                        ChatReactionChips(
+                                            reactions = msg.reactions,
+                                            onReactionClick = { emoji -> viewModel.toggleGroupChatReaction(msg, emoji) {} }
+                                        )
+                                    }
 
                                     Row(
                                         modifier = Modifier
@@ -453,20 +818,21 @@ fun GroupsScreen(
                                         horizontalArrangement = Arrangement.End,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        if (msg.isPinned && msg.messageType == "USER" && msg.deletedAt == null) {
+                                            ChatPinnedLabel(isPinned = true, fontSize = tanweerTextSize(9f))
+                                            Spacer(Modifier.width(6.dp))
+                                        }
                                         Text(
                                             text = presentation.timeLabel,
                                             fontSize = tanweerTextSize(9f),
                                             color = TextMuted,
                                             modifier = Modifier.testTag("chat_message_time_${msg.id}")
                                         )
-                                        if (isMe) {
+                                        if (isMe && msg.messageType != "SYSTEM") {
                                             Spacer(modifier = Modifier.width(6.dp))
                                             when (msg.status) {
                                                 "SENDING" -> {
                                                     Text("⏳ جاري الإرسال...", fontSize = tanweerTextSize(9f), color = TextMuted)
-                                                }
-                                                "SENT" -> {
-                                                    Text("✓✓ تم الإرسال", fontSize = tanweerTextSize(9f), color = CyanAccent)
                                                 }
                                                 "FAILED" -> {
                                                     Row(
@@ -479,6 +845,28 @@ fun GroupsScreen(
                                                         Text("⚠️ فشل الإرسال (اضغط للإعادة)", fontSize = tanweerTextSize(9f), color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
                                                     }
                                                 }
+                                                else -> {
+                                                    val allDelivered = msg.recipientCount > 0 &&
+                                                        msg.deliveredCount >= msg.recipientCount
+                                                    val allEligibleRead = msg.readReceiptEligibleCount > 0 &&
+                                                        msg.readCount >= msg.readReceiptEligibleCount
+                                                    val tickColor = if (allEligibleRead) CyanAccent
+                                                        else if (allDelivered) TextSecondary else TextMuted
+                                                    val tickText = when {
+                                                        allEligibleRead -> "✓✓"
+                                                        allDelivered -> "✓✓"
+                                                        else -> "✓"
+                                                    }
+                                                    Text(tickText, fontSize = tanweerTextSize(10f), color = tickColor)
+                                                    if (msg.recipientCount > 1) {
+                                                        Spacer(Modifier.width(3.dp))
+                                                        Text(
+                                                            "${msg.deliveredCount}/${msg.recipientCount}",
+                                                            fontSize = tanweerTextSize(9f),
+                                                            color = TextMuted
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -488,21 +876,72 @@ fun GroupsScreen(
                                         onDismissRequest = { isMessageMenuExpanded = false }
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text(stringResource(com.magd.tanweer.R.string.chat_message_delete_action)) },
+                                            text = { Text(stringResource(R.string.chat_reply_action)) },
                                             leadingIcon = {
-                                                Icon(
-                                                    Icons.Default.Delete,
-                                                    contentDescription = null,
-                                                    tint = RubyRed
-                                                )
+                                                Icon(Icons.Default.Reply, contentDescription = null, tint = CyanAccent)
                                             },
                                             onClick = {
+                                                replyingToMessage = msg
+                                                showMarkdownPreview = false
                                                 isMessageMenuExpanded = false
-                                                if (canDeleteMessage && msg.status.equals("SENT", ignoreCase = true)) {
-                                                    pendingDeleteMessage = msg
-                                                }
                                             }
                                         )
+                                        if (activeChatCanPin && msg.messageType == "USER" && msg.deletedAt == null) {
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        stringResource(
+                                                            if (msg.isPinned) R.string.chat_message_unpin_action
+                                                            else R.string.chat_message_pin_action
+                                                        )
+                                                    )
+                                                },
+                                                leadingIcon = { Text("📌", fontSize = tanweerTextSize(16f)) },
+                                                onClick = {
+                                                    isMessageMenuExpanded = false
+                                                    viewModel.setGroupChatMessagePin(msg, !msg.isPinned) { result ->
+                                                        when (result) {
+                                                            GroupChatPinActionResult.SUCCESS -> Unit
+                                                            GroupChatPinActionResult.LIMIT_REACHED -> Toast.makeText(context, R.string.chat_pin_limit_reached, Toast.LENGTH_SHORT).show()
+                                                            GroupChatPinActionResult.FAILED -> Toast.makeText(context, R.string.chat_action_failed, Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.chat_reaction_action)) },
+                                            leadingIcon = { Text("👍", fontSize = tanweerTextSize(16f)) },
+                                            onClick = {
+                                                reactionPickerMessage = msg
+                                                isMessageMenuExpanded = false
+                                            }
+                                        )
+                                        if (canEditMessage) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.chat_edit_action)) },
+                                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = CyanAccent) },
+                                                onClick = {
+                                                    editingMessage = msg
+                                                    editMessageText = msg.text
+                                                    isMessageMenuExpanded = false
+                                                }
+                                            )
+                                        }
+                                        if (canDeleteMessage && msg.deletedAt == null) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.chat_message_delete_action)) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Default.Delete, contentDescription = null, tint = RubyRed)
+                                                },
+                                                onClick = {
+                                                    isMessageMenuExpanded = false
+                                                    if (msg.status in setOf("SENT", "SENT_TO_SERVER", "DELIVERED_TO_ALL", "READ_BY_ALL")) {
+                                                        pendingDeleteMessage = msg
+                                                    }
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -512,6 +951,144 @@ fun GroupsScreen(
                 }
 
                 if (activeChatGroupCanSend) {
+                    replyingToMessage?.let { target ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(GlassSurface)
+                                .border(1.dp, CyanAccent.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                                .padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.chat_replying_to) + " " + target.senderName,
+                                    color = CyanAccent,
+                                    fontSize = tanweerTextSize(10f),
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = target.text,
+                                    color = TextSecondary,
+                                    fontSize = tanweerTextSize(11f),
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(onClick = { replyingToMessage = null }) {
+                                Icon(Icons.Default.Close, contentDescription = null, tint = TextMuted)
+                            }
+                        }
+                    }
+                    if (pendingGroupAttachments.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Text(
+                                stringResource(R.string.group_chat_attachment_pending, pendingGroupAttachments.size),
+                                color = WarmAmber,
+                                fontSize = tanweerTextSize(10f)
+                            )
+                            TextButton(onClick = {
+                                val groupId = activeChatGroup?.id ?: return@TextButton
+                                viewModel.retryPendingGroupChatAttachments(groupId) { count ->
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.group_chat_attachment_retried, count),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }, enabled = groupChatAttachmentUploadProgress == null) {
+                                Text(stringResource(R.string.group_chat_attachment_retry), color = CyanAccent)
+                            }
+                        }
+                    }
+                    groupChatAttachmentUploadProgress?.let { progress ->
+                        Text(
+                            stringResource(R.string.group_chat_attachment_uploading, (progress * 100f).toInt()),
+                            color = CyanAccent,
+                            fontSize = tanweerTextSize(10f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = { showMarkdownPreview = !showMarkdownPreview }) {
+                            Icon(Icons.Default.Code, contentDescription = null, tint = CyanAccent)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                stringResource(if (showMarkdownPreview) R.string.chat_markdown_edit else R.string.chat_markdown_preview),
+                                color = CyanAccent,
+                                fontSize = tanweerTextSize(11f)
+                            )
+                        }
+                    }
+                    if (mentionSuggestions.isNotEmpty() && mentionTokenStart >= 0) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                            color = GlassSurface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.28f))
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Text(stringResource(R.string.group_chat_mention_hint), color = CyanAccent, fontSize = tanweerTextSize(10f), fontWeight = FontWeight.Bold)
+                                mentionSuggestions.forEach { member ->
+                                    TextButton(
+                                        onClick = {
+                                            val start = mentionTokenStart.coerceAtLeast(0)
+                                            if (selectedMentionIds.size >= 10 && member.userId !in selectedMentionIds) {
+                                                Toast.makeText(context, R.string.group_chat_mention_limit, Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                chatInputText = chatInputText.substring(0, start) + "@${member.fullName} "
+                                                selectedMentionIds = selectedMentionIds + member.userId
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("@${member.fullName}", color = TextPrimary, modifier = Modifier.fillMaxWidth())
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (showMarkdownPreview && chatInputText.isNotBlank()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                            color = GlassSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, GlassBorderSubtle)
+                        ) {
+                            ChatMarkdownText(
+                                text = chatInputText,
+                                color = TextPrimary,
+                                fontSize = tanweerTextSize(13f),
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                    if (visibleTypingUsers.isNotEmpty()) {
+                        val typingText = if (visibleTypingUsers.size == 1) {
+                            stringResource(R.string.group_chat_typing_single, visibleTypingUsers.first().fullName)
+                        } else {
+                            stringResource(
+                                R.string.group_chat_typing_multiple,
+                                visibleTypingUsers.first().fullName,
+                                visibleTypingUsers.size - 1
+                            )
+                        }
+                        Text(
+                            text = typingText,
+                            color = CyanAccent,
+                            fontSize = tanweerTextSize(11f),
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, bottom = 2.dp)
+                        )
+                    }
                     // Server enforces this same permission on REST and WebSocket.
                     Row(
                         modifier = Modifier
@@ -520,12 +1097,26 @@ fun GroupsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        IconButton(
+                            onClick = { groupAttachmentPicker.launch(arrayOf("image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf")) },
+                            enabled = groupChatAttachmentUploadProgress == null &&
+                                loadedChatDraftScopeKey == chatDraftScopeKey(currentUser?.id, activeChatGroupId)
+                        ) {
+                            Icon(Icons.Default.AttachFile, contentDescription = stringResource(R.string.group_chat_attachment_choose), tint = CyanAccent)
+                        }
                         GlassTextField(
                             value = chatInputText,
-                            onValueChange = { chatInputText = it },
+                            onValueChange = { value ->
+                                chatInputText = value
+                                activeChatGroupId?.let { viewModel.updateGroupChatTyping(it, value.isNotBlank()) }
+                            },
                             label = "",
                             placeholder = "اكتب رسالة نقاش للمجموعة...",
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            singleLine = false,
+                            minLines = 1,
+                            maxLines = 5,
+                            enabled = loadedChatDraftScopeKey == chatDraftScopeKey(currentUser?.id, activeChatGroupId)
                         )
                         IconButton(
                             onClick = {
@@ -534,17 +1125,34 @@ fun GroupsScreen(
                                 if (text.isNotBlank() && gId != null && !isSendingChat) {
                                     isSendingChat = true
                                     val sentText = text
+                                    val replyTargetId = replyingToMessage?.id
+                                    val mentionedIds = activeGroupSearchMembers
+                                        .filter { it.userId in selectedMentionIds && sentText.contains("@${it.fullName}") }
+                                        .map { it.userId }
+                                    viewModel.stopGroupChatTyping(gId)
                                     chatInputText = ""
-                                    viewModel.sendChatMessage(sentText, targetGroupId = gId) { success ->
-                                        isSendingChat = false
-                                        if (!success) {
-                                            chatInputText = sentText
-                                            android.widget.Toast.makeText(context, "تعذر إرسال الرسالة، تم استعادة النص في حقل الكتابة", android.widget.Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
+                                    viewModel.sendChatMessage(
+                                        sentText,
+                                        targetGroupId = gId,
+                                        onComplete = { success ->
+                                            isSendingChat = false
+                                            if (success) {
+                                                replyingToMessage = null
+                                                selectedMentionIds = emptySet()
+                                                showMarkdownPreview = false
+                                            } else {
+                                                chatInputText = sentText
+                                                android.widget.Toast.makeText(context, context.getString(R.string.chat_send_failure_draft_restored), android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        replyToMessageId = replyTargetId,
+                                        mentionUserIds = mentionedIds
+                                    )
                                 }
                             },
-                            enabled = !isSendingChat && chatInputText.isNotBlank(),
+                            enabled = !isSendingChat &&
+                                loadedChatDraftScopeKey == chatDraftScopeKey(currentUser?.id, activeChatGroupId) &&
+                                chatInputText.isNotBlank(),
                             modifier = Modifier
                                 .size(46.dp)
                                 .clip(CircleShape)
@@ -612,63 +1220,454 @@ fun GroupsScreen(
             }
         }
         pendingDeleteMessage?.let { message ->
-            AlertDialog(
-                onDismissRequest = {
-                    if (deletingMessageId != message.id) pendingDeleteMessage = null
-                },
-                title = {
-                    Text(stringResource(com.magd.tanweer.R.string.chat_message_delete_title))
-                },
-                text = {
-                    Text(stringResource(com.magd.tanweer.R.string.chat_message_delete_message))
-                },
-                confirmButton = {
-                    TextButton(
-                        enabled = deletingMessageId != message.id,
-                        onClick = {
-                            if (deletingMessageId == null) {
-                                deletingMessageId = message.id
-                                viewModel.deleteGroupChatMessage(message) { success ->
-                                    deletingMessageId = null
-                                    if (success) {
-                                        if (pendingDeleteMessage?.id == message.id) pendingDeleteMessage = null
-                                        Toast.makeText(
-                                            context,
-                                            context.getString(com.magd.tanweer.R.string.chat_message_delete_success),
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    } else {
-                                        Toast.makeText(
-                                            context,
-                                            context.getString(com.magd.tanweer.R.string.chat_message_delete_failed),
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    }
-                                }
+            ChatDeleteMessageDialog(
+                isDeleting = deletingMessageId == message.id,
+                onDismiss = { pendingDeleteMessage = null },
+                onConfirm = {
+                    if (deletingMessageId == null) {
+                        deletingMessageId = message.id
+                        viewModel.deleteGroupChatMessage(message) { success ->
+                            deletingMessageId = null
+                            if (success) {
+                                if (pendingDeleteMessage?.id == message.id) pendingDeleteMessage = null
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.chat_message_delete_success),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.chat_message_delete_failed),
+                                    Toast.LENGTH_LONG
+                                ).show()
                             }
                         }
-                    ) {
-                        Text(
-                            stringResource(
-                                if (deletingMessageId == message.id)
-                                    com.magd.tanweer.R.string.chat_message_delete_in_progress
-                                else
-                                    com.magd.tanweer.R.string.chat_message_delete_confirm
-                            )
-                        )
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        enabled = deletingMessageId != message.id,
-                        onClick = { pendingDeleteMessage = null }
-                    ) {
-                        Text(stringResource(com.magd.tanweer.R.string.chat_message_delete_cancel))
                     }
                 }
             )
         }
 
+        reactionPickerMessage?.let { target ->
+            ChatReactionPickerDialog(
+                onDismiss = { reactionPickerMessage = null },
+                onSelect = { emoji ->
+                    viewModel.toggleGroupChatReaction(target, emoji) { success ->
+                        if (!success) Toast.makeText(context, R.string.chat_action_failed, Toast.LENGTH_SHORT).show()
+                    }
+                    reactionPickerMessage = null
+                }
+            )
+        }
+
+        editingMessage?.let { target ->
+            ChatEditMessageDialog(
+                originalText = target.text,
+                value = editMessageText,
+                onValueChange = { editMessageText = it },
+                onDismiss = { editingMessage = null },
+                onSave = { updatedText ->
+                    viewModel.editGroupChatMessage(target, updatedText) { success ->
+                        if (success) editingMessage = null
+                        else Toast.makeText(context, R.string.chat_action_failed, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+        }
+
+        editHistoryText?.let { history ->
+            AlertDialog(
+                onDismissRequest = { editHistoryText = null },
+                title = { Text(stringResource(R.string.chat_edit_history_title)) },
+                text = {
+                    Text(
+                        history,
+                        color = TextSecondary,
+                        fontSize = tanweerTextSize(11f),
+                        softWrap = true
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = { editHistoryText = null }) {
+                        Text(stringResource(R.string.chat_group_close))
+                    }
+                }
+            )
+        }
+        if (showGroupInformation) {
+            val group = activeChatGroup
+            if (group != null) {
+                AlertDialog(
+                    onDismissRequest = { showGroupInformation = false },
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(group.icon ?: "💬", fontSize = tanweerTextSize(22f))
+                            Spacer(Modifier.width(8.dp))
+                            Text(group.name, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            group.description?.takeIf { it.isNotBlank() }?.let {
+                                Text(it, color = TextSecondary)
+                            }
+                            Text(stringResource(R.string.chat_group_type) + ": " + group.type)
+                            Text(stringResource(R.string.chat_group_members, group.memberCount))
+                            Text(stringResource(R.string.chat_group_visibility) + ": " + group.visibility)
+                            Text(stringResource(R.string.chat_group_policy) + ": " + group.chatPolicy)
+                            Text(stringResource(R.string.chat_group_info) + ": " + group.role)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                stringResource(R.string.chat_read_receipts_title),
+                                color = CyanAccent,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = tanweerTextSize(12f)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    stringResource(R.string.chat_read_receipts_description),
+                                    color = TextSecondary,
+                                    fontSize = tanweerTextSize(10f),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                androidx.compose.material3.Switch(
+                                    checked = chatReadReceiptsEnabled,
+                                    enabled = !chatSettingsSaving,
+                                    onCheckedChange = { enabled ->
+                                        chatSettingsSaving = true
+                                        viewModel.updateChatReadReceiptsPreference(enabled) { success ->
+                                            chatSettingsSaving = false
+                                            if (success) chatReadReceiptsEnabled = enabled
+                                            else Toast.makeText(context, R.string.chat_action_failed, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                showGroupInformation = false
+                                managingGroup = group
+                                viewModel.loadGroupMembers(group.id)
+                            }
+                        ) {
+                            Text(stringResource(R.string.group_info_members_button))
+                        }
+                    },
+                    confirmButton = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (userRole == Role.ADMIN || currentUser?.role == "SYSTEM_OWNER") {
+                                TextButton(
+                                    onClick = {
+                                        groupMetadataName = group.name
+                                        groupMetadataDescription = group.description.orEmpty()
+                                        groupMetadataIcon = group.icon.orEmpty()
+                                        editingMetadataGroup = group
+                                        showGroupInformation = false
+                                    }
+                                ) {
+                                    Text(stringResource(R.string.group_info_edit_button), color = CyanAccent)
+                                }
+                            }
+                            TextButton(onClick = { showGroupInformation = false }) {
+                                Text(stringResource(R.string.chat_group_close))
+                            }
+                        }
+                    }
+                )
+            }
+        }
+
+        if (showGroupChatSearch) {
+            val targetGroupId = activeChatGroup?.id.orEmpty()
+            val selectedSenderName = activeGroupSearchMembers.firstOrNull {
+                it.userId == groupChatSearchSenderId
+            }?.fullName ?: stringResource(R.string.group_chat_search_sender_all)
+            AlertDialog(
+                onDismissRequest = {
+                    showGroupChatSearch = false
+                    viewModel.clearGroupChatSearch()
+                },
+                title = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = null, tint = CyanAccent)
+                        Text(stringResource(R.string.group_chat_search), color = TextPrimary, fontWeight = FontWeight.Bold)
+                    }
+                },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = groupChatSearchQuery,
+                            onValueChange = { groupChatSearchQuery = it.take(80) },
+                            modifier = Modifier.fillMaxWidth().testTag("group_chat_search_query"),
+                            singleLine = true,
+                            placeholder = { Text(stringResource(R.string.group_chat_search_hint)) },
+                            leadingIcon = {
+                                Icon(Icons.Default.Search, contentDescription = null, tint = CyanAccent)
+                            },
+                            trailingIcon = {
+                                if (groupChatSearchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { groupChatSearchQuery = "" }) {
+                                        Icon(Icons.Default.Close, contentDescription = null, tint = TextSecondary)
+                                    }
+                                }
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = CyanAccent,
+                                unfocusedBorderColor = GlassBorderSubtle,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary,
+                                cursorColor = CyanAccent
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        Box {
+                            OutlinedButton(
+                                onClick = { showGroupChatSearchSenderMenu = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, GlassBorderSubtle),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Default.Person, contentDescription = null, tint = CyanAccent)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    selectedSenderName,
+                                    modifier = Modifier.weight(1f),
+                                    textAlign = TextAlign.Start,
+                                    color = TextPrimary,
+                                    maxLines = 1
+                                )
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = TextSecondary)
+                            }
+                            DropdownMenu(
+                                expanded = showGroupChatSearchSenderMenu,
+                                onDismissRequest = { showGroupChatSearchSenderMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.group_chat_search_sender_all)) },
+                                    onClick = {
+                                        groupChatSearchSenderId = null
+                                        showGroupChatSearchSenderMenu = false
+                                    }
+                                )
+                                activeGroupSearchMembers.forEach { member ->
+                                    DropdownMenuItem(
+                                        text = { Text(member.fullName, maxLines = 1) },
+                                        onClick = {
+                                            groupChatSearchSenderId = member.userId
+                                            showGroupChatSearchSenderMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            stringResource(R.string.group_chat_search_date),
+                            color = TextSecondary,
+                            fontSize = tanweerTextSize(11f)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = groupChatSearchDays == null,
+                                onClick = { groupChatSearchDays = null },
+                                label = { Text(stringResource(R.string.group_chat_search_all_time)) }
+                            )
+                            FilterChip(
+                                selected = groupChatSearchDays == 7,
+                                onClick = { groupChatSearchDays = 7 },
+                                label = { Text(stringResource(R.string.group_chat_search_7_days)) }
+                            )
+                            FilterChip(
+                                selected = groupChatSearchDays == 30,
+                                onClick = { groupChatSearchDays = 30 },
+                                label = { Text(stringResource(R.string.group_chat_search_30_days)) }
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                val from = groupChatSearchDays?.let { days ->
+                                    System.currentTimeMillis() - days.toLong() * 24L * 60L * 60L * 1000L
+                                }
+                                viewModel.searchGroupChatMessages(
+                                    groupId = targetGroupId,
+                                    query = groupChatSearchQuery,
+                                    senderId = groupChatSearchSenderId,
+                                    fromTimestamp = from
+                                )
+                            },
+                            enabled = targetGroupId.isNotBlank() &&
+                                groupChatSearchQuery.trim().length >= 2 &&
+                                !groupChatSearchState.isLoading,
+                            modifier = Modifier.fillMaxWidth().testTag("group_chat_search_submit"),
+                            colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            if (groupChatSearchState.isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(17.dp),
+                                    color = TextOnAccent,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(stringResource(R.string.group_chat_search_action), color = TextOnAccent)
+                        }
+
+                        if (groupChatSearchState.error != null) {
+                            Text(
+                                groupChatSearchState.error.orEmpty(),
+                                color = RubyRed,
+                                fontSize = tanweerTextSize(11f)
+                            )
+                        }
+                        if (groupChatSearchState.cachedOnly) {
+                            Text(
+                                stringResource(R.string.group_chat_search_local_notice),
+                                color = WarmAmber,
+                                fontSize = tanweerTextSize(10f)
+                            )
+                        }
+                        if (!groupChatSearchState.isLoading &&
+                            groupChatSearchState.query.isNotBlank() &&
+                            groupChatSearchState.messages.isEmpty() &&
+                            groupChatSearchState.error == null
+                        ) {
+                            Text(
+                                stringResource(R.string.group_chat_search_no_results),
+                                color = TextSecondary,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                        if (groupChatSearchState.messages.isNotEmpty()) {
+                            Text(
+                                stringResource(
+                                    R.string.group_chat_search_result_count,
+                                    groupChatSearchState.messages.size
+                                ),
+                                color = CyanAccent,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = tanweerTextSize(11f)
+                            )
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                items(
+                                    groupChatSearchState.messages,
+                                    key = { "group-search-" + it.id }
+                                ) { result ->
+                                    Card(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                showGroupChatSearch = false
+                                                viewModel.navigateToGroupChatMessage(targetGroupId, result.id)
+                                            }
+                                            .testTag("group_chat_search_result_" + result.id),
+                                        colors = CardDefaults.cardColors(containerColor = MidnightBackground),
+                                        border = BorderStroke(1.dp, GlassBorderSubtle),
+                                        shape = RoundedCornerShape(11.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    result.senderName,
+                                                    color = CyanAccent,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = tanweerTextSize(11f),
+                                                    modifier = Modifier.weight(1f),
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    android.text.format.DateFormat.getMediumDateFormat(context)
+                                                        .format(java.util.Date(result.timestamp)),
+                                                    color = TextMuted,
+                                                    fontSize = tanweerTextSize(9f)
+                                                )
+                                            }
+                                            val preview = result.text.ifBlank {
+                                                result.attachmentFileName.orEmpty()
+                                            }
+                                            Text(
+                                                preview.ifBlank { stringResource(R.string.group_chat_search_attachment_match) },
+                                                color = TextPrimary,
+                                                fontSize = tanweerTextSize(12f),
+                                                maxLines = 3
+                                            )
+                                            result.attachmentFileName?.takeIf { it.isNotBlank() }?.let { name ->
+                                                Text(
+                                                    name,
+                                                    color = TextSecondary,
+                                                    fontSize = tanweerTextSize(10f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (groupChatSearchState.nextCursor != null && !groupChatSearchState.cachedOnly) {
+                                    item(key = "group-chat-search-more") {
+                                        OutlinedButton(
+                                            onClick = viewModel::loadMoreGroupChatSearchMessages,
+                                            enabled = !groupChatSearchState.isLoadingMore,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(9.dp)
+                                        ) {
+                                            if (groupChatSearchState.isLoadingMore) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(15.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = CyanAccent
+                                                )
+                                                Spacer(Modifier.width(7.dp))
+                                            }
+                                            Text(stringResource(R.string.group_chat_search_load_more))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showGroupChatSearch = false
+                        viewModel.clearGroupChatSearch()
+                    }) {
+                        Text(stringResource(R.string.chat_group_close), color = CyanAccent)
+                    }
+                },
+                containerColor = MidnightSurface,
+                shape = RoundedCornerShape(18.dp)
+            )
+        }
         return
     }
 
@@ -700,6 +1699,40 @@ fun GroupsScreen(
                     fontSize = tanweerTextSize(12f),
                     color = TextSecondary
                 )
+            }
+
+            // Separate private one-to-one inbox (not a group chat).
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showPrivateChats = true },
+                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MidnightSurface),
+                    border = BorderStroke(1.dp, GlassBorderSubtle),
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("??", fontSize = 22.sp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                stringResource(R.string.private_chat_title),
+                                color = CyanAccent,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = tanweerTextSize(14f)
+                            )
+                            Text(
+                                stringResource(R.string.private_chat_subtitle),
+                                color = TextSecondary,
+                                fontSize = tanweerTextSize(10f)
+                            )
+                        }
+                        Text("?", color = CyanAccent, fontSize = 24.sp)
+                    }
+                }
             }
 
             // Tabs Selector
@@ -1430,12 +2463,105 @@ fun GroupsScreen(
             )
         }
 
+        editingMetadataGroup?.let { group ->
+            AlertDialog(
+                onDismissRequest = { if (!isSavingGroupMetadata) editingMetadataGroup = null },
+                title = { Text(stringResource(R.string.group_info_update_title), color = TextPrimary) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = groupMetadataName,
+                            onValueChange = { value ->
+                                if (value.codePointCount(0, value.length) <= 60) groupMetadataName = value
+                            },
+                            label = { Text(stringResource(R.string.group_info_name)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = groupMetadataDescription,
+                            onValueChange = { value ->
+                                if (value.codePointCount(0, value.length) <= 300) groupMetadataDescription = value
+                            },
+                            label = { Text(stringResource(R.string.group_info_description)) },
+                            minLines = 2,
+                            maxLines = 4,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = groupMetadataIcon,
+                            onValueChange = { value ->
+                                if (value.codePointCount(0, value.length) <= 8) groupMetadataIcon = value
+                            },
+                            label = { Text(stringResource(R.string.group_info_icon)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            stringResource(R.string.group_info_invalid),
+                            color = TextMuted,
+                            fontSize = tanweerTextSize(10f)
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !isSavingGroupMetadata &&
+                            groupMetadataName.trim().codePointCount(0, groupMetadataName.trim().length) in 2..60 &&
+                            groupMetadataDescription.codePointCount(0, groupMetadataDescription.length) <= 300 &&
+                            groupMetadataIcon.codePointCount(0, groupMetadataIcon.length) <= 8,
+                        onClick = {
+                            isSavingGroupMetadata = true
+                            viewModel.updateGroupMetadata(
+                                groupId = group.id,
+                                name = groupMetadataName,
+                                description = groupMetadataDescription,
+                                icon = groupMetadataIcon
+                            ) { success, message ->
+                                isSavingGroupMetadata = false
+                                if (success) {
+                                    activeChatGroup = group.copy(
+                                        name = groupMetadataName.trim(),
+                                        description = groupMetadataDescription.trim(),
+                                        icon = groupMetadataIcon.trim()
+                                    )
+                                    editingMetadataGroup = null
+                                    Toast.makeText(context, R.string.group_info_saved, Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        message.ifBlank { context.getString(R.string.group_info_save_failed) },
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                    ) {
+                        if (isSavingGroupMetadata) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text(stringResource(R.string.group_info_save), color = CyanAccent)
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isSavingGroupMetadata,
+                        onClick = { editingMetadataGroup = null }
+                    ) {
+                        Text(stringResource(R.string.chat_group_close))
+                    }
+                }
+            )
+        }
+
         // Group Members Management Dialog
         managingGroup?.let { grp ->
             GroupMembersManagementDialog(
                 group = grp,
-                membersResponse = groupMembersState,
-                isLoading = isGroupMembersLoading,
+                membersResponse = groupMembersState.takeIf { groupMembersSnapshotGroupId == grp.id },
+                isLoading = isGroupMembersLoading || groupMembersSnapshotGroupId != grp.id,
+                viewOnly = !canManageGroupMembers(grp),
                 errorMessage = groupMembersError,
                 onRetry = { viewModel.loadGroupMembers(grp.id) },
                 onDismiss = { managingGroup = null },
@@ -1478,10 +2604,11 @@ fun GroupMembersManagementDialog(
     onUpdateRole: (userId: String, newRole: String) -> Unit,
     onRemove: (userId: String, isBan: Boolean) -> Unit,
     onApproveJoin: (userId: String) -> Unit,
-    onRejectJoin: (userId: String) -> Unit = {}
+    onRejectJoin: (userId: String) -> Unit = {},
+    viewOnly: Boolean = false
 ) {
     val members = membersResponse?.members.orEmpty()
-    val canManage = membersResponse?.canManageMembers == true
+    val canManage = membersResponse?.canManageMembers == true && !viewOnly
     val pendingMembers = members.filter { it.status == "PENDING" }
     val activeMembers = members.filter { it.status == "ACTIVE" }
     val bannedMembers = members.filter { it.status == "BANNED" }
@@ -1496,13 +2623,21 @@ fun GroupMembersManagementDialog(
                 Text(group.icon ?: "👥", fontSize = tanweerTextSize(22f))
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "إدارة أعضاء ${group.name}",
+                        text = stringResource(
+                            if (canManage) R.string.group_members_manage_title else R.string.group_members_view_title,
+                            group.name
+                        ),
                         color = CyanAccent,
                         fontWeight = FontWeight.Bold,
                         fontSize = tanweerTextSize(17f)
                     )
                     Text(
-                        text = "${activeMembers.size} عضو معتمد • ${pendingMembers.size} طلب معلق",
+                        text = if (canManage) {
+                            stringResource(R.string.group_members_active_count, activeMembers.size) + " | " +
+                                stringResource(R.string.group_members_pending_count, pendingMembers.size)
+                        } else {
+                            stringResource(R.string.group_members_active_count, activeMembers.size)
+                        },
                         color = TextSecondary,
                         fontSize = tanweerTextSize(11f)
                     )
@@ -1792,7 +2927,7 @@ fun GroupMembersManagementDialog(
                             }
                         }
 
-                        if (bannedMembers.isNotEmpty()) {
+                        if (canManage && bannedMembers.isNotEmpty()) {
                             item(key = "banned-members-heading") {
                                 Text(
                                     "الحسابات المحظورة (${bannedMembers.size})",

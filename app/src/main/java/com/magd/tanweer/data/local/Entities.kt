@@ -200,6 +200,13 @@ data class BookEntity(
     val subjectIcon: String
 )
 
+@Entity(tableName = "chat_drafts", primaryKeys = ["userId", "groupId"])
+data class ChatDraftEntity(
+    val userId: String,
+    val groupId: String,
+    val text: String,
+    val updatedAt: Long
+)
 @Entity(tableName = "cached_chat_messages")
 data class ChatMessageEntity(
     @PrimaryKey val id: String,
@@ -209,7 +216,24 @@ data class ChatMessageEntity(
     val senderGradeSection: String,
     val text: String,
     val timestamp: Long,
-    val status: String = "SENT" // "SENDING", "SENT", "FAILED"
+    val status: String = "SENT_TO_SERVER", // "SENDING", "SENT", "FAILED"
+    val replyToMessageId: String? = null,
+    val messageType: String = "USER",
+    val systemEventType: String? = null,
+    val systemEventPayload: String? = null,
+    val editedAt: Long? = null,
+    val deletedAt: Long? = null,
+    val recipientCount: Int? = null,
+    val deliveredCount: Int? = null,
+    val readCount: Int? = null,
+    val readReceiptEligibleCount: Int? = null,
+    val reactionsJson: String? = null,
+    val isPinned: Boolean = false,
+    val pinnedAt: Long? = null,
+    val attachmentId: String? = null,
+    val attachmentFileName: String? = null,
+    val attachmentMimeType: String? = null,
+    val attachmentFileSize: Long? = null
 )
 
 @Entity(tableName = "book_reading_state")

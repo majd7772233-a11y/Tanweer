@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+﻿import { describe, expect, it } from 'vitest';
 import { Env, UserContext } from '../src/env';
 import {
   getGroupChatSendPermission,
@@ -9,7 +9,7 @@ import {
 
 class GroupChatPolicyDb {
   messages: Array<{ sql: string; params: unknown[] }> = [];
-  persistedRows: Array<{ id: string; group_id: string; sender_id: string; text: string; timestamp: number }> = [];
+  persistedRows: Array<{ id: string; group_id: string; sender_id: string; text: string; timestamp: number; deleted_at?: number | null }> = [];
   constructor(
     readonly chatPolicy: string,
     readonly memberRole: string,
@@ -17,6 +17,21 @@ class GroupChatPolicyDb {
     readonly memberActive: boolean = true
   ) {}
 
+  async batch(statements: Array<{ run(): Promise<{ success: boolean; meta?: { changes?: number } }> }>) {
+    const originalRows = this.persistedRows.map(row => ({ ...row }));
+    const originalMessages = [...this.messages];
+    try {
+      const results = [];
+      for (const statement of statements) {
+        results.push(await statement.run());
+      }
+      return results;
+    } catch (error) {
+      this.persistedRows = originalRows;
+      this.messages = originalMessages;
+      throw error;
+    }
+  }
   prepare(sql: string) {
     const db = this;
     let params: unknown[] = [];
@@ -46,11 +61,11 @@ class GroupChatPolicyDb {
           if (!db.memberActive) return null;
           return { role: db.memberRole } as T;
         }
-        if (normalized.includes("SELECT sender_id FROM chat_messages")) {
+        if (normalized.includes("SELECT sender_id, deleted_at FROM chat_messages WHERE id = ? AND group_id = ?")) {
           const row = db.persistedRows.find(
             item => item.id === params[0] && item.group_id === params[1]
           );
-          return row ? ({ sender_id: row.sender_id } as T) : null;
+          return row ? ({ sender_id: row.sender_id, deleted_at: row.deleted_at ?? null } as T) : null;
         }
         return null;
       },
@@ -73,13 +88,14 @@ class GroupChatPolicyDb {
           db.messages.push({ sql: normalized, params });
           return { success: true, meta: { changes: 1 } };
         }
-        if (normalized.includes("DELETE FROM chat_messages")) {
-          const before = db.persistedRows.length;
-          db.persistedRows = db.persistedRows.filter(
-            row => !(row.id === params[0] && row.group_id === params[1])
+        if (normalized.includes("UPDATE chat_messages SET text = '', deleted_at = ?")) {
+          const row = db.persistedRows.find(
+            item => item.id === params[1] && item.group_id === params[2] && item.deleted_at == null
           );
-          db.messages = db.messages.filter(row => row.params[0] !== params[0]);
-          return { success: true, meta: { changes: before - db.persistedRows.length } };
+          if (!row) return { success: true, meta: { changes: 0 } };
+          row.text = '';
+          row.deleted_at = Number(params[0]);
+          return { success: true, meta: { changes: 1 } };
         }
         return { success: true, meta: { changes: 0 } };
       },
@@ -163,7 +179,9 @@ describe('Group chat policy is enforced by server routes', () => {
     expect(body.success).toBe(true);
     expect(body.groupId).toBe('staff_official');
     expect(body.messageId).toBe('message-1');
-    expect(db.persistedRows).toHaveLength(0);
+    expect(db.persistedRows).toHaveLength(1);
+    expect(db.persistedRows[0].text).toBe('');
+    expect(db.persistedRows[0].deleted_at).toBeGreaterThan(0);
   });
 
   it('blocks a student from deleting another member message', async () => {
@@ -180,6 +198,8 @@ describe('Group chat policy is enforced by server routes', () => {
     expect(response.status).toBe(403);
     expect((await response.json() as any).error.code).toBe('FORBIDDEN');
     expect(db.persistedRows).toHaveLength(1);
+    expect(db.persistedRows[0].text).toBe('رسالة عضو آخر');
+    expect(db.persistedRows[0].deleted_at ?? null).toBeNull();
   });
 
   it('allows an active group moderator to delete another member message', async () => {
@@ -196,7 +216,8 @@ describe('Group chat policy is enforced by server routes', () => {
     const body = await response.json() as any;
     expect(response.status).toBe(200);
     expect(body.messageId).toBe('message-1');
-    expect(db.persistedRows).toHaveLength(0);
+    expect(db.persistedRows).toHaveLength(1);
+    expect(db.persistedRows[0].deleted_at).toBeGreaterThan(0);
   });
 
   it('does not acknowledge deletion when the target message is missing', async () => {

@@ -229,7 +229,17 @@ fun NotificationsScreen(viewModel: TanweerViewModel) {
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
-                        }
+                        },
+                        onOpenPrivateConversation = notification.relatedId
+                            ?.takeIf { notification.type == "PRIVATE_MESSAGE" && it.isNotBlank() }
+                            ?.let { conversationId -> { viewModel.openPrivateChatFromNotification(conversationId) } },
+                        onOpenGroupChatMessage = notification.relatedId
+                            ?.takeIf { notification.type == "GROUP_CHAT_MENTION" && it.isNotBlank() }
+                            ?.let { messageId ->
+                                notification.groupId?.takeIf { it.isNotBlank() }?.let { groupId ->
+                                    { viewModel.markMyNotificationRead(notification.id) { _, _ -> }; viewModel.navigateToGroupChatMessage(groupId, messageId) }
+                                }
+                            }
                     )
                 }
             }
@@ -267,7 +277,9 @@ private fun NotificationInboxCard(
     archived: Boolean,
     onMarkRead: () -> Unit,
     onArchive: () -> Unit,
-    onRestore: () -> Unit
+    onRestore: () -> Unit,
+    onOpenPrivateConversation: (() -> Unit)?,
+    onOpenGroupChatMessage: (() -> Unit)?
 ) {
     val isRead = notification.readAt != null
     val dateLabel = remember(notification.createdAt) {
@@ -275,7 +287,14 @@ private fun NotificationInboxCard(
             SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault()).format(Date(notification.createdAt))
         } else ""
     }
+    val notificationTitle = if (notification.type == "PRIVATE_MESSAGE") {
+        stringResource(R.string.private_chats_notification_title)
+    } else notification.title
+    val notificationBody = if (notification.type == "PRIVATE_MESSAGE") {
+        stringResource(R.string.private_chats_notification_body)
+    } else notification.body
     val accent = when (notification.type) {
+        "PRIVATE_MESSAGE" -> CyanAccent
         "GROUP_JOIN_REQUEST" -> WarmAmber
         "GROUP_JOIN_ACCEPTED" -> EmeraldGreen
         "GROUP_JOIN_REJECTED" -> RubyRed
@@ -308,7 +327,7 @@ private fun NotificationInboxCard(
                             .background(if (isRead) TextMuted else accent)
                     )
                     Text(
-                        notification.title,
+                        notificationTitle,
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = tanweerTextSize(13f)
@@ -321,7 +340,7 @@ private fun NotificationInboxCard(
                 )
             }
             Text(
-                notification.body,
+                notificationBody,
                 color = TextSecondary,
                 fontSize = tanweerTextSize(12f),
                 lineHeight = tanweerLineHeight(17f)
@@ -333,6 +352,22 @@ private fun NotificationInboxCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
+                if (onOpenPrivateConversation != null) {
+                    GlassOutlinedButton(
+                        text = stringResource(R.string.private_chats_notification_open),
+                        onClick = onOpenPrivateConversation,
+                        modifier = Modifier.height(36.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                if (onOpenGroupChatMessage != null) {
+                    GlassOutlinedButton(
+                        text = stringResource(R.string.group_chat_mention_open),
+                        onClick = onOpenGroupChatMessage,
+                        modifier = Modifier.height(36.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
                 if (archived) {
                     GlassOutlinedButton(
                         text = stringResource(R.string.notifications_restore_action),

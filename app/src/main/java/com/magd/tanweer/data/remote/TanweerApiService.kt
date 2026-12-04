@@ -12,6 +12,7 @@ import okhttp3.Interceptor
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody
+import okhttp3.ResponseBody
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Response
 import retrofit2.Retrofit
@@ -275,7 +276,74 @@ data class AddCommentRequest(
 @JsonClass(generateAdapter = true)
 data class PostMessageRequest(
     val id: String? = null,
-    val text: String
+    val text: String,
+    val replyToMessageId: String? = null,
+    val mentionUserIds: List<String> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class EditGroupMessageRequest(val text: String)
+
+@JsonClass(generateAdapter = true)
+data class SetChatReactionRequest(val emoji: String, val active: Boolean)
+
+@JsonClass(generateAdapter = true)
+data class UpdateChatSettingsRequest(
+    val readReceiptsEnabled: Boolean? = null,
+    val notificationsEnabled: Boolean? = null,
+    val quietHoursEnabled: Boolean? = null,
+    val quietHoursStartMinute: Int? = null,
+    val quietHoursEndMinute: Int? = null,
+    val timeZone: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ChatSettingsResponse(
+    val success: Boolean = false,
+    val settingsConfigured: Boolean = false,
+    val readReceiptsEnabled: Boolean = true,
+    val notificationsEnabled: Boolean = true,
+    val quietHoursEnabled: Boolean = false,
+    val quietHoursStartMinute: Int = 1320,
+    val quietHoursEndMinute: Int = 420,
+    val timeZone: String = "UTC",
+    val error: ApiError? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GroupMessageEditItem(
+    val id: String,
+    val previousText: String,
+    val updatedText: String,
+    val editedAt: Long,
+    val actorId: String,
+    val actorName: String
+)
+
+@JsonClass(generateAdapter = true)
+data class SetChatMessagePinRequest(val pinned: Boolean)
+
+@JsonClass(generateAdapter = true)
+data class SetChatMessagePinResponse(
+    val success: Boolean = false,
+    val isPinned: Boolean = false,
+    val unchanged: Boolean = false,
+    val pinnedAt: Long? = null,
+    val error: ApiError? = null
+)
+@JsonClass(generateAdapter = true)
+data class GroupMessagePinsResponse(
+    val success: Boolean = false,
+    val groupId: String = "",
+    val count: Int = 0,
+    val maxPins: Int = 5,
+    val pins: List<ChatMessageItem> = emptyList()
+)
+@JsonClass(generateAdapter = true)
+data class GroupMessageEditsResponse(
+    val success: Boolean = false,
+    val messageId: String = "",
+    val edits: List<GroupMessageEditItem> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
@@ -292,6 +360,27 @@ data class ChatMessagesResponse(
     val messages: List<ChatMessageItem> = emptyList()
 )
 
+@JsonClass(generateAdapter = true)
+data class GroupChatSearchCursor(
+    val beforeTimestamp: Long,
+    val beforeId: String
+)
+
+@JsonClass(generateAdapter = true)
+data class GroupChatSearchResponse(
+    val success: Boolean = false,
+    val groupId: String = "",
+    val query: String = "",
+    val results: List<ChatMessageItem> = emptyList(),
+    val nextCursor: GroupChatSearchCursor? = null
+)
+@JsonClass(generateAdapter = true)
+data class GroupChatAttachmentResponse(
+    val success: Boolean = false,
+    val duplicate: Boolean = false,
+    val message: ChatMessageItem? = null,
+    val error: ApiError? = null
+)
 /** HTTP acknowledgement returned after the Worker persists a group chat message. */
 @JsonClass(generateAdapter = true)
 data class PostGroupMessageResponse(
@@ -304,7 +393,7 @@ data class PostGroupMessageResponse(
             ack.id == expectedId &&
                 ack.groupId == expectedGroupId &&
                 ack.text == expectedText.trim() &&
-                ack.status.equals("SENT", ignoreCase = true)
+                ack.status in setOf("SENT", "SENT_TO_SERVER", "DELIVERED_TO_ALL", "READ_BY_ALL")
         } == true
 }
 
@@ -313,6 +402,7 @@ data class DeleteGroupMessageResponse(
     val success: Boolean = false,
     val groupId: String? = null,
     val messageId: String? = null,
+    val deletedAt: Long? = null,
     val message: String? = null,
     val error: ApiError? = null
 ) {
@@ -492,17 +582,162 @@ interface TanweerApiService {
     @GET("api/v1/groups/{id}/messages")
     suspend fun getGroupMessages(@Path("id") groupId: String): Response<ChatMessagesResponse>
 
+    @GET("api/v1/groups/{groupId}/messages/search")
+    suspend fun searchGroupChatMessages(
+        @Path("groupId") groupId: String,
+        @Query("q") query: String,
+        @Query("senderId") senderId: String? = null,
+        @Query("from") from: Long? = null,
+        @Query("to") to: Long? = null,
+        @Query("beforeTimestamp") beforeTimestamp: Long? = null,
+        @Query("beforeId") beforeId: String? = null,
+        @Query("limit") limit: Int = 25
+    ): Response<GroupChatSearchResponse>
     @POST("api/v1/groups/{id}/messages")
     suspend fun postGroupMessage(
         @Path("id") groupId: String,
         @Body req: PostMessageRequest
     ): Response<PostGroupMessageResponse>
 
+    @Multipart
+    @POST("api/v1/groups/{id}/attachments")
+    suspend fun uploadGroupChatAttachment(
+        @Path("id") groupId: String,
+        @Part file: MultipartBody.Part,
+        @Part("clientNonce") clientNonce: RequestBody
+    ): Response<GroupChatAttachmentResponse>
+
+    @GET("api/v1/groups/{groupId}/attachments/{attachmentId}")
+    suspend fun downloadGroupChatAttachment(
+        @Path("groupId") groupId: String,
+        @Path("attachmentId") attachmentId: String
+    ): Response<ResponseBody>
     @DELETE("api/v1/groups/{groupId}/messages/{messageId}")
     suspend fun deleteGroupMessage(
         @Path("groupId") groupId: String,
         @Path("messageId") messageId: String
     ): Response<DeleteGroupMessageResponse>
+    @PATCH("api/v1/groups/{groupId}/messages/{messageId}")
+    suspend fun editGroupMessage(
+        @Path("groupId") groupId: String,
+        @Path("messageId") messageId: String,
+        @Body request: EditGroupMessageRequest
+    ): Response<GenericResponse>
+
+    @POST("api/v1/groups/{groupId}/messages/{messageId}/reactions")
+    suspend fun toggleGroupMessageReaction(
+        @Path("groupId") groupId: String,
+        @Path("messageId") messageId: String,
+        @Body request: SetChatReactionRequest
+    ): Response<GenericResponse>
+
+    @GET("api/v1/groups/{groupId}/messages/pins")
+    suspend fun getGroupMessagePins(
+        @Path("groupId") groupId: String
+    ): Response<GroupMessagePinsResponse>
+    @POST("api/v1/groups/{groupId}/messages/{messageId}/pin")
+    suspend fun setGroupMessagePin(
+        @Path("groupId") groupId: String,
+        @Path("messageId") messageId: String,
+        @Body request: SetChatMessagePinRequest
+    ): Response<SetChatMessagePinResponse>
+    @GET("api/v1/groups/{groupId}/messages/{messageId}/edits")
+    suspend fun getGroupMessageEdits(
+        @Path("groupId") groupId: String,
+        @Path("messageId") messageId: String
+    ): Response<GroupMessageEditsResponse>
+
+    // Private one-to-one messaging is intentionally independent from group chat.
+    @GET("api/v1/chat/private/contacts")
+    suspend fun getPrivateChatContacts(): Response<PrivateChatContactsResponse>
+
+    @GET("api/v1/chat/private/search")
+    suspend fun searchPrivateMessages(
+        @Query("q") query: String,
+        @Query("conversationId") conversationId: String? = null
+    ): Response<PrivateChatSearchResponse>
+
+    @GET("api/v1/chat/private/conversations")
+    suspend fun getPrivateConversations(
+        @Query("archived") archived: Boolean = false
+    ): Response<PrivateConversationsResponse>
+
+    @POST("api/v1/chat/private/conversations")
+    suspend fun createPrivateConversation(
+        @Body request: CreatePrivateConversationRequest
+    ): Response<CreatePrivateConversationResponse>
+
+    @GET("api/v1/chat/private/conversations/{conversationId}/messages")
+    suspend fun getPrivateMessages(
+        @Path("conversationId") conversationId: String
+    ): Response<PrivateChatMessagesResponse>
+
+    @POST("api/v1/chat/private/conversations/{conversationId}/messages")
+    suspend fun sendPrivateMessage(
+        @Path("conversationId") conversationId: String,
+        @Body request: SendPrivateMessageRequest
+    ): Response<SendPrivateMessageResponse>
+
+    @Multipart
+    @POST("api/v1/chat/private/conversations/{conversationId}/attachments")
+    suspend fun uploadPrivateChatAttachment(
+        @Path("conversationId") conversationId: String,
+        @Part file: MultipartBody.Part,
+        @Part("clientNonce") clientNonce: RequestBody
+    ): Response<SendPrivateMessageResponse>
+
+    @GET("api/v1/chat/private/attachments/{attachmentId}")
+    suspend fun downloadPrivateChatAttachment(
+        @Path("attachmentId") attachmentId: String
+    ): Response<ResponseBody>
+
+    @DELETE("api/v1/chat/private/attachments/{attachmentId}")
+    suspend fun deletePrivateChatAttachment(
+        @Path("attachmentId") attachmentId: String
+    ): Response<PrivateChatAttachmentDeleteResponse>
+
+    @POST("api/v1/chat/private/conversations/{conversationId}/read")
+    suspend fun markPrivateConversationRead(
+        @Path("conversationId") conversationId: String
+    ): Response<MarkPrivateConversationReadResponse>
+
+    @POST("api/v1/chat/private/conversations/{conversationId}/unread")
+    suspend fun markPrivateConversationUnread(
+        @Path("conversationId") conversationId: String
+    ): Response<PrivateChatUnreadResponse>
+
+    @POST("api/v1/chat/private/messages/{messageId}/delivered")
+    suspend fun markPrivateMessageDelivered(
+        @Path("messageId") messageId: String
+    ): Response<GenericResponse>
+
+    @PATCH("api/v1/chat/private/conversations/{conversationId}/settings")
+    suspend fun updatePrivateConversationSettings(
+        @Path("conversationId") conversationId: String,
+        @Body request: UpdatePrivateConversationSettingsRequest
+    ): Response<PrivateConversationSettingsResponse>
+
+    @POST("api/v1/chat/private/users/{targetUserId}/block")
+    suspend fun blockPrivateUser(
+        @Path("targetUserId") targetUserId: String
+    ): Response<GenericResponse>
+
+    @HTTP(method = "DELETE", path = "api/v1/chat/private/users/{targetUserId}/block", hasBody = false)
+    suspend fun unblockPrivateUser(
+        @Path("targetUserId") targetUserId: String
+    ): Response<GenericResponse>
+
+    @POST("api/v1/chat/private/messages/{messageId}/report")
+    suspend fun reportPrivateMessage(
+        @Path("messageId") messageId: String,
+        @Body request: ReportPrivateMessageRequest
+    ): Response<PrivateMessageReportResponse>
+
+    @GET("api/v1/chat/settings")
+    suspend fun getChatSettings(): Response<ChatSettingsResponse>
+
+    @PATCH("api/v1/chat/settings")
+    suspend fun updateChatSettings(@Body request: UpdateChatSettingsRequest): Response<ChatSettingsResponse>
 
     @GET("api/v1/schedule/{groupId}")
     suspend fun getSchedule(@Path("groupId") groupId: String): Response<com.magd.tanweer.data.model.ScheduleResponse>
@@ -549,6 +784,12 @@ interface TanweerApiService {
 
     @GET("api/v1/groups/{groupId}/members")
     suspend fun getGroupMembers(@Path("groupId") groupId: String): Response<com.magd.tanweer.data.model.GroupMembersResponse>
+
+    @PATCH("api/v1/groups/{groupId}/metadata")
+    suspend fun updateGroupMetadata(
+        @Path("groupId") groupId: String,
+        @Body request: UpdateGroupMetadataRequest
+    ): Response<GenericResponse>
 
     @POST("api/v1/groups/{groupId}/members/{userId}/role")
     suspend fun updateGroupMemberRole(

@@ -212,3 +212,50 @@ describe('Private notification inbox state', () => {
     expect(calls.some(call => call.sql.includes('UPDATE user_notifications'))).toBe(false);
   });
 });
+
+describe('Group chat mention inbox navigation', () => {
+  it('returns the original group and message IDs only for authenticated mention notifications', async () => {
+    let selectedSql = '';
+    const env = {
+      SESSION_PEPPER: pepper,
+      DB: {
+        prepare(sql: string) {
+          selectedSql = sql;
+          return {
+            bind(...params: unknown[]) {
+              return {
+                async all() {
+                  expect(params[0]).toBe('student-a');
+                  return {
+                    results: [
+                      {
+                        id: 'mention-notice', type: 'GROUP_CHAT_MENTION',
+                        title: 'تمت الإشارة إليك في محادثة', body: 'ذكرك أحد الأعضاء في رسالة داخل المجموعة.',
+                        encrypted_payload: null, related_id: 'message-42', group_id: 'group-7',
+                        created_at: 123, read_at: null, archived_at: null,
+                      },
+                      {
+                        id: 'ordinary-notice', type: 'GROUP_JOIN_ACCEPTED',
+                        title: 'Joined', body: 'You joined', encrypted_payload: null,
+                        related_id: 'must-not-leak', group_id: 'must-not-leak',
+                        created_at: 122, read_at: null, archived_at: null,
+                      },
+                    ],
+                  };
+                },
+              };
+            },
+          };
+        },
+      },
+    } as unknown as Env;
+
+    const response = await handleGetMyNotifications(user, env);
+    const data = await response.json() as any;
+    expect(response.status).toBe(200);
+    expect(selectedSql).toContain('n.group_id');
+    expect(data.notifications[0]).toMatchObject({ relatedId: 'message-42', groupId: 'group-7' });
+    expect(data.notifications[1].relatedId).toBeNull();
+    expect(data.notifications[1].groupId).toBeNull();
+  });
+});

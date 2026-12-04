@@ -93,7 +93,14 @@ class DatabaseMigrationTest {
                 TanweerDatabase.MIGRATION_17_18,
                 TanweerDatabase.MIGRATION_18_19,
                 TanweerDatabase.MIGRATION_19_20,
-                TanweerDatabase.MIGRATION_20_21
+                TanweerDatabase.MIGRATION_20_21,
+                TanweerDatabase.MIGRATION_21_22,
+                TanweerDatabase.MIGRATION_22_23,
+                TanweerDatabase.MIGRATION_23_24,
+                TanweerDatabase.MIGRATION_24_25,
+                TanweerDatabase.MIGRATION_25_26,
+                TanweerDatabase.MIGRATION_26_27,
+                TanweerDatabase.MIGRATION_27_28
             )
             .build()
 
@@ -153,6 +160,71 @@ class DatabaseMigrationTest {
         assertNotNull(migratedIssueComment)
         assertFalse(migratedIssueComment!!.isTeacherAnswer)
 
+        val privateConversationColumns = roomDb.openHelper.readableDatabase.query(
+            "PRAGMA table_info(cached_private_conversations)"
+        )
+        val privateConversationColumnNames = mutableSetOf<String>()
+        while (privateConversationColumns.moveToNext()) {
+            privateConversationColumnNames.add(privateConversationColumns.getString(1))
+        }
+        privateConversationColumns.close()
+        assertTrue(privateConversationColumnNames.containsAll(setOf("accountId", "id", "peerUserId", "unreadCount")))
+
+        val privateMessageColumns = roomDb.openHelper.readableDatabase.query(
+            "PRAGMA table_info(cached_private_messages)"
+        )
+        val privateMessageColumnNames = mutableSetOf<String>()
+        while (privateMessageColumns.moveToNext()) {
+            privateMessageColumnNames.add(privateMessageColumns.getString(1))
+        }
+        val pinnedAtColumn = roomDb.openHelper.readableDatabase.query(
+            "PRAGMA table_info(cached_chat_messages)"
+        )
+        val chatMessageColumnNames = mutableSetOf<String>()
+        while (pinnedAtColumn.moveToNext()) {
+            chatMessageColumnNames.add(pinnedAtColumn.getString(1))
+        }
+        pinnedAtColumn.close()
+        assertTrue(chatMessageColumnNames.contains("pinnedAt"))
+        privateMessageColumns.close()
+        assertTrue(privateMessageColumnNames.containsAll(setOf("accountId", "id", "conversationId", "clientNonce", "status")))
+
+        val cachedChatColumns = roomDb.openHelper.readableDatabase.query(
+            "PRAGMA table_info(cached_chat_messages)"
+        )
+        val cachedChatColumnNames = mutableSetOf<String>()
+        while (cachedChatColumns.moveToNext()) cachedChatColumnNames.add(cachedChatColumns.getString(1))
+        cachedChatColumns.close()
+        assertTrue(cachedChatColumnNames.containsAll(setOf(
+            "attachmentId", "attachmentFileName", "attachmentMimeType", "attachmentFileSize"
+        )))
+
+        val groupAttachmentDao = roomDb.groupChatAttachmentDao()
+        val phase6BytesA = byteArrayOf(0x01, 0x02, 0x03)
+        val phase6BytesB = byteArrayOf(0x07, 0x08, 0x09)
+        groupAttachmentDao.upsertPendingAttachment(
+            CachedGroupAttachmentOutboxEntity(
+                accountId = "account-a", clientNonce = "migration-nonce-a",
+                groupId = "group-a", fileName = "first.pdf", mimeType = "application/pdf",
+                bytes = phase6BytesA, createdAt = 100L, status = "FAILED"
+            )
+        )
+        groupAttachmentDao.upsertPendingAttachment(
+            CachedGroupAttachmentOutboxEntity(
+                accountId = "account-b", clientNonce = "migration-nonce-a",
+                groupId = "group-a", fileName = "second.pdf", mimeType = "application/pdf",
+                bytes = phase6BytesB, createdAt = 101L, status = "PENDING"
+            )
+        )
+        val migratedPendingA = groupAttachmentDao.getPendingAttachments("account-a", "group-a").single()
+        val migratedPendingB = groupAttachmentDao.getPendingAttachments("account-b", "group-a").single()
+        assertTrue(migratedPendingA.bytes.contentEquals(phase6BytesA))
+        assertTrue(migratedPendingB.bytes.contentEquals(phase6BytesB))
+        assertTrue(groupAttachmentDao.getPendingAttachments("account-c", "group-a").isEmpty())
+        groupAttachmentDao.updatePendingAttachmentStatus("account-a", "migration-nonce-a", "UPLOADING")
+        groupAttachmentDao.deletePendingAttachment("account-a", "migration-nonce-a")
+        assertTrue(groupAttachmentDao.getPendingAttachments("account-a", "group-a").isEmpty())
+        assertEquals("PENDING", groupAttachmentDao.getPendingAttachments("account-b", "group-a").single().status)
         // 4. Verify that legacy daily_plans data was migrated to cached_daily_plan
         val planItems = dailyPlanDao.getPlanForDateSync("user_1", "2026-10-19")
         assertEquals(1, planItems.size)

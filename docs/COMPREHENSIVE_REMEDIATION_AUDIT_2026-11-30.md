@@ -853,3 +853,11 @@
 - Exact-SHA GitHub CI passed: Server run 46678037237 (push) and 46678053583 (PR); Android run 46678053481 passed unit tests, Staging Debug assembly, and Debug APK artifact upload.
 - GitHub Debug artifact: ID 15505146461, name Tanweer-debug-b44a09015d42fa3ec4a30b6be3642df4b61d5808, 31,868,201 bytes; archive SHA-256 7625a52bfd3caa7071853666221a1aa32781d8efe5d390738db5d50ee9504100; expires 8 December 2026.
 - The WebGPT task remains open; do not submit or terminate it unless explicitly instructed.
+
+## Phase 6.5 implementation checkpoint - 2026-12-04
+
+Phase 6.5 group-message mentions and in-app notification deep links are implemented and locally verified on `work/release-readiness`. The active-member roster is authoritative on both WebSocket and HTTP paths; recipient IDs are snapshotted with message identity; notification insertion is idempotent and respects the user's in-app notification setting; the notification opens the exact group/message. See `docs/PHASE_6_5_GROUP_CHAT_MENTIONS.md` for the implementation and verification record.
+
+Verification: server TypeScript PASS; 62 Vitest files / 487 tests PASS; Android compile PASS; 97 unit-test XML reports / 424 Android tests PASS; Staging APK PASS (35,039,550 bytes; SHA-256 `4AC9FC824CE8FB28B6F7D015803E1B2AD583B4B8A8CD71F5959225564A9D9834`); SQLite migration 0047 replay PASS; Worker Staging dry-run PASS.
+
+The Phase 6.5 Staging deployment is a separate, controlled step after the branch commit/push. Phase 6.6 poll code and migration 0048 are held out of this checkpoint so poll features can be tested in a separate Staging deployment. Phases 6.7 and 6.8 remain deferred.
