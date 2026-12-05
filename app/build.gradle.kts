@@ -1,3 +1,4 @@
+import java.util.Properties
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.android)
@@ -5,6 +6,17 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.moshix)
 }
+
+// Optional public-facing About details are supplied locally or by CI; never commit personal contacts.
+val tanweerAboutProperties = Properties().apply {
+    val localConfig = rootProject.file("local.properties")
+    if (localConfig.isFile) localConfig.inputStream().use { input -> this.load(input) }
+}
+fun tanweerAboutValue(environmentKey: String, propertyKey: String): String =
+    System.getenv(environmentKey)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: tanweerAboutProperties.getProperty(propertyKey)?.trim().orEmpty()
+fun tanweerBuildConfigString(value: String): String =
+    "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 
 moshi {
   applyMoshiDependency.set(false)
@@ -30,6 +42,9 @@ android {
     targetSdk = 36
     versionCode = 120
     versionName = "1.2.0"
+    buildConfigField("String", "ABOUT_DEVELOPER_NAME", tanweerBuildConfigString(tanweerAboutValue("TANWEER_ABOUT_DEVELOPER_NAME", "tanweer.about.developerName")))
+    buildConfigField("String", "ABOUT_SUPPORT_EMAIL", tanweerBuildConfigString(tanweerAboutValue("TANWEER_ABOUT_SUPPORT_EMAIL", "tanweer.about.supportEmail")))
+    buildConfigField("String", "ABOUT_SUPPORT_PHONE", tanweerBuildConfigString(tanweerAboutValue("TANWEER_ABOUT_SUPPORT_PHONE", "tanweer.about.supportPhone")))
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

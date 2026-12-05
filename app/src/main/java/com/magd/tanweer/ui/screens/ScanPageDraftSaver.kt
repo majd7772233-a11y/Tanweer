@@ -19,7 +19,8 @@ internal data class ScanPageDraftRecord(
     val rotation: Float,
     val autoEnhance: Boolean,
     val blackAndWhite: Boolean,
-    val isProcessing: Boolean
+    val isProcessing: Boolean,
+    val cropInsetFraction: Float = 0f
 )
 
 /**
@@ -48,6 +49,7 @@ internal fun <T> scanPageListSaver(
                         .put("autoEnhance", record.autoEnhance)
                         .put("blackAndWhite", record.blackAndWhite)
                         .put("isProcessing", record.isProcessing)
+                        .put("cropInsetFraction", record.cropInsetFraction.toDouble())
                 )
             }
         }.toString()
@@ -72,10 +74,11 @@ internal fun <T> scanPageListSaver(
                         rotation = item.optDouble("rotation", 0.0).toFloat(),
                         autoEnhance = item.optBoolean("autoEnhance", true),
                         blackAndWhite = item.optBoolean("blackAndWhite", false),
-                        isProcessing = item.optBoolean("isProcessing", false)
+                        isProcessing = item.optBoolean("isProcessing", false),
+                        cropInsetFraction = item.optDouble("cropInsetFraction", 0.0).toFloat().coerceIn(0f, 0.28f)
                     )
                     val processed = ImageProcessingUtils.restoreProcessedPageResult(processedPath)
-                    val preview = ImageProcessingUtils.decodeProcessedPreview(processedPath)
+                    val preview = ImageProcessingUtils.decodeProcessedPreview(processedPath, maxDimension = 320)
                     val sourceExists = sourceUri?.let { value ->
                         runCatching {
                             val uri = Uri.parse(value)

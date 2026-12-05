@@ -55,7 +55,8 @@ object ImageProcessingUtils {
         rotationDegrees: Float = 0f,
         qualityMode: String? = null,
         maxDimension: Int? = null,
-        quality: Int? = null
+        quality: Int? = null,
+        cropInsetFraction: Float = 0f
     ): ProcessedPageResult? = withContext(Dispatchers.IO) {
         val preset = ImageQualityPreset.fromString(
             qualityMode ?: context.getSharedPreferences("tanweer_prefs", Context.MODE_PRIVATE)
@@ -79,7 +80,19 @@ object ImageProcessingUtils {
                 }
             }
 
-            // 2. Resizing to maximum bound if necessary
+            // 2. Apply the user's reversible, symmetric page crop before resizing.
+            val cropInset = cropInsetFraction.coerceIn(0f, 0.28f)
+            if (cropInset > 0f) {
+                val insetX = (bitmap.width * cropInset).toInt()
+                val insetY = (bitmap.height * cropInset).toInt()
+                val cropWidth = bitmap.width - (insetX * 2)
+                val cropHeight = bitmap.height - (insetY * 2)
+                if (cropWidth >= 64 && cropHeight >= 64) {
+                    bitmap = Bitmap.createBitmap(bitmap, insetX, insetY, cropWidth, cropHeight)
+                }
+            }
+
+            // 3. Resizing to maximum bound if necessary
             if (bitmap.width > targetMaxDim || bitmap.height > targetMaxDim) {
                 val ratio = minOf(targetMaxDim.toFloat() / bitmap.width, targetMaxDim.toFloat() / bitmap.height)
                 val newW = (bitmap.width * ratio).toInt()
@@ -87,12 +100,12 @@ object ImageProcessingUtils {
                 bitmap = Bitmap.createScaledBitmap(bitmap, newW, newH, true)
             }
 
-            // 3. Auto enhance / Whiteboard contrast / Black and white filter
+            // 4. Auto enhance / Whiteboard contrast / Black and white filter
             if (autoEnhance || blackAndWhite || contrast != 1.0f || brightness != 0.0f) {
                 bitmap = applyColorFilters(bitmap, autoEnhance, contrast, brightness, blackAndWhite)
             }
 
-            // 4. Compress to JPEG with user's configured quality preset
+            // 5. Compress to JPEG with user's configured quality preset
             var currentQuality = targetQuality
             var currentBitmap = bitmap
             var bytes: ByteArray
@@ -121,10 +134,10 @@ object ImageProcessingUtils {
                 }
             }
 
-            // 5. Calculate SHA-256 Checksum
+            // 6. Calculate SHA-256 Checksum
             val checksum = calculateSha256(bytes)
 
-            // 6. Save to app files dir (pending_uploads) so pending uploads survive cache clearing
+            // 7. Save to app files dir (pending_uploads) so pending uploads survive cache clearing
             val pendingDir = File(context.filesDir, "pending_uploads").apply { mkdirs() }
             val tempFile = File(pendingDir, "page_${System.currentTimeMillis()}_${checksum.take(8)}.jpg")
             FileOutputStream(tempFile).use { fos ->

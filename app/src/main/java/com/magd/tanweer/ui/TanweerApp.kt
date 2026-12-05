@@ -297,6 +297,8 @@ fun TanweerApp(
                                         SubScreen.ATTENDANCE -> context.getString(R.string.attendance_title)
                                         SubScreen.NOTIFICATIONS -> context.getString(R.string.notifications_title)
                                         SubScreen.SETTINGS -> "إعدادات التطبيق"
+                                        SubScreen.ABOUT -> context.getString(R.string.about_title)
+                                        SubScreen.PRIVACY -> context.getString(R.string.privacy_title)
                                         SubScreen.WHAT_DID_I_MISS -> "ماذا فاتني؟"
                                         SubScreen.SEARCH -> "البحث الشامل"
                                         SubScreen.SUBJECT_KNOWLEDGE_BASE -> "مساحة المادة الموحدة"
@@ -330,6 +332,8 @@ fun TanweerApp(
                                 SubScreen.ATTENDANCE -> AttendanceScreen(viewModel = viewModel)
                                 SubScreen.NOTIFICATIONS -> NotificationsScreen(viewModel = viewModel)
                                 SubScreen.SETTINGS -> SettingsScreen(viewModel = viewModel)
+                                SubScreen.ABOUT -> AboutScreen(viewModel = viewModel)
+                                SubScreen.PRIVACY -> PrivacyScreen(viewModel = viewModel)
                                 SubScreen.WHAT_DID_I_MISS -> WhatDidIMissScreen(viewModel = viewModel)
                                 SubScreen.SEARCH -> SearchScreen(viewModel = viewModel)
                                 SubScreen.SUBJECT_KNOWLEDGE_BASE -> ClassKnowledgeBaseScreen(viewModel = viewModel)
@@ -462,6 +466,8 @@ fun GlassBottomNavigationBar(
         SubScreen.BUG_REPORT -> stringResource(R.string.bug_report_nav_label) to Icons.Default.BugReport
         SubScreen.NOTIFICATIONS -> "الإشعارات" to Icons.Default.Notifications
         SubScreen.SETTINGS -> "الإعدادات" to Icons.Default.Settings
+        SubScreen.ABOUT -> stringResource(R.string.about_title) to Icons.Default.Info
+        SubScreen.PRIVACY -> stringResource(R.string.privacy_title) to Icons.Default.Policy
         SubScreen.ACADEMIC_HISTORY -> "الأرشيف" to Icons.Default.Archive
         SubScreen.SUBJECT_KNOWLEDGE_BASE -> "المادة" to Icons.Default.MenuBook
         SubScreen.VERSION_CHECK -> "التحديثات" to Icons.Default.SystemUpdate

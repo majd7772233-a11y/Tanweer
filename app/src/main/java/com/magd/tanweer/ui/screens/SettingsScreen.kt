@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -988,18 +989,27 @@ fun SettingsScreen(
         }
 
         // -------------------------------------------------------------
-        // SECTION 9: ABOUT TANWEER (حول المنصة)
+        // ABOUT TANWEER AND PRIVACY
         // -------------------------------------------------------------
         item {
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(text = "تـنـويـر ✨", fontSize = tanweerTextSize(20f), fontWeight = FontWeight.Black, color = CyanAccent)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(text = "المنصة التعليمية للطلاب والمعلمين", fontSize = tanweerTextSize(12f), color = TextSecondary)
-                    Text(text = "الإصدار ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) • معمارية Cloudflare Workers + SQLite Room", fontSize = tanweerTextSize(11f), color = TextMuted)
+            GlassCard(modifier = Modifier.fillMaxWidth(), onClick = { viewModel.setSubScreen(SubScreen.ABOUT) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.app_name) + " ✨", fontSize = tanweerTextSize(18f), fontWeight = FontWeight.Black, color = CyanAccent)
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(stringResource(R.string.about_title), fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                        Text(stringResource(R.string.about_tagline), fontSize = tanweerTextSize(12f), color = TextSecondary)
+                    }
+                    Icon(Icons.Default.Info, contentDescription = stringResource(R.string.about_title), tint = CyanAccent)
+                }
+            }
+        }
+
+        item {
+            GlassCard(modifier = Modifier.fillMaxWidth(), onClick = { viewModel.setSubScreen(SubScreen.PRIVACY) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Policy, contentDescription = null, tint = CyanAccent)
+                    Text(stringResource(R.string.about_open_privacy), color = TextPrimary, fontSize = tanweerTextSize(13f), modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = TextSecondary)
                 }
             }
         }

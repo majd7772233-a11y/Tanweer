@@ -100,4 +100,28 @@ class SectionNavigationPolicyTest {
         assertNull(SectionNavigationPolicy.resolve(entry, SubScreen.EVENTS))
         assertNull(SectionNavigationPolicy.resolve(entry, SubScreen.ACADEMIC_HISTORY))
     }
+
+    @Test
+    fun aboutAndPrivacyPagesPreserveNestedSettingsBackNavigation() {
+        assertEquals(true, SectionNavigationPolicy.isManagedDestination(SubScreen.ABOUT))
+        assertEquals(true, SectionNavigationPolicy.isManagedDestination(SubScreen.PRIVACY))
+
+        val about = SectionNavigationPolicy.createReturnDestination(
+            openedScreen = SubScreen.ABOUT,
+            originSubScreen = SubScreen.SETTINGS,
+            currentTab = NavigationTab.MORE,
+            selectedGroupId = "group-a",
+            knowledgeBaseSubjectId = null
+        )
+        val privacy = SectionNavigationPolicy.createReturnDestination(
+            openedScreen = SubScreen.PRIVACY,
+            originSubScreen = SubScreen.ABOUT,
+            currentTab = NavigationTab.MORE,
+            selectedGroupId = "group-a",
+            knowledgeBaseSubjectId = null
+        )
+
+        assertEquals(SubScreen.ABOUT, SectionNavigationPolicy.resolve(privacy, SubScreen.PRIVACY)?.originSubScreen)
+        assertEquals(SubScreen.SETTINGS, SectionNavigationPolicy.resolve(about, SubScreen.ABOUT)?.originSubScreen)
+    }
 }

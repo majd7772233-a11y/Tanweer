@@ -20,7 +20,9 @@ object SectionNavigationPolicy {
         SubScreen.WHAT_DID_I_MISS,
         SubScreen.SUBJECT_KNOWLEDGE_BASE,
         SubScreen.ACADEMIC_HISTORY,
-        SubScreen.EVENTS
+        SubScreen.EVENTS,
+        SubScreen.ABOUT,
+        SubScreen.PRIVACY
     )
 
     fun isManagedDestination(screen: SubScreen): Boolean = screen in managedDestinations

@@ -79,6 +79,8 @@ enum class SubScreen {
     TIMELINE,
     PROFILE,
     SETTINGS,
+    ABOUT,
+    PRIVACY,
     NOTIFICATIONS,
     SEARCH,
     WHAT_DID_I_MISS,
@@ -1237,7 +1239,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             }
 
             SubScreen.ACADEMIC_HISTORY -> syncAcademicArchive(isRefresh = true)
-            SubScreen.BUG_REPORT -> Unit
+            SubScreen.ABOUT, SubScreen.PRIVACY, SubScreen.BUG_REPORT -> Unit
             SubScreen.ATTENDANCE -> loadAttendanceScreen()
 
             SubScreen.SEARCH -> {
@@ -1434,6 +1436,10 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     } else {
                         SubScreen.TEACHER_DASHBOARD
                     }
+                }
+                SubScreen.ABOUT,
+                SubScreen.PRIVACY -> {
+                    _subScreen.value = SubScreen.SETTINGS
                 }
                 SubScreen.LIBRARY,
                 SubScreen.SCHEDULE,
@@ -3735,11 +3741,15 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         title: String,
         description: String?,
         date: String = _selectedDate.value,
-        pages: List<com.magd.tanweer.util.ProcessedPageResult>
+        pages: List<com.magd.tanweer.util.ProcessedPageResult>,
+        expectedAccountId: String? = null
     ): Result<PublicationResult> {
         val user = currentUser.value
             ?: return Result.failure(Exception("لم يتم تسجيل الدخول"))
         val groupId = getActiveGroupId()
+        if (expectedAccountId != null && (user.id != expectedAccountId || currentUser.value?.id != expectedAccountId)) {
+            return Result.failure(IllegalStateException("The active account changed before publication"))
+        }
         val gradeName = user.gradeId?.let { SchoolHierarchy.getGradeName(it) } ?: "الإدارة المدرسية"
         val secAr = user.sectionId?.let { SchoolHierarchy.getSectionArabicName(it) } ?: ""
         val res = repository.addLessonWithPages(
