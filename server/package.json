@@ -12,14 +12,13 @@
     "lint": "tsc --noEmit",
     "types": "tsc --noEmit"
   },
-  "dependencies": {},
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261101.1",
+    "picomatch": "file:vendor/picomatch-4.0.8+tanweer.1.tgz",
     "typescript": "^5.6.2",
-    "vitest": "^5.0.5",
-    "wrangler": "^4.156.0",
     "vite": "^8.3.5",
-    "picomatch": "file:vendor/picomatch-4.0.8+tanweer.1.tgz"
+    "vitest": "^5.0.5",
+    "wrangler": "^4.171.0"
   },
   "engines": {
     "node": ">=22.12.0"

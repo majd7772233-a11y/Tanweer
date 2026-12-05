@@ -885,3 +885,8 @@ After the complete Phase 6.1–6.8 package passed local validation and commit `f
 The lesson upload/About tranche is implemented locally on work/release-readiness. It includes the four-step lesson studio, account-isolated atomic drafts and safe publication, optional GLES rendering with power/thermal/accessibility fallbacks, dedicated About and Privacy destinations, optional build-time support contacts, and Arabic/English privacy copy. The authoritative details and file-level scope are recorded in docs/PHASE_7_LESSON_UPLOAD_AND_ABOUT.md.
 
 Automated verification: Android unit suite 441/441 PASS (100 XML reports; zero failures/errors/skips); Staging Debug APK assembly PASS; Kotlin compile PASS; diff check PASS. APK size 36,452,661 bytes; SHA-256 01CB75F6B10B693EFF6B0A4B2A4D1E3FE789F59064CA4B083810B501434684D3. Physical-device/emulator validation, TalkBack/RTL sign-off, sustained GPU/thermal checks, and exact-SHA remote CI are still pending. No main, Production, Worker, or D1 change was made.
+
+
+### CI dependency-security follow-up — 2026-12-05
+
+The PR security baseline reported the vulnerable ws dependency chain under the old Wrangler lock. The feature branch now requires Wrangler ^4.171.0 and resolves ws 8.23.1 through Miniflare 5.20261201.0-beta. Clean npm ci, npm audit (zero vulnerabilities), server TypeScript, 64 Vitest files / 505 tests, and Wrangler staging dry-run passed. This changes only package manifests/lockfile; no Worker handler, D1 schema, main, or Production resource was changed, and no deploy was run.

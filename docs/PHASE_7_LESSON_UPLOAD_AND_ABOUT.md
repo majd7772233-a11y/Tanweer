@@ -54,3 +54,15 @@ No emulator or physical device has been started as part of this phase. No instal
 - No change to the default branch or GitHub Actions workflow triggers that require a main-branch edit.
 - No real-device/emulator tests, installation, or manual visual sign-off.
 - Exact-SHA remote CI has not yet been checked for this phase commit.
+
+## Server dependency-security follow-up — 5 December 2026
+
+The PR CI security baseline identified the vulnerable WebSocket dependency chain under the previously locked Wrangler version. Updated the server development dependency floor to Wrangler 4.171.0 and regenerated server/package-lock.json. The resulting resolved chain is Wrangler 4.171.0, Miniflare 5.20261201.0-beta, Workerd 1.20261201.1, and ws 8.23.1.
+
+- npm ci — PASS.
+- npm audit --audit-level=moderate — PASS, zero vulnerabilities.
+- npm run types — PASS.
+- Vitest — PASS: 64 files, 505 tests.
+- Wrangler deploy --dry-run --env staging — PASS; confirms the Worker bundle and bindings only. No deployment was performed.
+
+This is a package-manifest/lockfile maintenance change only. No Worker handlers, D1 schema, server API contract, or production resource was changed.
