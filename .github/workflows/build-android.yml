@@ -5,13 +5,19 @@ on:
     branches:
       - main
     paths-ignore:
-      - 'server/**'
-      - 'docs/**'
-      - 'README.md'
+      - "server/**"
+      - "docs/**"
+      - "README.md"
 
   pull_request:
 
   workflow_dispatch:
+    inputs:
+      build_release:
+        description: Build and upload a signed Release APK in addition to Debug
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,12 +28,9 @@ concurrency:
 
 jobs:
   build:
-    name: Build Tanweer Android
+    name: Build Tanweer Android (single application variant)
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      # Only main produces Production builds. Every other branch builds Staging by default.
-      BUILD_FLAVOR: ${{ github.ref == 'refs/heads/main' && 'Production' || 'Staging' }}
 
     steps:
       - name: Checkout repository
@@ -39,7 +42,7 @@ jobs:
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: "21"
           cache: gradle
           cache-dependency-path: |
             **/*.gradle
@@ -51,166 +54,102 @@ jobs:
       - name: Validate Gradle wrapper
         run: |
           set -euo pipefail
-
           test -f gradlew
           test -f gradle/wrapper/gradle-wrapper.properties
-
           chmod +x gradlew
-
           test -x gradlew
 
       - name: Show build environment
         run: |
           set -euo pipefail
-
           java -version
           ./gradlew --version
 
-      - name: Run unit tests
-        run: ./gradlew "test${BUILD_FLAVOR}DebugUnitTest" --stacktrace --no-daemon
+      - name: Run Android unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace --no-daemon
 
-      # PRs do not have access to repository secrets.
-      # Build Debug there so CI still verifies the Android project.
-      - name: Assemble Debug APK
-        if: github.event_name == 'pull_request'
-        run: ./gradlew "assemble${BUILD_FLAVOR}Debug" --stacktrace --no-daemon
+      - name: Assemble the single Debug APK
+        run: ./gradlew assembleDebug --stacktrace --no-daemon
 
-      # ------------------------------------------------------------
-      # Release signing - Production on main; Staging on other branches / manual runs
-      # ------------------------------------------------------------
+      - name: Verify Debug APK
+        run: |
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK_PATH"
+          mkdir -p artifacts/debug
+          cp "$APK_PATH" artifacts/debug/Tanweer-debug.apk
+          sha256sum artifacts/debug/Tanweer-debug.apk | tee artifacts/debug/Tanweer-debug.apk.sha256
 
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tanweer-debug-${{ github.sha }}
+          path: artifacts/debug/
+          if-no-files-found: error
+          retention-days: 14
+
+      # A signed Release is deliberately manual; ordinary pushes and pull requests never sign/release.
+      - name: Enforce main-only release signing
+        if: github.event_name == 'workflow_dispatch' && inputs.build_release == true
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::A signed Release APK may only be built from main."
+            exit 1
+          fi
       - name: Prepare release keystore
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch' && inputs.build_release == true
         env:
           MY_KEYSTORE_JKS: ${{ secrets.MY_KEYSTORE_JKS }}
         run: |
           set -euo pipefail
-
-          test -n "$MY_KEYSTORE_JKS" || {
-            echo "MY_KEYSTORE_JKS is missing from GitHub Secrets."
-            exit 1
-          }
-
+          test -n "$MY_KEYSTORE_JKS" || { echo "MY_KEYSTORE_JKS is missing."; exit 1; }
           KEYSTORE_FILE="$RUNNER_TEMP/tanweer-release.jks"
-
           printf '%s' "$MY_KEYSTORE_JKS" | base64 --decode > "$KEYSTORE_FILE"
           chmod 600 "$KEYSTORE_FILE"
-
-          test -s "$KEYSTORE_FILE" || {
-            echo "Decoded keystore is empty."
-            exit 1
-          }
-
+          test -s "$KEYSTORE_FILE"
           echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
 
       - name: Validate release keystore
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch' && inputs.build_release == true
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           set -euo pipefail
-
-          test -n "$KEYSTORE_PASSWORD" || {
-            echo "KEYSTORE_PASSWORD is missing."
-            exit 1
-          }
-
-          test -n "$KEY_ALIAS" || {
-            echo "KEY_ALIAS is missing."
-            exit 1
-          }
-
-          keytool \
-            -list \
-            -keystore "$KEYSTORE_PATH" \
-            -storepass "$KEYSTORE_PASSWORD" \
-            -alias "$KEY_ALIAS" \
-            >/dev/null
-
-          echo "Keystore and requested alias are valid."
+          test -n "$KEYSTORE_PASSWORD" || { echo "KEYSTORE_PASSWORD is missing."; exit 1; }
+          test -n "$KEY_ALIAS" || { echo "KEY_ALIAS is missing."; exit 1; }
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          echo "Release keystore and alias are valid."
 
       - name: Assemble signed Release APK
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch' && inputs.build_release == true
         env:
-          KEYSTORE_PATH: ${{ env.KEYSTORE_PATH }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          test -n "$KEYSTORE_PASSWORD" || { echo "KEYSTORE_PASSWORD is missing."; exit 1; }
+          test -n "$KEY_ALIAS" || { echo "KEY_ALIAS is missing."; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "KEY_PASSWORD is missing."; exit 1; }
+          ./gradlew assembleRelease --stacktrace --no-daemon
 
-          test -n "$KEYSTORE_PASSWORD" || {
-            echo "KEYSTORE_PASSWORD is missing."
-            exit 1
-          }
-
-          test -n "$KEY_ALIAS" || {
-            echo "KEY_ALIAS is missing."
-            exit 1
-          }
-
-          test -n "$KEY_PASSWORD" || {
-            echo "KEY_PASSWORD is missing."
-            exit 1
-          }
-
-          ./gradlew clean "assemble${BUILD_FLAVOR}Release" \
-            --stacktrace \
-            --no-daemon
-
-      - name: Verify Release APK
-        if: github.event_name != 'pull_request'
+      - name: Verify and package signed Release APK
+        if: github.event_name == 'workflow_dispatch' && inputs.build_release == true
         run: |
           set -euo pipefail
-
-          APK_PATH="app/build/outputs/apk/${BUILD_FLAVOR,,}/release/app-${BUILD_FLAVOR,,}-release.apk"
-
-          test -f "$APK_PATH" || {
-            echo "Release APK was not generated."
-            exit 1
-          }
-
-          test -s "$APK_PATH" || {
-            echo "Release APK is empty."
-            exit 1
-          }
-
-          echo "APK size:"
-          du -h "$APK_PATH"
-
-          echo "APK SHA-256:"
-          sha256sum "$APK_PATH" | tee app-release.sha256
-
-      - name: Rename Release APK
-        if: github.event_name != 'pull_request'
-        run: |
-          set -euo pipefail
-
-          mkdir -p artifacts
-
-          cp \
-            app/build/outputs/apk/${BUILD_FLAVOR,,}/release/app-${BUILD_FLAVOR,,}-release.apk \
-            "artifacts/Tanweer-${GITHUB_SHA::7}-${BUILD_FLAVOR,,}-release.apk"
-
-          cp \
-            app-release.sha256 \
-            "artifacts/Tanweer-${GITHUB_SHA::7}-${BUILD_FLAVOR,,}-release.apk.sha256"
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK_PATH"
+          mkdir -p artifacts/release
+          cp "$APK_PATH" artifacts/release/Tanweer-release.apk
+          sha256sum artifacts/release/Tanweer-release.apk | tee artifacts/release/Tanweer-release.apk.sha256
 
       - name: Upload signed Release APK
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch' && inputs.build_release == true
         uses: actions/upload-artifact@v4
         with:
-          name: Tanweer-${{ env.BUILD_FLAVOR }}-release-${{ github.sha }}
-          path: artifacts/
+          name: Tanweer-release-${{ github.sha }}
+          path: artifacts/release/
           if-no-files-found: error
           retention-days: 30
-
-      - name: Upload Debug APK
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
-        with:
-          name: Tanweer-debug-${{ github.sha }}
-          path: app/build/outputs/apk/staging/debug/app-staging-debug.apk
-          if-no-files-found: error
-          retention-days: 7

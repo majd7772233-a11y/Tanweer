@@ -6,20 +6,15 @@ import org.junit.Test
 
 class NetworkEnvironmentTest {
 
-    private val expectedBaseUrl =
-        if (BuildConfig.FLAVOR == "staging") {
-            "https://tanweer-staging.magd.workers.dev/"
-        } else {
-            "https://tanweer.magd.workers.dev/"
-        }
+    private val expectedBaseUrl = "https://tanweer.magd.workers.dev/"
 
     @Test
-    fun apiBaseUrlMatchesSelectedBuildFlavor() {
+    fun apiBaseUrlAlwaysUsesTheCanonicalWorker() {
         assertEquals(expectedBaseUrl, NetworkModule.apiBaseUrl)
     }
 
     @Test
-    fun relativeApiUrlsUseSelectedBackend() {
+    fun relativeApiUrlsUseTheCanonicalWorker() {
         assertEquals(
             "${expectedBaseUrl}api/v1/health",
             NetworkModule.resolveApiUrl("/api/v1/health")
@@ -27,11 +22,19 @@ class NetworkEnvironmentTest {
     }
 
     @Test
-    fun websocketUrlsUseSelectedBackend() {
+    fun websocketUrlsUseTheCanonicalWorker() {
         val expectedWebSocketBase = expectedBaseUrl.replaceFirst("https://", "wss://")
         assertEquals(
             "${expectedWebSocketBase}ws/groups/test-group",
             NetworkModule.resolveWebSocketUrl("/ws/groups/test-group")
+        )
+    }
+
+    @Test
+    fun simulationsRemainOnTheirIndependentStaticWorker() {
+        assertEquals(
+            "https://tanweer-simulations.magd.workers.dev/",
+            BuildConfig.SIMULATIONS_BASE_URL
         )
     }
 

@@ -17,7 +17,7 @@ GitHub source and its Release are private. Cloudflare workers.dev static assets 
 
 ## Android behavior
 
-SIMULATIONS_BASE_URL is separate from API_BASE_URL and is currently defined for both Production and Staging flavors in app/build.gradle.kts.
+`SIMULATIONS_BASE_URL` is a single BuildConfig value in `defaultConfig`, separate from the fixed `API_BASE_URL`. The app no longer has Production/Staging product flavors. The simulations URL remains `https://tanweer-simulations.magd.workers.dev/` for every Debug and Release build.
 
 SimulationRepository:
 - Fetches and validates the version-1 catalog, then keeps a local catalog copy for offline listing.
@@ -57,3 +57,10 @@ The current SimulationInfo catalogue model does not carry an authoritative subje
 The existing simulations remain discoverable in the standalone simulations catalogue. A future integration should add an explicit, validated relation to the existing Tanweer subject/topic identifiers (and grade scope where applicable), then test that every linked simulation resolves to a current school subject. Until that contract exists, no per-subject simulation list should be shown.
 
 The same 2026-12-01 source review confirmed that the exam DTO and API do not expose an exam media/attachments collection. Do not render fake exam attachments; extend the exam schema, service response, and authorization/download contract before adding an attachment UI.
+
+
+## Unified application configuration (2026-12-06)
+
+- The Android app now has one application ID (`com.magd.tanweer`) and one API origin (`https://tanweer.magd.workers.dev/`).
+- The simulations Worker stays independent and retains `https://tanweer-simulations.magd.workers.dev/`.
+- Environment product flavors have been removed; the independent simulation repository, catalog, offline files and URL policy are unchanged.

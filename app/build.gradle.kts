@@ -46,25 +46,11 @@ android {
     buildConfigField("String", "ABOUT_SUPPORT_EMAIL", tanweerBuildConfigString(tanweerAboutValue("TANWEER_ABOUT_SUPPORT_EMAIL", "tanweer.about.supportEmail")))
     buildConfigField("String", "ABOUT_SUPPORT_PHONE", tanweerBuildConfigString(tanweerAboutValue("TANWEER_ABOUT_SUPPORT_PHONE", "tanweer.about.supportPhone")))
 
+    // Every build targets the single canonical API. Simulations remain a separate static service.
+    buildConfigField("String", "API_BASE_URL", "\"https://tanweer.magd.workers.dev/\"")
+    buildConfigField("String", "SIMULATIONS_BASE_URL", "\"https://tanweer-simulations.magd.workers.dev/\"")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-  }
-
-  flavorDimensions += "environment"
-
-  productFlavors {
-    create("production") {
-      dimension = "environment"
-      buildConfigField("String", "API_BASE_URL", "\"https://tanweer.magd.workers.dev/\"")
-      buildConfigField("String", "SIMULATIONS_BASE_URL", "\"https://tanweer-simulations.magd.workers.dev/\"")
-    }
-
-    create("staging") {
-      dimension = "environment"
-      applicationIdSuffix = ".staging"
-      versionNameSuffix = "-staging"
-      buildConfigField("String", "API_BASE_URL", "\"https://tanweer-staging.magd.workers.dev/\"")
-      buildConfigField("String", "SIMULATIONS_BASE_URL", "\"https://tanweer-simulations.magd.workers.dev/\"")
-    }
   }
 
   signingConfigs {

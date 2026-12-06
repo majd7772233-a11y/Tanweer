@@ -3,13 +3,13 @@ name: Test Tanweer Server
 on:
   push:
     paths:
-      - 'server/**'
-      - '.github/workflows/test-server.yml'
+      - "server/**"
+      - ".github/workflows/test-server.yml"
 
   pull_request:
     paths:
-      - 'server/**'
-      - '.github/workflows/test-server.yml'
+      - "server/**"
+      - ".github/workflows/test-server.yml"
 
   workflow_dispatch:
 
@@ -39,7 +39,7 @@ jobs:
       - name: Set up Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: "24"
           cache: npm
           cache-dependency-path: server/package-lock.json
 
@@ -69,10 +69,8 @@ jobs:
 
       # No deployment here.
       # This validates Worker bundling/configuration only.
-      - name: Validate Wrangler production bundle
-        run: |
-          ./node_modules/.bin/wrangler deploy --dry-run
-          ./node_modules/.bin/wrangler deploy --dry-run --env staging
+      - name: Validate Wrangler main Worker bundle
+        run: ./node_modules/.bin/wrangler deploy --dry-run --env=''
 
       - name: Show migration files
         run: |

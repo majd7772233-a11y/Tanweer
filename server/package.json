@@ -7,8 +7,8 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "test": "vitest run",
-    "db:migrate:local": "wrangler d1 migrations apply tanweer-db --local",
-    "db:migrate:prod": "wrangler d1 migrations apply tanweer-db --remote",
+    "db:migrate:local": "wrangler d1 migrations apply tanweer-staging-db --local",
+    "db:migrate:prod": "wrangler d1 migrations apply tanweer-staging-db --remote",
     "lint": "tsc --noEmit",
     "types": "tsc --noEmit"
   },

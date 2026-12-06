@@ -17,10 +17,10 @@ Updated 2026-11-26. Latest verified source checkpoint: `d5470103f4600128cb768f6b
 ### Toolchain and app identity
 - Module: `app`.
 - Language: Kotlin; UI is Jetpack Compose / Material 3.
-- Android namespace/application ID: `com.magd.tanweer`; staging adds `.staging`.
-- Gradle build uses JDK 17 in CI, Java source/target compatibility 11, Room KSP, and the version catalog at `gradle/libs.versions.toml`.
+- Android namespace and the only application ID: `com.magd.tanweer`. There are no environment product flavors or `.staging` package suffixes.
+- Gradle builds use JDK 21 in CI, Java/Kotlin target 11, Room, and the version catalog at `gradle/libs.versions.toml`.
 - `compileSdk = 36.1`, `minSdk = 23`, `targetSdk = 36`, version name `1.2.0`, version code `120`.
-- Flavors: `production` → `https://tanweer.magd.workers.dev/`; `staging` → `https://tanweer-staging.magd.workers.dev/`.
+- Single API target for all build types: `https://tanweer.magd.workers.dev/`; standalone simulations remain at `https://tanweer-simulations.magd.workers.dev/`.
 - Important dependencies: Room, Retrofit, OkHttp, Moshi, Kotlin Coroutines, Coil Compose, PDFBox-Android.
 
 ### Source map
@@ -249,3 +249,12 @@ The interactive science library is distributed independently from the Android pa
 - The static Worker is intentionally separate from the API Worker and has no D1/DO bindings. No application database migration is needed.
 
 The GitHub source repository is private, but the Cloudflare workers.dev static URL is publicly reachable. Treat the current rollout as a test deployment until the owner restores the original PhET logo and in-app attribution in the source collection.
+
+
+## Unified Android/API deployment checkpoint (2026-12-06)
+
+- The application has one identity only: `com.magd.tanweer`, with Arabic display name `تنوير` and English display name `Tanweer`.
+- The only API base URL is `https://tanweer.magd.workers.dev/` for Debug and Release builds.
+- The simulations catalogue continues to use its independent static Worker at `https://tanweer-simulations.magd.workers.dev/`; it is not folded into the API Worker or D1.
+- Android environment product flavors and the `app/src/staging` resource overrides have been retired. Debug and Release remain ordinary build types.
+- GitHub Actions runs unit tests and builds one Debug APK by default. A signed Release is available only through a manual `workflow_dispatch` run with `build_release=true`.

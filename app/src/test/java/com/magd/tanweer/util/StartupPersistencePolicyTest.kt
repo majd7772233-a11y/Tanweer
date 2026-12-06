@@ -151,7 +151,7 @@ class StartupPersistencePolicyTest {
             "auth_token", "last_open_date", "last_open_date_user_1",
             "selected_group_id_user_1", "selected_study_date_user_1",
             "last_active_time", "previous_session_time",
-            "data_generation|https://tanweer-staging.magd.workers.dev|user_1",
+            "data_generation|https://tanweer.magd.workers.dev|user_1",
             "app_theme", "font_size_scale", "auto_sync_enabled",
             "notify_homework", "haptics_enabled"
         )
