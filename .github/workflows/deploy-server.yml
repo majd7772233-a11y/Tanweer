@@ -22,6 +22,7 @@ jobs:
 
     steps:
       - name: Enforce main-only manual production deployment
+        working-directory: .
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" || "$GITHUB_REF" != "refs/heads/main" ]]; then
