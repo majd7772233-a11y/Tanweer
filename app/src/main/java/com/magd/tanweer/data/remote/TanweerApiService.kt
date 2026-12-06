@@ -1,5 +1,8 @@
 package com.magd.tanweer.data.remote
 
+import com.magd.tanweer.util.isTanweerApiOrigin
+import com.magd.tanweer.util.buildApiSessionHeaders
+
 import com.magd.tanweer.BuildConfig
 import com.magd.tanweer.data.model.*
 import com.squareup.moshi.JsonClass
@@ -9,6 +12,7 @@ import okhttp3.Interceptor
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody
+import okhttp3.ResponseBody
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Response
 import retrofit2.Retrofit
@@ -24,7 +28,9 @@ data class RegisterRequest(
     val gradeId: Int,
     val sectionId: String,
     val email: String? = null,
-    val deviceId: String? = null
+    val deviceId: String? = null,
+    val platform: String = "Android",
+    val appVersion: String = BuildConfig.VERSION_NAME
 )
 
 @JsonClass(generateAdapter = true)
@@ -32,13 +38,16 @@ data class LoginRequest(
     val phoneNumber: String,
     val password: String,
     val deviceId: String? = null,
-    val appVersion: String? = "1.0"
+    val platform: String = "Android",
+    val appVersion: String = BuildConfig.VERSION_NAME
 )
 
 @JsonClass(generateAdapter = true)
 data class RecoveryLoginRequest(
     val recoveryCode: String,
-    val deviceId: String? = null
+    val deviceId: String? = null,
+    val platform: String = "Android",
+    val appVersion: String = BuildConfig.VERSION_NAME
 )
 
 @JsonClass(generateAdapter = true)
@@ -137,7 +146,8 @@ data class CreateHomeworkRequest(
     val pageNumbers: String? = null,
     val questionNumbers: String? = null,
     val taskType: String = "HOMEWORK",
-    val mediaUrls: List<String> = emptyList()
+    val mediaUrls: List<String> = emptyList(),
+    val isOfficial: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)
@@ -149,7 +159,8 @@ data class CreateExamRequest(
     val title: String,
     val requiredChapters: String? = null,
     val notes: String? = null,
-    val examType: String = "MONTHLY"
+    val examType: String = "MONTHLY",
+    val isOfficial: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)
@@ -172,27 +183,70 @@ data class CreateEventRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class UpdateContentRequest(
+    val title: String? = null,
+    val description: String? = null,
+    val type: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateHomeworkRequest(
+    val dueDate: String? = null,
+    val title: String? = null,
+    val details: String? = null,
+    val pageNumbers: String? = null,
+    val questionNumbers: String? = null,
+    val isOfficial: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateExamRequest(
+    val examDate: String? = null,
+    val subjectId: String? = null,
+    val title: String? = null,
+    val requiredChapters: String? = null,
+    val notes: String? = null,
+    val isOfficial: Boolean? = null,
+    val examType: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateEventRequest(
+    val eventDate: String? = null,
+    val timeStr: String? = null,
+    val title: String? = null,
+    val description: String? = null,
+    val category: String? = null,
+    val location: String? = null,
+    val isOfficial: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class HomeworksResponse(
     val success: Boolean,
-    val homeworks: List<HomeworkItem> = emptyList()
+    val homeworks: List<HomeworkItem> = emptyList(),
+    val totalCount: Int? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class ExamsResponse(
     val success: Boolean,
-    val exams: List<ExamItem> = emptyList()
+    val exams: List<ExamItem> = emptyList(),
+    val totalCount: Int? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class EventsResponse(
     val success: Boolean,
-    val events: List<SchoolEventItem> = emptyList()
+    val events: List<SchoolEventItem> = emptyList(),
+    val totalCount: Int? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class IssuesResponse(
     val success: Boolean,
-    val issues: List<IssueItem> = emptyList()
+    val issues: List<IssueItem> = emptyList(),
+    val totalCount: Int? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -222,7 +276,74 @@ data class AddCommentRequest(
 @JsonClass(generateAdapter = true)
 data class PostMessageRequest(
     val id: String? = null,
-    val text: String
+    val text: String,
+    val replyToMessageId: String? = null,
+    val mentionUserIds: List<String> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class EditGroupMessageRequest(val text: String)
+
+@JsonClass(generateAdapter = true)
+data class SetChatReactionRequest(val emoji: String, val active: Boolean)
+
+@JsonClass(generateAdapter = true)
+data class UpdateChatSettingsRequest(
+    val readReceiptsEnabled: Boolean? = null,
+    val notificationsEnabled: Boolean? = null,
+    val quietHoursEnabled: Boolean? = null,
+    val quietHoursStartMinute: Int? = null,
+    val quietHoursEndMinute: Int? = null,
+    val timeZone: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ChatSettingsResponse(
+    val success: Boolean = false,
+    val settingsConfigured: Boolean = false,
+    val readReceiptsEnabled: Boolean = true,
+    val notificationsEnabled: Boolean = true,
+    val quietHoursEnabled: Boolean = false,
+    val quietHoursStartMinute: Int = 1320,
+    val quietHoursEndMinute: Int = 420,
+    val timeZone: String = "UTC",
+    val error: ApiError? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GroupMessageEditItem(
+    val id: String,
+    val previousText: String,
+    val updatedText: String,
+    val editedAt: Long,
+    val actorId: String,
+    val actorName: String
+)
+
+@JsonClass(generateAdapter = true)
+data class SetChatMessagePinRequest(val pinned: Boolean)
+
+@JsonClass(generateAdapter = true)
+data class SetChatMessagePinResponse(
+    val success: Boolean = false,
+    val isPinned: Boolean = false,
+    val unchanged: Boolean = false,
+    val pinnedAt: Long? = null,
+    val error: ApiError? = null
+)
+@JsonClass(generateAdapter = true)
+data class GroupMessagePinsResponse(
+    val success: Boolean = false,
+    val groupId: String = "",
+    val count: Int = 0,
+    val maxPins: Int = 5,
+    val pins: List<ChatMessageItem> = emptyList()
+)
+@JsonClass(generateAdapter = true)
+data class GroupMessageEditsResponse(
+    val success: Boolean = false,
+    val messageId: String = "",
+    val edits: List<GroupMessageEditItem> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
@@ -238,6 +359,56 @@ data class ChatMessagesResponse(
     val success: Boolean,
     val messages: List<ChatMessageItem> = emptyList()
 )
+
+@JsonClass(generateAdapter = true)
+data class GroupChatSearchCursor(
+    val beforeTimestamp: Long,
+    val beforeId: String
+)
+
+@JsonClass(generateAdapter = true)
+data class GroupChatSearchResponse(
+    val success: Boolean = false,
+    val groupId: String = "",
+    val query: String = "",
+    val results: List<ChatMessageItem> = emptyList(),
+    val nextCursor: GroupChatSearchCursor? = null
+)
+@JsonClass(generateAdapter = true)
+data class GroupChatAttachmentResponse(
+    val success: Boolean = false,
+    val duplicate: Boolean = false,
+    val message: ChatMessageItem? = null,
+    val error: ApiError? = null
+)
+/** HTTP acknowledgement returned after the Worker persists a group chat message. */
+@JsonClass(generateAdapter = true)
+data class PostGroupMessageResponse(
+    val success: Boolean = false,
+    val message: ChatMessageItem? = null,
+    val error: ApiError? = null
+) {
+    fun confirmsMessage(expectedId: String, expectedGroupId: String, expectedText: String): Boolean =
+        success && message?.let { ack ->
+            ack.id == expectedId &&
+                ack.groupId == expectedGroupId &&
+                ack.text == expectedText.trim() &&
+                ack.status in setOf("SENT", "SENT_TO_SERVER", "DELIVERED_TO_ALL", "READ_BY_ALL")
+        } == true
+}
+
+@JsonClass(generateAdapter = true)
+data class DeleteGroupMessageResponse(
+    val success: Boolean = false,
+    val groupId: String? = null,
+    val messageId: String? = null,
+    val deletedAt: Long? = null,
+    val message: String? = null,
+    val error: ApiError? = null
+) {
+    fun confirmsDeletion(expectedMessageId: String, expectedGroupId: String): Boolean =
+        success && messageId == expectedMessageId && groupId == expectedGroupId
+}
 
 @JsonClass(generateAdapter = true)
 data class ContentsResponse(
@@ -280,6 +451,7 @@ data class GenericResponse(
     val eventId: String? = null,
     val issueId: String? = null,
     val commentId: String? = null,
+    val isTeacherAnswer: Boolean? = null,
     val id: String? = null,
     val error: ApiError? = null
 )
@@ -304,6 +476,26 @@ data class ProfileResponse(
     val user: User? = null
 )
 
+@JsonClass(generateAdapter = true)
+data class RegisteredDevice(
+    val deviceId: String,
+    val platform: String = "Android",
+    val appVersion: String = "",
+    val lastSeen: Long = 0L,
+    val connectedAt: Long = 0L,
+    val isCurrent: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class RegisteredDevicesResponse(
+    val success: Boolean,
+    val maxActiveDevices: Int = 3,
+    val activeDevicesCount: Int = 0,
+    val devices: List<RegisteredDevice> = emptyList(),
+    val message: String? = null,
+    val error: ApiError? = null
+)
+
 interface TanweerApiService {
 
     @POST("api/v1/auth/register")
@@ -315,11 +507,60 @@ interface TanweerApiService {
     @POST("api/v1/auth/recovery-login")
     suspend fun loginWithRecoveryCode(@Body req: RecoveryLoginRequest): Response<AuthResponse>
 
+    @GET("api/v1/auth/devices")
+    suspend fun getRegisteredDevices(): Response<RegisteredDevicesResponse>
+
+    @DELETE("api/v1/auth/devices/{deviceId}")
+    suspend fun revokeRegisteredDevice(@Path("deviceId") deviceId: String): Response<GenericResponse>
+
+    @POST("api/v1/auth/logout")
+    suspend fun logoutCurrentDevice(): Response<GenericResponse>
+
     @GET("api/v1/me")
     suspend fun getProfile(): Response<ProfileResponse>
 
     @POST("api/v1/profile")
     suspend fun updateProfile(@Body req: UpdateProfileRequest): Response<ProfileResponse>
+
+    @POST("api/v1/profile-change-requests")
+    suspend fun submitProfileChangeRequest(
+        @Body req: com.magd.tanweer.data.model.ProfileChangeRequestBody
+    ): Response<com.magd.tanweer.data.model.ProfileChangeSubmitResponse>
+
+    @GET("api/v1/profile-change-requests/my")
+    suspend fun getMyProfileChangeRequests(): Response<com.magd.tanweer.data.model.ProfileChangeRequestsResponse>
+
+    @GET("api/v1/profile-change-requests/inbox")
+    suspend fun getProfileChangeInbox(): Response<com.magd.tanweer.data.model.ProfileChangeRequestsResponse>
+
+    @POST("api/v1/profile-change-requests/{id}/decision")
+    suspend fun decideProfileChangeRequest(
+        @Path("id") requestId: String,
+        @Body req: com.magd.tanweer.data.model.ProfileChangeDecisionRequest
+    ): Response<GenericResponse>
+
+    @POST("api/v1/bug-reports")
+    suspend fun createBugReport(
+        @Body req: com.magd.tanweer.data.model.CreateBugReportRequest
+    ): Response<com.magd.tanweer.data.model.BugReportSubmitResponse>
+
+    @GET("api/v1/bug-reports/my")
+    suspend fun getMyBugReports(): Response<com.magd.tanweer.data.model.BugReportsResponse>
+
+    @POST("api/v1/me/recovery-code")
+    suspend fun generateMyRecoveryCode(): Response<RecoveryCodeResponse>
+
+    @GET("api/v1/notifications")
+    suspend fun getMyNotifications(@Query("archived") archived: Boolean = false): Response<NotificationsResponse>
+
+    @POST("api/v1/notifications/{id}/read")
+    suspend fun markMyNotificationRead(@Path("id") notificationId: String): Response<NotificationMutationResponse>
+
+    @POST("api/v1/notifications/{id}/archive")
+    suspend fun archiveMyNotification(@Path("id") notificationId: String): Response<NotificationMutationResponse>
+
+    @POST("api/v1/notifications/{id}/restore")
+    suspend fun restoreMyNotification(@Path("id") notificationId: String): Response<NotificationMutationResponse>
 
     @GET("api/v1/groups")
     suspend fun getGroups(): Response<GroupsResponse>
@@ -330,6 +571,9 @@ interface TanweerApiService {
         @Body req: com.magd.tanweer.data.model.JoinGroupBody = com.magd.tanweer.data.model.JoinGroupBody()
     ): Response<GenericResponse>
 
+    @POST("api/v1/groups/{id}/leave")
+    suspend fun leaveGroup(@Path("id") groupId: String): Response<GenericResponse>
+
     @POST("api/v1/groups")
     suspend fun createPublicGroup(
         @Body req: com.magd.tanweer.data.model.CreateGroupRequest
@@ -338,11 +582,213 @@ interface TanweerApiService {
     @GET("api/v1/groups/{id}/messages")
     suspend fun getGroupMessages(@Path("id") groupId: String): Response<ChatMessagesResponse>
 
+    @GET("api/v1/groups/{groupId}/messages/search")
+    suspend fun searchGroupChatMessages(
+        @Path("groupId") groupId: String,
+        @Query("q") query: String,
+        @Query("senderId") senderId: String? = null,
+        @Query("from") from: Long? = null,
+        @Query("to") to: Long? = null,
+        @Query("beforeTimestamp") beforeTimestamp: Long? = null,
+        @Query("beforeId") beforeId: String? = null,
+        @Query("limit") limit: Int = 25
+    ): Response<GroupChatSearchResponse>
+    @GET("api/v1/groups/{groupId}/topics")
+    suspend fun getGroupChatTopics(@Path("groupId") groupId: String): Response<GroupChatTopicsResponse>
+
+    @POST("api/v1/groups/{groupId}/topics")
+    suspend fun createGroupChatTopic(
+        @Path("groupId") groupId: String,
+        @Body request: CreateGroupChatTopicRequest
+    ): Response<CreateGroupChatTopicResponse>
+
+    @GET("api/v1/groups/{groupId}/topics/{topicId}/messages")
+    suspend fun getGroupChatTopicMessages(
+        @Path("groupId") groupId: String,
+        @Path("topicId") topicId: String
+    ): Response<GroupChatTopicMessagesResponse>
+
+    @POST("api/v1/groups/{groupId}/topics/{topicId}/messages")
+    suspend fun postGroupChatTopicMessage(
+        @Path("groupId") groupId: String,
+        @Path("topicId") topicId: String,
+        @Body request: PostMessageRequest
+    ): Response<PostGroupMessageResponse>
+
+    @POST("api/v1/groups/{groupId}/topics/{topicId}/close")
+    suspend fun closeGroupChatTopic(
+        @Path("groupId") groupId: String,
+        @Path("topicId") topicId: String
+    ): Response<GenericResponse>
+
+    @GET("api/v1/groups/{groupId}/polls")
+    suspend fun getGroupChatPolls(@Path("groupId") groupId: String): Response<GroupChatPollsResponse>
+
+    @POST("api/v1/groups/{groupId}/polls")
+    suspend fun createGroupChatPoll(
+        @Path("groupId") groupId: String,
+        @Body request: CreateGroupChatPollRequest
+    ): Response<CreateGroupChatPollResponse>
+
+    @POST("api/v1/groups/{groupId}/polls/{pollId}/vote")
+    suspend fun voteGroupChatPoll(
+        @Path("groupId") groupId: String,
+        @Path("pollId") pollId: String,
+        @Body request: VoteGroupChatPollRequest
+    ): Response<GenericResponse>
+
+    @POST("api/v1/groups/{groupId}/polls/{pollId}/close")
+    suspend fun closeGroupChatPoll(
+        @Path("groupId") groupId: String,
+        @Path("pollId") pollId: String
+    ): Response<GenericResponse>
+
     @POST("api/v1/groups/{id}/messages")
     suspend fun postGroupMessage(
         @Path("id") groupId: String,
         @Body req: PostMessageRequest
+    ): Response<PostGroupMessageResponse>
+
+    @Multipart
+    @POST("api/v1/groups/{id}/attachments")
+    suspend fun uploadGroupChatAttachment(
+        @Path("id") groupId: String,
+        @Part file: MultipartBody.Part,
+        @Part("clientNonce") clientNonce: RequestBody,
+        @Part("durationMs") durationMs: RequestBody? = null
+    ): Response<GroupChatAttachmentResponse>
+
+    @GET("api/v1/groups/{groupId}/attachments/{attachmentId}")
+    suspend fun downloadGroupChatAttachment(
+        @Path("groupId") groupId: String,
+        @Path("attachmentId") attachmentId: String
+    ): Response<ResponseBody>
+    @DELETE("api/v1/groups/{groupId}/messages/{messageId}")
+    suspend fun deleteGroupMessage(
+        @Path("groupId") groupId: String,
+        @Path("messageId") messageId: String
+    ): Response<DeleteGroupMessageResponse>
+    @PATCH("api/v1/groups/{groupId}/messages/{messageId}")
+    suspend fun editGroupMessage(
+        @Path("groupId") groupId: String,
+        @Path("messageId") messageId: String,
+        @Body request: EditGroupMessageRequest
     ): Response<GenericResponse>
+
+    @POST("api/v1/groups/{groupId}/messages/{messageId}/reactions")
+    suspend fun toggleGroupMessageReaction(
+        @Path("groupId") groupId: String,
+        @Path("messageId") messageId: String,
+        @Body request: SetChatReactionRequest
+    ): Response<GenericResponse>
+
+    @GET("api/v1/groups/{groupId}/messages/pins")
+    suspend fun getGroupMessagePins(
+        @Path("groupId") groupId: String
+    ): Response<GroupMessagePinsResponse>
+    @POST("api/v1/groups/{groupId}/messages/{messageId}/pin")
+    suspend fun setGroupMessagePin(
+        @Path("groupId") groupId: String,
+        @Path("messageId") messageId: String,
+        @Body request: SetChatMessagePinRequest
+    ): Response<SetChatMessagePinResponse>
+    @GET("api/v1/groups/{groupId}/messages/{messageId}/edits")
+    suspend fun getGroupMessageEdits(
+        @Path("groupId") groupId: String,
+        @Path("messageId") messageId: String
+    ): Response<GroupMessageEditsResponse>
+
+    // Private one-to-one messaging is intentionally independent from group chat.
+    @GET("api/v1/chat/private/contacts")
+    suspend fun getPrivateChatContacts(): Response<PrivateChatContactsResponse>
+
+    @GET("api/v1/chat/private/search")
+    suspend fun searchPrivateMessages(
+        @Query("q") query: String,
+        @Query("conversationId") conversationId: String? = null
+    ): Response<PrivateChatSearchResponse>
+
+    @GET("api/v1/chat/private/conversations")
+    suspend fun getPrivateConversations(
+        @Query("archived") archived: Boolean = false
+    ): Response<PrivateConversationsResponse>
+
+    @POST("api/v1/chat/private/conversations")
+    suspend fun createPrivateConversation(
+        @Body request: CreatePrivateConversationRequest
+    ): Response<CreatePrivateConversationResponse>
+
+    @GET("api/v1/chat/private/conversations/{conversationId}/messages")
+    suspend fun getPrivateMessages(
+        @Path("conversationId") conversationId: String
+    ): Response<PrivateChatMessagesResponse>
+
+    @POST("api/v1/chat/private/conversations/{conversationId}/messages")
+    suspend fun sendPrivateMessage(
+        @Path("conversationId") conversationId: String,
+        @Body request: SendPrivateMessageRequest
+    ): Response<SendPrivateMessageResponse>
+
+    @Multipart
+    @POST("api/v1/chat/private/conversations/{conversationId}/attachments")
+    suspend fun uploadPrivateChatAttachment(
+        @Path("conversationId") conversationId: String,
+        @Part file: MultipartBody.Part,
+        @Part("clientNonce") clientNonce: RequestBody
+    ): Response<SendPrivateMessageResponse>
+
+    @GET("api/v1/chat/private/attachments/{attachmentId}")
+    suspend fun downloadPrivateChatAttachment(
+        @Path("attachmentId") attachmentId: String
+    ): Response<ResponseBody>
+
+    @DELETE("api/v1/chat/private/attachments/{attachmentId}")
+    suspend fun deletePrivateChatAttachment(
+        @Path("attachmentId") attachmentId: String
+    ): Response<PrivateChatAttachmentDeleteResponse>
+
+    @POST("api/v1/chat/private/conversations/{conversationId}/read")
+    suspend fun markPrivateConversationRead(
+        @Path("conversationId") conversationId: String
+    ): Response<MarkPrivateConversationReadResponse>
+
+    @POST("api/v1/chat/private/conversations/{conversationId}/unread")
+    suspend fun markPrivateConversationUnread(
+        @Path("conversationId") conversationId: String
+    ): Response<PrivateChatUnreadResponse>
+
+    @POST("api/v1/chat/private/messages/{messageId}/delivered")
+    suspend fun markPrivateMessageDelivered(
+        @Path("messageId") messageId: String
+    ): Response<GenericResponse>
+
+    @PATCH("api/v1/chat/private/conversations/{conversationId}/settings")
+    suspend fun updatePrivateConversationSettings(
+        @Path("conversationId") conversationId: String,
+        @Body request: UpdatePrivateConversationSettingsRequest
+    ): Response<PrivateConversationSettingsResponse>
+
+    @POST("api/v1/chat/private/users/{targetUserId}/block")
+    suspend fun blockPrivateUser(
+        @Path("targetUserId") targetUserId: String
+    ): Response<GenericResponse>
+
+    @HTTP(method = "DELETE", path = "api/v1/chat/private/users/{targetUserId}/block", hasBody = false)
+    suspend fun unblockPrivateUser(
+        @Path("targetUserId") targetUserId: String
+    ): Response<GenericResponse>
+
+    @POST("api/v1/chat/private/messages/{messageId}/report")
+    suspend fun reportPrivateMessage(
+        @Path("messageId") messageId: String,
+        @Body request: ReportPrivateMessageRequest
+    ): Response<PrivateMessageReportResponse>
+
+    @GET("api/v1/chat/settings")
+    suspend fun getChatSettings(): Response<ChatSettingsResponse>
+
+    @PATCH("api/v1/chat/settings")
+    suspend fun updateChatSettings(@Body request: UpdateChatSettingsRequest): Response<ChatSettingsResponse>
 
     @GET("api/v1/schedule/{groupId}")
     suspend fun getSchedule(@Path("groupId") groupId: String): Response<com.magd.tanweer.data.model.ScheduleResponse>
@@ -389,6 +835,12 @@ interface TanweerApiService {
 
     @GET("api/v1/groups/{groupId}/members")
     suspend fun getGroupMembers(@Path("groupId") groupId: String): Response<com.magd.tanweer.data.model.GroupMembersResponse>
+
+    @PATCH("api/v1/groups/{groupId}/metadata")
+    suspend fun updateGroupMetadata(
+        @Path("groupId") groupId: String,
+        @Body request: UpdateGroupMetadataRequest
+    ): Response<GenericResponse>
 
     @POST("api/v1/groups/{groupId}/members/{userId}/role")
     suspend fun updateGroupMemberRole(
@@ -459,6 +911,15 @@ interface TanweerApiService {
     @POST("api/v1/content")
     suspend fun createContent(@Body req: CreateContentRequest): Response<GenericResponse>
 
+    @PATCH("api/v1/content/{id}")
+    suspend fun updateContent(
+        @Path("id") contentId: String,
+        @Body req: UpdateContentRequest
+    ): Response<GenericResponse>
+
+    @DELETE("api/v1/content/{id}")
+    suspend fun deleteContent(@Path("id") contentId: String): Response<GenericResponse>
+
     @POST("api/v1/content/{id}/useful")
     suspend fun voteUseful(@Path("id") contentId: String): Response<GenericResponse>
 
@@ -494,6 +955,35 @@ interface TanweerApiService {
         @Body req: com.magd.tanweer.data.model.VoteDecisionRequest
     ): Response<GenericResponse>
 
+    @GET("api/v1/attendance/me")
+    suspend fun getMyAttendanceStatus(): Response<MyAttendanceStatusResponse>
+
+    @POST("api/v1/attendance/check-in")
+    suspend fun checkInAttendance(): Response<AttendanceActionResponse>
+
+    @GET("api/v1/attendance/groups")
+    suspend fun getAttendanceGroups(): Response<AttendanceGroupsResponse>
+
+    @PATCH("api/v1/attendance/groups/{groupId}/settings")
+    suspend fun updateAttendanceSetting(
+        @Path("groupId") groupId: String,
+        @Body request: AttendanceGroupSettingRequest
+    ): Response<GenericResponse>
+
+    @GET("api/v1/attendance/groups/{groupId}/roster")
+    suspend fun getAttendanceRoster(
+        @Path("groupId") groupId: String,
+        @Query("from") fromDate: String,
+        @Query("to") toDate: String
+    ): Response<AttendanceRosterResponse>
+
+    @PATCH("api/v1/attendance/groups/{groupId}/students/{studentId}/{attendanceDate}")
+    suspend fun correctAttendanceRecord(
+        @Path("groupId") groupId: String,
+        @Path("studentId") studentId: String,
+        @Path("attendanceDate") attendanceDate: String,
+        @Body request: AttendanceCorrectionRequest
+    ): Response<AttendanceActionResponse>
     @GET("api/v1/dashboards/teacher")
     suspend fun getTeacherDashboard(): Response<com.magd.tanweer.data.model.TeacherDashboardResponse>
 
@@ -503,11 +993,29 @@ interface TanweerApiService {
     @GET("api/v1/dashboards/admin")
     suspend fun getAdminDashboard(): Response<com.magd.tanweer.data.model.AdminDashboardResponse>
 
+    @PATCH("api/v1/admin/users/{userId}/status")
+    suspend fun updateSchoolStudentStatus(
+        @Path("userId") userId: String,
+        @Body req: com.magd.tanweer.data.model.UpdateStudentStatusRequest
+    ): Response<GenericResponse>
+
+    @DELETE("api/v1/admin/students/{userId}/class-membership")
+    suspend fun removeSchoolStudentFromClass(@Path("userId") userId: String): Response<GenericResponse>
+
     @GET("api/v1/homeworks")
     suspend fun getHomeworks(@Query("groupId") groupId: String): Response<HomeworksResponse>
 
     @POST("api/v1/homeworks")
     suspend fun createHomework(@Body req: CreateHomeworkRequest): Response<GenericResponse>
+
+    @PATCH("api/v1/homeworks/{id}")
+    suspend fun updateHomework(
+        @Path("id") homeworkId: String,
+        @Body req: UpdateHomeworkRequest
+    ): Response<GenericResponse>
+
+    @DELETE("api/v1/homeworks/{id}")
+    suspend fun deleteHomework(@Path("id") homeworkId: String): Response<GenericResponse>
 
     @POST("api/v1/homeworks/{id}/toggle")
     suspend fun toggleHomework(
@@ -524,6 +1032,12 @@ interface TanweerApiService {
     @POST("api/v1/exams")
     suspend fun createExam(@Body req: CreateExamRequest): Response<GenericResponse>
 
+    @PATCH("api/v1/exams/{id}")
+    suspend fun updateExam(
+        @Path("id") examId: String,
+        @Body req: UpdateExamRequest
+    ): Response<GenericResponse>
+
     @DELETE("api/v1/exams/{id}")
     suspend fun deleteExam(@Path("id") id: String): Response<GenericResponse>
 
@@ -536,14 +1050,29 @@ interface TanweerApiService {
     @GET("api/v1/events")
     suspend fun getEvents(@Query("groupId") groupId: String): Response<EventsResponse>
 
+    @POST("api/v1/events/{eventId}/dismiss")
+    suspend fun dismissSchoolAnnouncement(@Path("eventId") eventId: String): Response<GenericResponse>
+
     @POST("api/v1/events")
     suspend fun createEvent(@Body req: CreateEventRequest): Response<GenericResponse>
+
+    @PATCH("api/v1/events/{id}")
+    suspend fun updateEvent(
+        @Path("id") eventId: String,
+        @Body req: UpdateEventRequest
+    ): Response<GenericResponse>
+
+    @DELETE("api/v1/events/{id}")
+    suspend fun deleteEvent(@Path("id") eventId: String): Response<GenericResponse>
 
     @GET("api/v1/issues")
     suspend fun getIssues(@Query("groupId") groupId: String): Response<IssuesResponse>
 
     @GET("api/v1/issues/{id}")
     suspend fun getIssueDetails(@Path("id") id: String): Response<IssueDetailResponse>
+
+    @DELETE("api/v1/issues/{id}")
+    suspend fun deleteIssue(@Path("id") id: String): Response<GenericResponse>
 
     @POST("api/v1/issues")
     suspend fun createIssue(@Body req: CreateIssueRequest): Response<GenericResponse>
@@ -582,12 +1111,59 @@ interface GitHubApiService {
 }
 
 object NetworkModule {
-    private const val BASE_URL = "https://tanweer.magd.workers.dev/"
+    private val BASE_URL = BuildConfig.API_BASE_URL
     private const val GITHUB_BASE_URL = "https://api.github.com/"
-    private var authToken: String? = null
+    @Volatile private var authToken: String? = null
+    @Volatile private var installationDeviceId: String? = null
+
+    val deviceId: String
+        get() = installationDeviceId.orEmpty()
+
+    fun setDeviceId(deviceId: String?) {
+        installationDeviceId = deviceId?.trim()?.takeIf { it.length in 8..128 }
+    }
 
     fun setAuthToken(token: String?) {
-        authToken = token
+        authToken = token?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Returns the active session token used by the API auth interceptor.
+     * Media downloads outside Retrofit must use this same source of truth.
+     */
+    fun currentAuthToken(): String? = authToken
+
+    val apiBaseUrl: String
+        get() = BASE_URL
+
+    /**
+     * Resolves a server-returned relative URL against the selected build flavor.
+     * Absolute HTTP(S) URLs (for example, external media hosts) remain untouched.
+     */
+    fun resolveApiUrl(url: String): String {
+        val trimmed = url.trim()
+        if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return trimmed
+        }
+
+        return "${BASE_URL.trimEnd('/')}/${trimmed.trimStart('/')}"
+    }
+
+    /**
+     * Builds a WebSocket URL from the same API origin used by Retrofit.
+     */
+    fun resolveWebSocketUrl(path: String): String {
+        val websocketBaseUrl = when {
+            BASE_URL.startsWith("https://", ignoreCase = true) ->
+                "wss://${BASE_URL.substringAfter("://")}"
+            BASE_URL.startsWith("http://", ignoreCase = true) ->
+                "ws://${BASE_URL.substringAfter("://")}"
+            else -> throw IllegalStateException("Unsupported API base URL scheme")
+        }
+
+        return "${websocketBaseUrl.trimEnd('/')}/${path.trimStart('/')}"
     }
 
     private val moshi = Moshi.Builder()
@@ -598,14 +1174,23 @@ object NetworkModule {
 
     private val authInterceptor = Interceptor { chain ->
         val original = chain.request()
+        val isApiRequest = isTanweerApiOrigin(original.url.toString(), BASE_URL)
+        val sessionHeaders = buildApiSessionHeaders(
+            remoteUrl = original.url.toString(),
+            apiBaseUrl = BASE_URL,
+            authToken = authToken,
+            deviceId = installationDeviceId,
+            appVersion = BuildConfig.VERSION_NAME,
+            appVersionCode = BuildConfig.VERSION_CODE.toString()
+        )
         val builder = original.newBuilder()
-        authToken?.let {
-            builder.addHeader("Authorization", "Bearer $it")
-        }
-        builder.addHeader("X-App-Version", BuildConfig.VERSION_NAME)
-        builder.addHeader("X-App-Version-Code", BuildConfig.VERSION_CODE.toString())
+            .removeHeader("Authorization")
+            .removeHeader("X-Device-Id")
+            .removeHeader("X-App-Version")
+            .removeHeader("X-App-Version-Code")
+        sessionHeaders.forEach { (name, value) -> builder.header(name, value) }
         val response = chain.proceed(builder.build())
-        if (response.code == 401 && !original.url.encodedPath.contains("/auth/")) {
+        if (isApiRequest && response.code == 401 && !original.url.encodedPath.contains("/auth/")) {
             onSessionExpired?.invoke()
         }
         response

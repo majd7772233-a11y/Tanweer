@@ -1,27 +1,117 @@
 package com.magd.tanweer.data.repository
 
 import android.util.Log
+import androidx.room.withTransaction
 import com.magd.tanweer.data.local.*
 import com.magd.tanweer.data.model.*
 import com.magd.tanweer.data.remote.*
+import com.magd.tanweer.data.sync.IssueDataSyncCoordinator
+import com.magd.tanweer.data.sync.IssueDetailsRefreshResult
 import com.magd.tanweer.data.sync.UnifiedMutationQueue
 import com.magd.tanweer.util.ImageProcessingUtils
 import com.magd.tanweer.util.ProcessedPageResult
+import com.magd.tanweer.util.DataGenerationPolicy
+import com.magd.tanweer.util.isConfirmedServerWrite
+import com.magd.tanweer.util.ServerSnapshotReconciliation
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.Buffer
+import okio.BufferedSink
+import okio.ForwardingSink
+import okio.buffer
+import java.util.UUID
 import okhttp3.RequestBody.Companion.asRequestBody
 
+enum class GroupChatPinActionResult { SUCCESS, LIMIT_REACHED, FAILED }
+
+data class GroupChatTypingEvent(
+    val groupId: String,
+    val userId: String,
+    val fullName: String,
+    val isTyping: Boolean
+)
+data class GroupChatSearchPage(
+    val messages: List<ChatMessageItem>,
+    val nextCursor: GroupChatSearchCursor?,
+    val cachedOnly: Boolean
+)
+private const val MAX_GROUP_CHAT_ATTACHMENT_BYTES = 1_800_000
+private const val MAX_PENDING_GROUP_CHAT_ATTACHMENTS = 3
+
+private class GroupAttachmentProgressRequestBody(
+    private val delegate: RequestBody,
+    private val onProgress: (uploadedBytes: Long, totalBytes: Long) -> Unit
+) : RequestBody() {
+    override fun contentType() = delegate.contentType()
+    override fun contentLength(): Long = delegate.contentLength()
+    override fun writeTo(sink: BufferedSink) {
+        val totalBytes = contentLength()
+        var uploadedBytes = 0L
+        val countingSink = object : ForwardingSink(sink) {
+            override fun write(source: Buffer, byteCount: Long) {
+                super.write(source, byteCount)
+                uploadedBytes += byteCount
+                onProgress(uploadedBytes, totalBytes)
+            }
+        }
+        val bufferedSink = countingSink.buffer()
+        delegate.writeTo(bufferedSink)
+        bufferedSink.flush()
+    }
+}
+private fun mapExamEntity(entity: ExamEntity): ExamItem = ExamItem(
+    id = entity.id,
+    groupId = entity.groupId,
+    examDate = entity.examDate,
+    subjectId = entity.subjectId,
+    title = entity.title,
+    requiredChapters = entity.requiredChapters,
+    notes = entity.notes,
+    subjectName = entity.subjectName,
+    subjectIcon = entity.subjectIcon,
+    colorHex = entity.colorHex,
+    isCompleted = entity.isCompleted,
+    examType = if (entity.examType == "QUIZ") "MONTHLY" else entity.examType,
+    syncStatus = entity.syncStatus,
+    isOfficial = entity.isOfficial,
+    createdBy = entity.createdBy
+)
+
+private fun buildExamCreatePayload(exam: ExamEntity): String =
+    JSONObject().apply {
+        put("id", exam.id)
+        put("groupId", exam.groupId)
+        put("examDate", exam.examDate)
+        put("subjectId", exam.subjectId)
+        put("title", exam.title)
+        put("requiredChapters", exam.requiredChapters)
+        put("notes", exam.notes)
+        put("examType", exam.examType)
+        put("isOfficial", exam.isOfficial)
+    }.toString()
 sealed class SyncResult {
     data class Success(val count: Int = 0) : SyncResult()
     data class Offline(val reason: String = "وضع عدم الاتصال") : SyncResult()
@@ -35,6 +125,10 @@ class TanweerRepository(
     val chatManager: RealtimeChatManager = RealtimeChatManager()
 ) {
     val mutationQueue = UnifiedMutationQueue.getInstance(db, api)
+    val privateChat = PrivateChatRepository(db, api)
+    private val examMutationMutex = Mutex()
+    private val homeworkMutationMutex = Mutex()
+    private val issueDataMutex = IssueDataSyncCoordinator.mutex
 
     init {
         mutationQueue.start()
@@ -86,7 +180,10 @@ class TanweerRepository(
                 phoneNumber = phone,
                 password = pass,
                 gradeId = gradeId,
-                sectionId = sectionId.uppercase()
+                sectionId = sectionId.uppercase(),
+                deviceId = NetworkModule.deviceId,
+                platform = "Android",
+                appVersion = com.magd.tanweer.BuildConfig.VERSION_NAME
             )
             val res = api.register(req)
             val body = res.body()
@@ -117,6 +214,8 @@ class TanweerRepository(
                         )
                     )
                 )
+                mutationQueue.isDrainAllowed = false
+                mutationQueue.start()
                 Result.success(Pair(body.user, body.recoveryCode ?: ""))
             } else {
                 val errorMsg = body?.error?.message ?: res.errorBody()?.string()?.takeIf { it.isNotBlank() } ?: "تعذر إنشاء الحساب، يرجى المحاولة لاحقاً"
@@ -130,7 +229,15 @@ class TanweerRepository(
 
     suspend fun login(phone: String, pass: String): Result<User> = withContext(Dispatchers.IO) {
         try {
-            val res = api.login(LoginRequest(phoneNumber = phone, password = pass))
+            val res = api.login(
+                LoginRequest(
+                    phoneNumber = phone,
+                    password = pass,
+                    deviceId = NetworkModule.deviceId,
+                    platform = "Android",
+                    appVersion = com.magd.tanweer.BuildConfig.VERSION_NAME
+                )
+            )
             val body = res.body()
             if (res.isSuccessful && body?.success == true && body.user != null && body.token != null) {
                 NetworkModule.setAuthToken(body.token)
@@ -146,6 +253,8 @@ class TanweerRepository(
                         token = body.token
                     )
                 )
+                mutationQueue.isDrainAllowed = false
+                mutationQueue.start()
                 Result.success(body.user)
             } else {
                 val errorMsg = body?.error?.message ?: "بيانات الدخول غير صحيحة"
@@ -159,7 +268,14 @@ class TanweerRepository(
 
     suspend fun loginWithRecoveryCode(code: String): Result<User> = withContext(Dispatchers.IO) {
         try {
-            val res = api.loginWithRecoveryCode(RecoveryLoginRequest(recoveryCode = code))
+            val res = api.loginWithRecoveryCode(
+                RecoveryLoginRequest(
+                    recoveryCode = code,
+                    deviceId = NetworkModule.deviceId,
+                    platform = "Android",
+                    appVersion = com.magd.tanweer.BuildConfig.VERSION_NAME
+                )
+            )
             val body = res.body()
             if (res.isSuccessful && body?.success == true && body.user != null && body.token != null) {
                 NetworkModule.setAuthToken(body.token)
@@ -175,6 +291,8 @@ class TanweerRepository(
                         token = body.token
                     )
                 )
+                mutationQueue.isDrainAllowed = false
+                mutationQueue.start()
                 Result.success(body.user)
             } else {
                 val errorMsg = body?.error?.message ?: "رمز الاسترداد غير صحيح أو منتهي الصلاحية"
@@ -191,27 +309,28 @@ class TanweerRepository(
         gradeId: Int?,
         sectionId: String?
     ): Result<User> = withContext(Dispatchers.IO) {
+        if (gradeId != null || sectionId != null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("????? ???? ?? ?????? ??? ?? ??? ??? ??? ????? ????????")
+            )
+        }
         val currentUserEntity = db.userDao().getUserSync()
             ?: return@withContext Result.failure(Exception("لا يوجد مستخدم مسجل حالياً"))
 
         val newFullName = fullName ?: currentUserEntity.fullName
-        val newGradeId = gradeId ?: currentUserEntity.gradeId
-        val newSectionId = sectionId ?: currentUserEntity.sectionId
-        val newGroupId = if (newGradeId != null && newSectionId != null) "class_${newGradeId}_${newSectionId.uppercase()}" else currentUserEntity.defaultGroupId
-
-        val gradeToUpdate = if (gradeId != null && gradeId != currentUserEntity.gradeId) gradeId else null
-        val sectionToUpdate = if (sectionId != null && sectionId.uppercase() != currentUserEntity.sectionId?.uppercase()) sectionId.uppercase() else null
 
         try {
             val res = api.updateProfile(
                 UpdateProfileRequest(
                     fullName = fullName?.trim()?.takeIf { it.isNotBlank() },
-                    gradeId = gradeToUpdate,
-                    sectionId = sectionToUpdate
+                    gradeId = null,
+                    sectionId = null
                 )
             )
-            if (!res.isSuccessful || res.body()?.user == null) {
-                val errorMsg = res.body()?.message ?: res.errorBody()?.string()?.takeIf { it.isNotBlank() } ?: res.message().let { if (it.isNullOrBlank()) "فشل تحديث بيانات الحساب على السيرفر" else it }
+            if (!res.isSuccessful || res.body()?.success != true || res.body()?.user == null) {
+                val errorMsg = res.body()?.message
+                    ?: res.errorBody()?.string()?.takeIf { it.isNotBlank() }
+                    ?: res.message().let { if (it.isNullOrBlank()) "فشل تحديث بيانات الحساب على السيرفر" else it }
                 return@withContext Result.failure(Exception(errorMsg))
             }
             val updatedUser = res.body()!!.user!!
@@ -229,9 +348,6 @@ class TanweerRepository(
                 )
             )
 
-            // If class changed, re-sync groups to reflect current membership from server
-            syncGroups()
-
             Result.success(updatedUser)
         } catch (e: Exception) {
             Log.e("TanweerRepository", "Update profile error", e)
@@ -239,18 +355,109 @@ class TanweerRepository(
         }
     }
 
-    suspend fun logout(context: android.content.Context? = null) = withContext(Dispatchers.IO) {
-        mutationQueue.stop()
-        chatManager.disconnect()
-        NetworkModule.setAuthToken(null)
-        // Complete isolation: clear all local database tables so subsequent users never see prior user's cached data
-        db.clearAllTables()
-        if (context != null) {
-            com.magd.tanweer.util.StudentNotebookManager.clearAllUserData(context)
+    suspend fun getRegisteredDevices(): Result<com.magd.tanweer.data.remote.RegisteredDevicesResponse> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getRegisteredDevices()
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(body)
+            } else {
+                val message = body?.error?.message ?: response.errorBody()?.string()?.takeIf { it.isNotBlank() }
+                    ?: body?.message ?: "تعذر تحميل قائمة الأجهزة"
+                Result.failure(Exception(message))
+            }
+        } catch (e: Exception) {
+            Log.e("TanweerRepository", "Load registered devices failed", e)
+            Result.failure(Exception("تعذر الاتصال بالخادم لتحميل الأجهزة المسجلة"))
+        }
+    }
+
+    suspend fun revokeRegisteredDevice(deviceId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.revokeRegisteredDevice(deviceId)
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(Unit)
+            } else {
+                val message = body?.message ?: body?.error?.message
+                    ?: response.errorBody()?.string()?.takeIf { it.isNotBlank() }
+                    ?: "تعذر إزالة الجهاز"
+                Result.failure(Exception(message))
+            }
+        } catch (e: Exception) {
+            Log.e("TanweerRepository", "Revoke registered device failed", e)
+            Result.failure(Exception("تعذر الاتصال بالخادم لإزالة الجهاز"))
+        }
+    }
+
+    suspend fun logout(
+        context: android.content.Context? = null,
+        revokeServerSession: Boolean = true,
+        preservedGenerationMarker: String? = null,
+        wipeAllPrivateFiles: Boolean = false
+    ) = withContext(Dispatchers.IO) {
+        if (revokeServerSession && !NetworkModule.currentAuthToken().isNullOrBlank()) {
             try {
-                val prefs = context.getSharedPreferences("tanweer_prefs", android.content.Context.MODE_PRIVATE)
-                prefs.edit().remove("auth_token").apply()
-            } catch (_: Exception) {}
+                val response = api.logoutCurrentDevice()
+                if (!response.isSuccessful || response.body()?.success != true) {
+                    Log.w("TanweerRepository", "Server did not confirm logout (HTTP ${response.code()})")
+                }
+            } catch (e: Exception) {
+                Log.w("TanweerRepository", "Could not revoke server session during offline logout: ${e.message}")
+            }
+        }
+
+        mutationQueue.isDrainAllowed = false
+        invalidateChatConnection()
+        mutationQueue.stopAndAwait()
+
+        if (context != null) {
+            val homeworkIds = runCatching { db.homeworkDao().getAllHomeworkIds() }
+                .onFailure { Log.w("TanweerRepository", "Could not read homework reminder IDs before reset", it) }
+                .getOrDefault(emptyList())
+            val examIds = runCatching { db.examDao().getAllExamIds() }
+                .onFailure { Log.w("TanweerRepository", "Could not read exam reminder IDs before reset", it) }
+                .getOrDefault(emptyList())
+
+            com.magd.tanweer.data.notifications.TanweerNotificationManager
+                .cancelAccountReminders(context, homeworkIds, examIds)
+            com.magd.tanweer.util.StudentNotebookManager.clearAllUserData(context)
+
+            if (wipeAllPrivateFiles) {
+                // Only the explicit system-wide purge removes shared downloaded books
+                // and every app-private cache. Ordinary logout keeps shared PDF downloads.
+                clearDirectoryContents(context.filesDir)
+                clearDirectoryContents(context.cacheDir)
+                context.externalCacheDir?.let(::clearDirectoryContents)
+                clearDirectoryContents(context.noBackupFilesDir)
+            }
+        }
+
+        db.clearAllTables()
+        NetworkModule.setAuthToken(null)
+
+        if (context != null) {
+            val prefs = context.getSharedPreferences("tanweer_prefs", android.content.Context.MODE_PRIVATE)
+            val editor = prefs.edit()
+            com.magd.tanweer.util.LocalAccountDataPolicy.keysToRemove(prefs.all.keys).forEach(editor::remove)
+            if (!editor.commit()) {
+                Log.w("TanweerRepository", "Could not persist every account-scoped preference cleanup")
+            }
+            if (preservedGenerationMarker != null) {
+                Log.d("TanweerRepository", "Preserving active data-generation marker during forced reset")
+            }
+        }
+    }
+
+    private fun clearDirectoryContents(directory: File) {
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw IOException("تعذر إنشاء مجلد التخزين لتنظيف بيانات الحساب")
+        }
+        val children = directory.listFiles() ?: throw IOException("تعذر قراءة محتويات مجلد بيانات التطبيق")
+        children.forEach { child ->
+            if (!child.deleteRecursively() && child.exists()) {
+                throw IOException("تعذر حذف ملف محلي أثناء تصفير بيانات الحساب")
+            }
         }
     }
 
@@ -258,25 +465,41 @@ class TanweerRepository(
     // UNIFIED SYNC ENGINE: Server -> Sync Engine -> Room -> Compose UI
     // =========================================================================
 
+    /**
+     * Startup reconciliation. The server is authoritative: refresh the signed-in
+     * user's profile and active memberships first, then fetch the current academic
+     * view and every server-backed section for every group the user actively belongs to.
+     */
     suspend fun syncInitial(groupId: String, todayDate: String): SyncResult = withContext(Dispatchers.IO) {
         try {
             val results = mutableListOf<SyncResult>()
+
+            // These must run first because they determine the current server identity
+            // and the set of groups the authenticated account is allowed to access.
             results.add(syncProfile())
             results.add(syncGroups())
-            if (groupId.isNotBlank()) {
-                results.add(syncSchedule(groupId))
-                results.add(syncDay(groupId, todayDate))
-                results.add(syncHomeworks(groupId))
-                results.add(syncExams(groupId))
-                results.add(syncIssues(groupId))
-                results.add(syncEvents(groupId))
-                val user = db.userDao().getUserSync()
-                if (user != null && user.gradeId != null) {
-                    results.add(syncBooks(user.gradeId))
-                }
+
+            val refreshedUser = db.userDao().getUserSync()
+            val activeGroups = db.groupDao().getMyGroupsSync()
+            val effectiveGroupId = activeGroups.firstOrNull { it.id == groupId }?.id
+                ?: activeGroups.firstOrNull { it.id == refreshedUser?.defaultGroupId }?.id
+                ?: activeGroups.firstOrNull()?.id
+                ?: ""
+
+            // Daily view is date-scoped; the complete group archives are synchronized below.
+            if (effectiveGroupId.isNotBlank() && todayDate.isNotBlank()) {
+                results.add(syncDay(effectiveGroupId, todayDate))
             }
-            // Sync cross-group historical archive so moving between grades/groups preserves student's complete academic history
-            results.add(syncStudentAcademicArchive())
+
+            // This fetches the cross-group archive and reconciles lessons, homework,
+            // exams, events, schedules, issues, and the selected calendar month.
+            results.add(syncStudentAcademicArchive(todayDate.takeIf { it.length >= 7 }?.take(7)))
+
+            // Books belong to the student's grade, not to a particular joined group.
+            // New accounts with no group membership must still receive their catalog.
+            refreshedUser?.gradeId?.let { gradeId ->
+                results.add(syncBooks(gradeId))
+            }
 
             val errors = results.filterIsInstance<SyncResult.Error>()
             val offlines = results.filterIsInstance<SyncResult.Offline>()
@@ -290,50 +513,64 @@ class TanweerRepository(
                 else -> SyncResult.Success()
             }
         } catch (e: Exception) {
-            Log.e("TanweerRepository", "Initial sync error", e)
+            Log.e("TanweerRepository", "Initial server reconciliation error", e)
             SyncResult.Offline("وضع عدم الاتصال: تعذر إكمال المزامنة الكاملة")
         }
     }
 
     suspend fun syncContents(groupId: String): SyncResult = withContext(Dispatchers.IO) {
+        if (groupId.isBlank()) return@withContext SyncResult.Offline()
         try {
             val res = api.getContents(groupId)
-            if (res.isSuccessful && res.body() != null) {
-                // Clear previously synced contents for this group so deletions on server are reflected locally,
-                // while preserving any offline/pending content creations.
-                db.contentDao().clearSyncedContents(groupId)
-                val list = res.body()!!.contents
-                if (list.isNotEmpty()) {
-                    val entities = list.map { it ->
-                        val mediaJson = if (it.media.isNotEmpty()) {
-                            try {
-                                org.json.JSONArray(it.media.map { m -> m.url }).toString()
-                            } catch (_: Exception) { "[]" }
-                        } else "[]"
-                        ContentEntity(
-                            id = it.id,
-                            groupId = it.groupId,
-                            studyDate = it.studyDate,
-                            subjectId = it.subjectId,
-                            type = it.type,
-                            title = it.title,
-                            description = it.description,
-                            createdBy = it.createdBy,
-                            authorName = it.authorName,
-                            authorGradeSection = it.authorGradeSection,
-                            viewsCount = it.viewsCount,
-                            usefulCount = it.usefulCount,
-                            createdAt = it.createdAt,
-                            subjectName = it.subjectName,
-                            subjectIcon = it.subjectIcon,
-                            colorHex = it.colorHex,
-                            mediaUrlsJson = mediaJson,
-                            syncStatus = "SYNCED"
-                        )
-                    }
-                    db.contentDao().insertContents(entities)
+            val body = res.body()
+            if (res.isSuccessful && body?.success == true) {
+                val list = body.contents
+                if (!ServerSnapshotValidation.hasMatchingCount(body.totalCount, list.size) ||
+                    !ServerSnapshotValidation.hasUniqueNonBlankIds(list.map { it.id }) ||
+                    list.any { it.groupId != groupId }
+                ) {
+                    return@withContext SyncResult.Error(
+                        "لقطة الدروس غير مكتملة أو مكررة أو لا تطابق المجموعة المطلوبة؛ احتُفظت البيانات المحلية دون مسحها"
+                    )
                 }
-                SyncResult.Success()
+
+                val entities = list.map { item ->
+                    val mediaJson = if (item.media.isNotEmpty()) {
+                        try {
+                            ContentMediaJson.serialize(item.media)
+                        } catch (_: Exception) { "[]" }
+                    } else "[]"
+                    ContentEntity(
+                        id = item.id,
+                        groupId = item.groupId,
+                        studyDate = item.studyDate,
+                        subjectId = item.subjectId,
+                        type = item.type,
+                        title = item.title,
+                        description = item.description,
+                        createdBy = item.createdBy,
+                        authorName = item.authorName,
+                        authorGradeSection = item.authorGradeSection,
+                        viewsCount = item.viewsCount,
+                        usefulCount = item.usefulCount,
+                        createdAt = item.createdAt,
+                        subjectName = item.subjectName,
+                        subjectIcon = item.subjectIcon,
+                        colorHex = item.colorHex,
+                        mediaUrlsJson = mediaJson,
+                        syncStatus = "SYNCED"
+                    )
+                }
+
+                db.withTransaction {
+                    val reconciledContents = ServerSnapshotReconciliation.preservePending(
+                        serverRows = entities,
+                        localPendingRows = db.contentDao().getPendingContents(groupId)
+                    ) { it.id }
+                    db.contentDao().clearSyncedContents(groupId)
+                    if (reconciledContents.isNotEmpty()) db.contentDao().insertContents(reconciledContents)
+                }
+                SyncResult.Success(entities.size)
             } else {
                 resolveHttpError(res, "فشل مزامنة الدروس للشعبة")
             }
@@ -342,20 +579,26 @@ class TanweerRepository(
         }
     }
 
-    suspend fun syncStudentAcademicArchive(): SyncResult = withContext(Dispatchers.IO) {
+    suspend fun syncStudentAcademicArchive(calendarMonth: String? = null): SyncResult = withContext(Dispatchers.IO) {
         try {
             val subResults = mutableListOf<SyncResult>()
 
-            // TA-26: Fetch historical cross-grade contributions/lessons directly from server archive
+            // Pull the account-scoped cross-grade archive from the authenticated server.
             try {
                 val archiveRes = api.getAcademicArchive()
-                if (archiveRes.isSuccessful && archiveRes.body() != null) {
-                    val archiveContents = archiveRes.body()!!.contents
-                    if (archiveContents.isNotEmpty()) {
-                        val entities = archiveContents.map {
+                val archiveBody = archiveRes.body()
+                if (archiveRes.isSuccessful && archiveBody?.success == true) {
+                    if (!ServerSnapshotValidation.hasMatchingCount(archiveBody.totalCount, archiveBody.contents.size) ||
+                        !ServerSnapshotValidation.hasUniqueNonBlankIds(archiveBody.contents.map { it.id })
+                    ) {
+                        subResults.add(
+                            SyncResult.Error("لقطة الأرشيف الأكاديمي غير مكتملة أو تحتوي معرّفات مكررة؛ احتُفظت البيانات المحلية")
+                        )
+                    } else {
+                        val entities = archiveBody.contents.map {
                             val mediaJson = if (it.media.isNotEmpty()) {
                                 try {
-                                    org.json.JSONArray(it.media.map { m -> m.url }).toString()
+                                    ContentMediaJson.serialize(it.media)
                                 } catch (_: Exception) { "[]" }
                             } else "[]"
                             ContentEntity(
@@ -379,25 +622,41 @@ class TanweerRepository(
                                 syncStatus = "SYNCED"
                             )
                         }
-                        db.contentDao().insertContents(entities)
-                        subResults.add(SyncResult.Success(entities.size))
+                        db.withTransaction {
+                            val safeArchiveContents = ServerSnapshotReconciliation.preservePending(
+                                serverRows = entities,
+                                localPendingRows = db.contentDao().getAllPendingContents()
+                            ) { it.id }
+                            if (safeArchiveContents.isNotEmpty()) db.contentDao().insertContents(safeArchiveContents)
+                        }
+
+                    subResults.add(SyncResult.Success(entities.size))
                     }
+                } else {
+                    subResults.add(resolveHttpError(archiveRes, "تعذر جلب الأرشيف الأكاديمي"))
                 }
             } catch (e: Exception) {
-                Log.w("TanweerRepository", "Failed fetching academic archive from server: ${e.message}")
+                subResults.add(resolveException(e, "تعذر جلب الأرشيف الأكاديمي"))
             }
 
-            val myGroups = db.groupDao().getMyGroupsSync()
-            for (grp in myGroups) {
+            // getMyGroupsSync() contains only active memberships returned by /groups.
+            // Never request another account's private group data or treat discoverable
+            // groups as joined groups.
+            val activeGroups = db.groupDao().getMyGroupsSync()
+            for (group in activeGroups) {
                 try {
-                    subResults.add(syncContents(grp.id))
-                    subResults.add(syncHomeworks(grp.id))
-                    subResults.add(syncExams(grp.id))
-                    subResults.add(syncEvents(grp.id))
-                    subResults.add(syncSchedule(grp.id))
+                    subResults.add(syncContents(group.id))
+                    subResults.add(syncHomeworks(group.id))
+                    subResults.add(syncExams(group.id))
+                    subResults.add(syncEvents(group.id))
+                    subResults.add(syncSchedule(group.id))
+                    subResults.add(syncIssues(group.id))
+                    if (!calendarMonth.isNullOrBlank()) {
+                        subResults.add(syncCalendarMonth(group.id, calendarMonth))
+                    }
                 } catch (e: Exception) {
-                    Log.w("TanweerRepository", "Failed syncing academic archive for group ${grp.id}: ${e.message}")
-                    subResults.add(resolveException(e, "تعذر مزامنة أرشيف الشعبة ${grp.name}"))
+                    Log.w("TanweerRepository", "Failed syncing server data for group ${group.id}: ${e.message}")
+                    subResults.add(resolveException(e, "تعذر مزامنة بيانات المجموعة ${group.name}"))
                 }
             }
 
@@ -410,14 +669,12 @@ class TanweerRepository(
                     SyncResult.Error(errors.first().message, errors.first().isNetworkError)
                 offlines.isNotEmpty() && offlines.size == subResults.size ->
                     SyncResult.Offline("وضع عدم الاتصال: تعذر إكمال مزامنة الأرشيف الأكاديمي")
-                errors.isNotEmpty() || offlines.isNotEmpty() -> {
-                    val succeededCount = successes.size
-                    val totalCount = subResults.size
-                    SyncResult.Offline("اكتملت مزامنة بعض أقسام الأرشيف ($succeededCount/$totalCount)، وبقيت أقسام أخرى غير مكتملة أو دون اتصال")
-                }
+                errors.isNotEmpty() || offlines.isNotEmpty() ->
+                    SyncResult.Offline("اكتملت مزامنة بعض أقسام الأرشيف (${successes.size}/${subResults.size})، وبقيت أقسام أخرى غير مكتملة أو دون اتصال")
                 else -> SyncResult.Success(successes.size)
             }
         } catch (e: Exception) {
+            Log.e("TanweerRepository", "Academic archive reconciliation failed", e)
             SyncResult.Offline("أوفلاين: الأرشيف الأكاديمي")
         }
     }
@@ -442,41 +699,84 @@ class TanweerRepository(
     }
 
     suspend fun syncProfile(): SyncResult = withContext(Dispatchers.IO) {
+        val requestedSession = db.userDao().getUserSync()
+            ?: return@withContext SyncResult.Error("لا توجد جلسة حساب نشطة للتحقق من الملف الشخصي")
+        val requestedUserId = requestedSession.id
+        val requestedToken = requestedSession.token
+        if (requestedUserId.isBlank() || requestedToken.isBlank()) {
+            return@withContext SyncResult.Error("بيانات الجلسة غير مكتملة؛ لم يتم تحديث الملف الشخصي")
+        }
+
         try {
             val res = api.getProfile()
-            if (res.isSuccessful && res.body()?.user != null) {
-                val user = res.body()!!.user!!
-                val currentToken = db.userDao().getUserSync()?.token ?: ""
-                db.userDao().insertUser(
-                    UserEntity(
-                        id = user.id,
-                        fullName = user.fullName,
-                        phoneNumber = user.phoneNumber,
-                        gradeId = user.gradeId,
-                        sectionId = user.sectionId,
-                        role = user.role,
-                        defaultGroupId = user.defaultGroupId,
-                        token = currentToken,
-                        lessonsCount = user.stats?.lessonsCount ?: 0,
-                        homeworksCount = user.stats?.homeworksCount ?: 0,
-                        issuesCount = user.stats?.issuesCount ?: 0,
-                        photosCount = user.stats?.photosCount ?: 0
-                    )
-                )
-                SyncResult.Success(1)
-            } else {
-                resolveHttpError(res, "أوفلاين: الملف الشخصي")
+            if (!res.isSuccessful) {
+                return@withContext resolveHttpError(res, "أوفلاين: الملف الشخصي")
             }
+
+            val body = res.body()
+            val user = body?.user
+            if (body?.success != true || user == null) {
+                return@withContext SyncResult.Error("استجابة الملف الشخصي غير مكتملة؛ احتُفظ بالبيانات المحلية")
+            }
+
+            val currentSession = db.userDao().getUserSync()
+            if (currentSession == null || !ProfileSnapshotPolicy.belongsToCurrentSession(
+                    requestedUserId = requestedUserId,
+                    requestedToken = requestedToken,
+                    responseUserId = user.id,
+                    currentUserId = currentSession.id,
+                    currentToken = currentSession.token
+                )
+            ) {
+                return@withContext SyncResult.Error("تغير الحساب أثناء جلب الملف الشخصي؛ تم تجاهل الاستجابة القديمة")
+            }
+
+            val stats = user.stats
+            if (!ProfileSnapshotPolicy.hasValidStats(stats)) {
+                return@withContext SyncResult.Error("إحصاءات الملف الشخصي غير موثوقة؛ احتُفظ بآخر لقطة محفوظة")
+            }
+
+            db.userDao().insertUser(
+                UserEntity(
+                    id = user.id,
+                    fullName = user.fullName,
+                    phoneNumber = user.phoneNumber,
+                    gradeId = user.gradeId,
+                    sectionId = user.sectionId,
+                    role = user.role,
+                    defaultGroupId = user.defaultGroupId,
+                    token = requestedToken,
+                    lessonsCount = stats!!.lessonsCount,
+                    homeworksCount = stats.homeworksCount,
+                    issuesCount = stats.issuesCount,
+                    photosCount = stats.photosCount
+                )
+            )
+            SyncResult.Success(1)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             resolveException(e, "أوفلاين: الملف الشخصي")
         }
     }
 
+    /** Returns stored profile statistics only after syncProfile() succeeds. */
+    suspend fun getStoredProfileStats(userId: String): UserStats? = withContext(Dispatchers.IO) {
+        if (userId.isBlank()) return@withContext null
+        val session = db.userDao().getUserSync()?.takeIf { it.id == userId } ?: return@withContext null
+        UserStats(
+            lessonsCount = session.lessonsCount,
+            homeworksCount = session.homeworksCount,
+            issuesCount = session.issuesCount,
+            photosCount = session.photosCount
+        ).takeIf(ProfileSnapshotPolicy::hasValidStats)
+    }
+
     suspend fun syncGroups(): SyncResult = withContext(Dispatchers.IO) {
         try {
             val res = api.getGroups()
-            if (res.isSuccessful && res.body() != null) {
-                val body = res.body()!!
+            val body = res.body()
+            if (res.isSuccessful && body?.success == true) {
                 val myEntities = body.myGroups.map {
                     GroupEntity(
                         id = it.id,
@@ -487,7 +787,9 @@ class TanweerRepository(
                         role = it.role,
                         memberCount = it.memberCount,
                         isDiscoverable = false,
-                        isOfficial = (it.type == "CLASS" || it.id.startsWith("class_") || it.role == "OFFICIAL")
+                        isOfficial = (it.type == "CLASS" || it.id.startsWith("class_") || it.role == "OFFICIAL"),
+                        visibility = it.visibility,
+                        chatPolicy = it.chatPolicy
                     )
                 }
                 val discoverEntities = body.discoverGroups.map {
@@ -500,13 +802,22 @@ class TanweerRepository(
                         role = it.role,
                         memberCount = it.memberCount,
                         isDiscoverable = true,
-                        isOfficial = (it.type == "CLASS" || it.id.startsWith("class_") || it.role == "OFFICIAL")
+                        isOfficial = (it.type == "CLASS" || it.id.startsWith("class_") || it.role == "OFFICIAL"),
+                        visibility = it.visibility,
+                        chatPolicy = it.chatPolicy
                     )
                 }
                 val allEntities = myEntities + discoverEntities
-                db.groupDao().clearGroups()
-                if (allEntities.isNotEmpty()) {
-                    db.groupDao().insertGroups(allEntities)
+                val serverMyGroupIds = myEntities.map { it.id }
+                if (serverMyGroupIds.any { it.isBlank() } || serverMyGroupIds.toSet().size != serverMyGroupIds.size) {
+                    return@withContext SyncResult.Error("أعاد الخادم قائمة مجموعات غير مكتملة أو مكررة؛ احتُفظ بالمجموعات المحلية")
+                }
+                // The authenticated server snapshot is authoritative for active memberships.
+                // Replacing group metadata does not delete academic caches: lesson, homework,
+                // exam, and archive data live in independent Room tables.
+                db.withTransaction {
+                    db.groupDao().clearGroups()
+                    if (allEntities.isNotEmpty()) db.groupDao().insertGroups(allEntities)
                 }
                 SyncResult.Success(allEntities.size)
             } else {
@@ -521,8 +832,18 @@ class TanweerRepository(
         if (groupId.isBlank()) return@withContext SyncResult.Offline()
         try {
             val res = api.getSchedule(groupId)
-            if (res.isSuccessful && res.body() != null) {
-                val slots = res.body()!!.slots.map {
+            val body = res.body()
+            if (res.isSuccessful && body?.success == true) {
+                val slotPositions = body.slots.map { "${it.dayOfWeek}:${it.slotOrder}" }
+                if (!ServerSnapshotValidation.hasUniqueNonBlankIds(body.slots.map { it.id }) ||
+                    !ServerSnapshotValidation.hasUniqueNonBlankIds(slotPositions) ||
+                    body.slots.any { it.slotOrder < 1 }
+                ) {
+                    return@withContext SyncResult.Error(
+                        "لقطة الجدول تحتوي حصصاً مكررة أو ترتيباً غير صالح؛ احتُفظ بالجدول المحلي دون استبداله"
+                    )
+                }
+                val slots = body.slots.map {
                     ScheduleSlotEntity(
                         id = it.id,
                         groupId = groupId,
@@ -537,18 +858,9 @@ class TanweerRepository(
                         syncStatus = "SYNCED"
                     )
                 }
-                val localPending = try {
-                    db.scheduleDao().getSlotsSync(groupId).filter { it.syncStatus == "PENDING" }
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                db.scheduleDao().clearSlots(groupId)
-                if (slots.isNotEmpty()) {
-                    db.scheduleDao().insertSlots(slots)
-                }
-                if (localPending.isNotEmpty()) {
-                    db.scheduleDao().insertSlots(localPending)
-                }
+
+                // Room applies delete + insert + local mutation preservation in one transaction.
+                db.scheduleDao().reconcileGroupSchedule(groupId, slots)
                 mutationQueue.triggerDrain()
                 SyncResult.Success(slots.size)
             } else {
@@ -563,128 +875,175 @@ class TanweerRepository(
         if (groupId.isBlank() || date.isBlank()) return@withContext SyncResult.Offline()
         try {
             val res = api.getDayDetail(date, groupId)
-            if (res.isSuccessful && res.body() != null) {
+            if (res.isSuccessful && res.body()?.success == true) {
                 val body = res.body()!!
-
-                // Reconcile Lessons for this date
-                val contents = body.contents.map {
-                    val existing = db.contentDao().getContentById(it.id)
-                    val mediaJson = if (it.media.isNotEmpty()) {
-                        try {
-                            org.json.JSONArray(it.media.map { m -> m.url }).toString()
-                        } catch (_: Exception) { existing?.mediaUrlsJson ?: "[]" }
-                    } else {
-                        existing?.mediaUrlsJson ?: "[]"
+                if (body.date != date ||
+                    !ServerSnapshotValidation.hasUniqueNonBlankIds(body.contents.map { it.id }) ||
+                    !ServerSnapshotValidation.hasUniqueNonBlankIds(body.homeworks.map { it.id }) ||
+                    !ServerSnapshotValidation.hasUniqueNonBlankIds(body.exams.map { it.id }) ||
+                    !ServerSnapshotValidation.hasUniqueNonBlankIds(body.events.map { it.id }) ||
+                    body.contents.any { it.groupId != groupId || it.studyDate != date } ||
+                    body.homeworks.any {
+                        it.groupId != groupId || (it.studyDate != date && it.dueDate != date)
+                    } ||
+                    body.exams.any { it.groupId != groupId || it.examDate != date } ||
+                    body.events.any {
+                        (it.groupId != groupId && it.groupId != "all") || it.eventDate != date
                     }
-                    ContentEntity(
-                        id = it.id,
-                        groupId = it.groupId,
-                        studyDate = it.studyDate,
-                        subjectId = it.subjectId,
-                        type = it.type,
-                        title = it.title,
-                        description = it.description,
-                        createdBy = it.createdBy,
-                        authorName = it.authorName,
-                        authorGradeSection = it.authorGradeSection,
-                        viewsCount = it.viewsCount,
-                        usefulCount = it.usefulCount,
-                        createdAt = it.createdAt,
-                        subjectName = it.subjectName,
-                        subjectIcon = it.subjectIcon,
-                        colorHex = it.colorHex,
-                        mediaUrlsJson = mediaJson,
-                        syncStatus = "SYNCED"
+                ) {
+                    return@withContext SyncResult.Error(
+                        "لقطة اليوم لا تطابق التاريخ أو المجموعة، أو تحتوي سجلات مكررة؛ احتُفظت البيانات المحلية دون مسحها"
                     )
                 }
-                db.contentDao().clearSyncedContentsForDate(groupId, date)
-                if (contents.isNotEmpty()) {
-                    db.contentDao().insertContents(contents)
-                }
 
-                // Reconcile Homeworks for this date
-                db.homeworkDao().clearSyncedHomeworksForDate(groupId, date)
-                if (body.homeworks.isNotEmpty()) {
-                    val currentUserId = db.userDao().getUserSync()?.id ?: "local_user"
-                    val homeworks = body.homeworks.map {
-                        val pendingToggle = db.outboxDao().getPendingByEntityId(it.id)
-                        if (pendingToggle == null || pendingToggle.entityType != "HOMEWORK_TOGGLE") {
-                            if (it.isCompleted) {
-                                db.homeworkDao().insertCompletion(HomeworkCompletionEntity(homeworkId = it.id, userId = currentUserId))
-                            } else {
-                                db.homeworkDao().deleteCompletion(it.id, currentUserId)
-                            }
+                db.withTransaction {
+                    // Reconcile Lessons for this date
+                    val contents = body.contents.map {
+                        val existing = db.contentDao().getContentById(it.id)
+                        val mediaJson = if (it.media.isNotEmpty()) {
+                            try {
+                                ContentMediaJson.serialize(it.media)
+                            } catch (_: Exception) { existing?.mediaUrlsJson ?: "[]" }
+                        } else {
+                            existing?.mediaUrlsJson ?: "[]"
                         }
-                        HomeworkEntity(
+                        ContentEntity(
                             id = it.id,
                             groupId = it.groupId,
                             studyDate = it.studyDate,
-                            dueDate = it.dueDate,
                             subjectId = it.subjectId,
-                            title = it.title,
-                            details = it.details,
-                            pageNumbers = it.pageNumbers,
-                            questionNumbers = it.questionNumbers,
-                            taskType = it.taskType,
-                            subjectName = it.subjectName,
-                            subjectIcon = it.subjectIcon,
-                            colorHex = it.colorHex,
-                            mediaUrlsJson = serializeStringList(it.mediaUrls),
-                            createdAt = it.createdAt
-                        )
-                    }
-                    db.homeworkDao().insertHomeworks(homeworks)
-                }
-
-                // Reconcile Exams for this date
-                db.examDao().clearSyncedExamsForDate(groupId, date)
-                if (body.exams.isNotEmpty()) {
-                    val exams = body.exams.map {
-                        val local = db.examDao().getExamById(it.id)
-                        val pendingToggle = db.outboxDao().getPendingByEntityId(it.id)
-                        val isDone = if (pendingToggle != null && pendingToggle.entityType == "EXAM_TOGGLE") {
-                            local?.isCompleted ?: it.isCompleted
-                        } else if (local != null && local.syncStatus == "PENDING") {
-                            local.isCompleted
-                        } else {
-                            it.isCompleted
-                        }
-                        val finalExamType = if (it.examType.isNotBlank()) it.examType else (local?.examType ?: "MONTHLY")
-                        ExamEntity(
-                            id = it.id,
-                            groupId = it.groupId,
-                            examDate = it.examDate,
-                            subjectId = it.subjectId,
-                            title = it.title,
-                            requiredChapters = it.requiredChapters,
-                            notes = it.notes,
-                            subjectName = it.subjectName,
-                            subjectIcon = it.subjectIcon,
-                            colorHex = it.colorHex,
-                            isCompleted = isDone,
-                            examType = finalExamType
-                        )
-                    }
-                    db.examDao().insertExams(exams)
-                }
-
-                // Reconcile Events for this date
-                db.eventDao().clearSyncedEventsForDate(groupId, date)
-                if (body.events.isNotEmpty()) {
-                    val events = body.events.map {
-                        EventEntity(
-                            id = it.id,
-                            groupId = it.groupId,
-                            eventDate = it.eventDate,
-                            timeStr = it.timeStr,
+                            type = it.type,
                             title = it.title,
                             description = it.description,
-                            category = it.category,
-                            location = it.location,
-                            createdAt = it.createdAt
+                            createdBy = it.createdBy,
+                            authorName = it.authorName,
+                            authorGradeSection = it.authorGradeSection,
+                            viewsCount = it.viewsCount,
+                            usefulCount = it.usefulCount,
+                            createdAt = it.createdAt,
+                            subjectName = it.subjectName,
+                            subjectIcon = it.subjectIcon,
+                            colorHex = it.colorHex,
+                            mediaUrlsJson = mediaJson,
+                            syncStatus = "SYNCED"
                         )
                     }
-                    db.eventDao().insertEvents(events)
+                    val reconciledDayContents = ServerSnapshotReconciliation.preservePending(
+                        serverRows = contents,
+                        localPendingRows = db.contentDao().getPendingContents(groupId)
+                    ) { it.id }
+                    db.contentDao().clearSyncedContentsForDate(groupId, date)
+                    if (reconciledDayContents.isNotEmpty()) {
+                        db.contentDao().insertContents(reconciledDayContents)
+                    }
+
+                    // Reconcile Homeworks for this date
+                    db.homeworkDao().clearSyncedHomeworksForDate(groupId, date)
+                    if (body.homeworks.isNotEmpty()) {
+                        val currentUserId = db.userDao().getUserSync()?.id ?: "local_user"
+                        val homeworks = body.homeworks.map {
+                            val pendingToggle = db.outboxDao().getPendingByEntityId(it.id)
+                            if (pendingToggle == null || pendingToggle.entityType != "HOMEWORK_TOGGLE") {
+                                if (it.isCompleted) {
+                                    db.homeworkDao().insertCompletion(HomeworkCompletionEntity(homeworkId = it.id, userId = currentUserId))
+                                } else {
+                                    db.homeworkDao().deleteCompletion(it.id, currentUserId)
+                                }
+                            }
+                            HomeworkEntity(
+                                id = it.id,
+                                groupId = it.groupId,
+                                studyDate = it.studyDate,
+                                dueDate = it.dueDate,
+                                subjectId = it.subjectId,
+                                title = it.title,
+                                details = it.details,
+                                pageNumbers = it.pageNumbers,
+                                questionNumbers = it.questionNumbers,
+                                taskType = it.taskType,
+                                subjectName = it.subjectName,
+                                subjectIcon = it.subjectIcon,
+                                colorHex = it.colorHex,
+                                mediaUrlsJson = serializeStringList(it.mediaUrls),
+                                createdAt = it.createdAt,
+                                isOfficial = it.isOfficial,
+                                createdBy = it.createdBy
+                            )
+                        }
+                        val reconciledDayHomeworks = ServerSnapshotReconciliation.preservePending(
+                            serverRows = homeworks,
+                            localPendingRows = db.homeworkDao().getPendingHomeworks(groupId)
+                        ) { it.id }
+                        db.homeworkDao().insertHomeworks(reconciledDayHomeworks)
+                    }
+
+                    // Reconcile Exams for this date
+                    db.examDao().clearSyncedExamsForDate(groupId, date)
+                    if (body.exams.isNotEmpty()) {
+                        val exams = body.exams.mapNotNull {
+                            if (db.outboxDao().getPendingMutation(it.id, "EXAM_DELETE") != null) {
+                                return@mapNotNull null
+                            }
+                            val local = db.examDao().getExamById(it.id)
+                            val pendingToggle = db.outboxDao().getPendingByEntityId(it.id)
+                            val isDone = if (pendingToggle != null && pendingToggle.entityType == "EXAM_TOGGLE") {
+                                local?.isCompleted ?: it.isCompleted
+                            } else if (local != null && local.syncStatus == "PENDING") {
+                                local.isCompleted
+                            } else {
+                                it.isCompleted
+                            }
+                            val finalExamType = if (it.examType.isNotBlank()) it.examType else (local?.examType ?: "MONTHLY")
+                            ExamEntity(
+                                id = it.id,
+                                groupId = it.groupId,
+                                examDate = it.examDate,
+                                subjectId = it.subjectId,
+                                title = it.title,
+                                requiredChapters = it.requiredChapters,
+                                notes = it.notes,
+                                subjectName = it.subjectName,
+                                subjectIcon = it.subjectIcon,
+                                colorHex = it.colorHex,
+                                isCompleted = isDone,
+                                examType = finalExamType,
+                                isOfficial = it.isOfficial,
+                                createdBy = it.createdBy
+                            )
+                        }
+                        val reconciledDayExams = ServerSnapshotReconciliation.preservePending(
+                            serverRows = exams,
+                            localPendingRows = db.examDao().getExamSnapshotPreservationRows(groupId)
+                        ) { it.id }
+                        db.examDao().insertExams(reconciledDayExams)
+                    }
+
+                    // Reconcile Events for this date
+                    db.eventDao().clearSyncedEventsForDate(groupId, date)
+                    if (body.events.isNotEmpty()) {
+                        val events = body.events.map {
+                            EventEntity(
+                                id = it.id,
+                                groupId = it.groupId,
+                                eventDate = it.eventDate,
+                                timeStr = it.timeStr,
+                                title = it.title,
+                                description = it.description,
+                                category = it.category,
+                                location = it.location,
+                                createdAt = it.createdAt,
+                                createdBy = it.createdBy,
+                                sourceName = it.sourceName,
+                                isOfficial = it.isOfficial
+                            )
+                        }
+                        val reconciledDayEvents = ServerSnapshotReconciliation.preservePending(
+                            serverRows = events,
+                            localPendingRows = db.eventDao().getPendingEvents(groupId)
+                        ) { it.id }
+                        db.eventDao().insertEvents(reconciledDayEvents)
+                    }
+
                 }
 
                 mutationQueue.triggerDrain()
@@ -701,38 +1060,53 @@ class TanweerRepository(
         if (groupId.isBlank()) return@withContext SyncResult.Offline()
         try {
             val res = api.getHomeworks(groupId)
-            if (res.isSuccessful && res.body()?.homeworks != null) {
-                val currentUserId = db.userDao().getUserSync()?.id ?: "local_user"
-                val hwList = res.body()!!.homeworks.map {
-                    val pendingToggle = db.outboxDao().getPendingByEntityId(it.id)
-                    if (pendingToggle == null || pendingToggle.entityType != "HOMEWORK_TOGGLE") {
-                        if (it.isCompleted) {
-                            db.homeworkDao().insertCompletion(HomeworkCompletionEntity(homeworkId = it.id, userId = currentUserId))
-                        } else {
-                            db.homeworkDao().deleteCompletion(it.id, currentUserId)
-                        }
-                    }
-                    HomeworkEntity(
-                        id = it.id,
-                        groupId = it.groupId,
-                        studyDate = it.studyDate,
-                        dueDate = it.dueDate,
-                        subjectId = it.subjectId,
-                        title = it.title,
-                        details = it.details,
-                        pageNumbers = it.pageNumbers,
-                        questionNumbers = it.questionNumbers,
-                        taskType = it.taskType,
-                        subjectName = it.subjectName,
-                        subjectIcon = it.subjectIcon,
-                        colorHex = it.colorHex,
-                        mediaUrlsJson = serializeStringList(it.mediaUrls),
-                        createdAt = it.createdAt
+            val body = res.body()
+            if (res.isSuccessful && body?.success == true) {
+                if (!ServerSnapshotValidation.hasOptionalMatchingCount(body.totalCount, body.homeworks.size) ||
+                    !ServerSnapshotValidation.hasUniqueNonBlankIds(body.homeworks.map { it.id }) ||
+                    !ServerSnapshotValidation.allBelongToGroup(body.homeworks.map { it.groupId }, groupId)
+                ) {
+                    return@withContext SyncResult.Error(
+                        "لقطة الواجبات تحتوي معرفات فارغة/مكررة أو لا تطابق المجموعة؛ احتُفظت البيانات المحلية"
                     )
                 }
-                db.homeworkDao().clearSyncedHomeworks(groupId)
-                if (hwList.isNotEmpty()) {
-                    db.homeworkDao().insertHomeworks(hwList)
+                val currentUserId = db.userDao().getUserSync()?.id ?: "local_user"
+                val completedIds = mutableListOf<String>()
+                val incompleteIds = mutableListOf<String>()
+                val hwList = body.homeworks.map { item ->
+                    val pendingToggle = db.outboxDao().getPendingByEntityId(item.id)
+                    if (pendingToggle == null || pendingToggle.entityType != "HOMEWORK_TOGGLE") {
+                        if (item.isCompleted) completedIds.add(item.id) else incompleteIds.add(item.id)
+                    }
+                    HomeworkEntity(
+                        id = item.id,
+                        groupId = item.groupId,
+                        studyDate = item.studyDate,
+                        dueDate = item.dueDate,
+                        subjectId = item.subjectId,
+                        title = item.title,
+                        details = item.details,
+                        pageNumbers = item.pageNumbers,
+                        questionNumbers = item.questionNumbers,
+                        taskType = item.taskType,
+                        subjectName = item.subjectName,
+                        subjectIcon = item.subjectIcon,
+                        colorHex = item.colorHex,
+                        mediaUrlsJson = serializeStringList(item.mediaUrls),
+                        createdAt = item.createdAt,
+                        isOfficial = item.isOfficial,
+                        createdBy = item.createdBy
+                    )
+                }
+                db.withTransaction {
+                    val reconciledHomeworks = ServerSnapshotReconciliation.preservePending(
+                        serverRows = hwList,
+                        localPendingRows = db.homeworkDao().getPendingHomeworks(groupId)
+                    ) { it.id }
+                    db.homeworkDao().clearSyncedHomeworks(groupId)
+                    if (reconciledHomeworks.isNotEmpty()) db.homeworkDao().insertHomeworks(reconciledHomeworks)
+                    completedIds.forEach { db.homeworkDao().insertCompletion(HomeworkCompletionEntity(homeworkId = it, userId = currentUserId)) }
+                    incompleteIds.forEach { db.homeworkDao().deleteCompletion(it, currentUserId) }
                 }
                 SyncResult.Success(hwList.size)
             } else {
@@ -747,8 +1121,20 @@ class TanweerRepository(
         if (groupId.isBlank()) return@withContext SyncResult.Offline()
         try {
             val res = api.getExams(groupId)
-            if (res.isSuccessful && res.body()?.exams != null) {
-                val exams = res.body()!!.exams.map {
+            val body = res.body()
+            if (res.isSuccessful && body?.success == true) {
+                if (!ServerSnapshotValidation.hasOptionalMatchingCount(body.totalCount, body.exams.size) ||
+                    !ServerSnapshotValidation.hasUniqueNonBlankIds(body.exams.map { it.id }) ||
+                    !ServerSnapshotValidation.allBelongToGroup(body.exams.map { it.groupId }, groupId)
+                ) {
+                    return@withContext SyncResult.Error(
+                        "لقطة الاختبارات تحتوي معرفات فارغة/مكررة أو لا تطابق المجموعة؛ احتُفظت البيانات المحلية"
+                    )
+                }
+                val exams = body.exams.mapNotNull {
+                    if (db.outboxDao().getPendingMutation(it.id, "EXAM_DELETE") != null) {
+                        return@mapNotNull null
+                    }
                     val local = db.examDao().getExamById(it.id)
                     val pendingToggle = db.outboxDao().getPendingByEntityId(it.id)
                     val isDone = if (pendingToggle != null && pendingToggle.entityType == "EXAM_TOGGLE") {
@@ -772,12 +1158,18 @@ class TanweerRepository(
                         colorHex = it.colorHex,
                         isCompleted = isDone,
                         examType = finalExamType,
-                        syncStatus = "SYNCED"
+                        syncStatus = "SYNCED",
+                        isOfficial = it.isOfficial,
+                        createdBy = it.createdBy
                     )
                 }
-                db.examDao().clearSyncedExams(groupId)
-                if (exams.isNotEmpty()) {
-                    db.examDao().insertExams(exams)
+                db.withTransaction {
+                    val reconciledExams = ServerSnapshotReconciliation.preservePending(
+                        serverRows = exams,
+                        localPendingRows = db.examDao().getExamSnapshotPreservationRows(groupId)
+                    ) { it.id }
+                    db.examDao().clearSyncedExams(groupId)
+                    if (reconciledExams.isNotEmpty()) db.examDao().insertExams(reconciledExams)
                 }
                 SyncResult.Success(exams.size)
             } else {
@@ -792,8 +1184,21 @@ class TanweerRepository(
         if (groupId.isBlank()) return@withContext SyncResult.Offline()
         try {
             val res = api.getEvents(groupId)
-            if (res.isSuccessful && res.body()?.events != null) {
-                val events = res.body()!!.events.map {
+            val body = res.body()
+            if (res.isSuccessful && body?.success == true) {
+                if (!ServerSnapshotValidation.hasOptionalMatchingCount(body.totalCount, body.events.size) ||
+                    !ServerSnapshotValidation.hasUniqueNonBlankIds(body.events.map { it.id }) ||
+                    !ServerSnapshotValidation.allBelongToGroup(
+                        body.events.map { it.groupId },
+                        groupId,
+                        allowGlobalGroup = true
+                    )
+                ) {
+                    return@withContext SyncResult.Error(
+                        "لقطة الفعاليات تحتوي معرفات فارغة/مكررة أو مجموعات غير مصرح بها؛ احتُفظت البيانات المحلية"
+                    )
+                }
+                val events = body.events.map {
                     EventEntity(
                         id = it.id,
                         groupId = it.groupId,
@@ -803,12 +1208,19 @@ class TanweerRepository(
                         description = it.description,
                         category = it.category,
                         location = it.location,
-                        createdAt = it.createdAt
+                        createdAt = it.createdAt,
+                        createdBy = it.createdBy,
+                        sourceName = it.sourceName,
+                        isOfficial = it.isOfficial
                     )
                 }
-                db.eventDao().clearSyncedEvents(groupId)
-                if (events.isNotEmpty()) {
-                    db.eventDao().insertEvents(events)
+                db.withTransaction {
+                    val reconciledEvents = ServerSnapshotReconciliation.preservePending(
+                        serverRows = events,
+                        localPendingRows = db.eventDao().getPendingEvents(groupId)
+                    ) { it.id }
+                    db.eventDao().clearSyncedEvents(groupId)
+                    if (reconciledEvents.isNotEmpty()) db.eventDao().insertEvents(reconciledEvents)
                 }
                 SyncResult.Success(events.size)
             } else {
@@ -823,98 +1235,148 @@ class TanweerRepository(
         if (groupId.isBlank()) return@withContext SyncResult.Offline()
         try {
             val res = api.getCalendar(groupId, month)
-            if (res.isSuccessful && res.body() != null) {
+            if (res.isSuccessful && res.body()?.success == true) {
                 val body = res.body()!!
+                val validMonthlySnapshot =
+                    ServerSnapshotValidation.isValidYearMonth(month) &&
+                    ServerSnapshotValidation.hasUniqueNonBlankIds(body.contentsByDate.map { it.date }) &&
+                    ServerSnapshotValidation.allBelongToMonth(body.contentsByDate.map { it.date }, month) &&
+                    body.contentsByDate.all { it.count >= 0 } &&
+                    ServerSnapshotValidation.hasUniqueNonBlankIds(body.exams.map { it.id }) &&
+                    ServerSnapshotValidation.allBelongToGroup(body.exams.map { it.groupId }, groupId) &&
+                    ServerSnapshotValidation.allBelongToMonth(body.exams.map { it.examDate }, month) &&
+                    ServerSnapshotValidation.hasUniqueNonBlankIds(body.homeworks.map { it.id }) &&
+                    ServerSnapshotValidation.allBelongToGroup(body.homeworks.map { it.groupId }, groupId) &&
+                    body.homeworks.all {
+                        ServerSnapshotValidation.belongsToMonth(it.studyDate, month) ||
+                            ServerSnapshotValidation.belongsToMonth(it.dueDate, month)
+                    } &&
+                    ServerSnapshotValidation.hasUniqueNonBlankIds(body.events.map { it.id }) &&
+                    ServerSnapshotValidation.allBelongToGroup(
+                        body.events.map { it.groupId },
+                        groupId,
+                        allowGlobalGroup = true
+                    ) &&
+                    ServerSnapshotValidation.allBelongToMonth(body.events.map { it.eventDate }, month)
+
+                if (!validMonthlySnapshot) {
+                    return@withContext SyncResult.Error(
+                        "لقطة التقويم الشهري ناقصة أو مكررة أو تتضمن سجلات خارج الشهر/المجموعة؛ احتُفظت البيانات المحلية دون مسحها"
+                    )
+                }
                 var count = 0
 
-                // Point 16: Full reconciliation of old month data on server deletion
-                db.examDao().clearSyncedExamsForMonth(groupId, month)
-                db.eventDao().clearSyncedEventsForMonth(groupId, month)
-                db.homeworkDao().clearSyncedHomeworksForMonth(groupId, month)
+                db.withTransaction {
+                    // Point 16: Full reconciliation of old month data on server deletion
+                    db.examDao().clearSyncedExamsForMonth(groupId, month)
+                    db.eventDao().clearSyncedEventsForMonth(groupId, month)
+                    db.homeworkDao().clearSyncedHomeworksForMonth(groupId, month)
 
-                // 1. Process and cache exams
-                if (body.exams.isNotEmpty()) {
-                    val exams = body.exams.map {
-                        val local = db.examDao().getExamById(it.id)
-                        val pendingToggle = db.outboxDao().getPendingByEntityId(it.id)
-                        val isDone = if (pendingToggle != null && pendingToggle.entityType == "EXAM_TOGGLE") {
-                            local?.isCompleted ?: it.isCompleted
-                        } else if (local != null && local.syncStatus == "PENDING") {
-                            local.isCompleted
-                        } else {
-                            it.isCompleted
-                        }
-                        val finalExamType = if (it.examType.isNotBlank()) it.examType else (local?.examType ?: "MONTHLY")
-                        ExamEntity(
-                            id = it.id,
-                            groupId = it.groupId,
-                            examDate = it.examDate,
-                            subjectId = it.subjectId,
-                            title = it.title,
-                            requiredChapters = it.requiredChapters,
-                            notes = it.notes,
-                            subjectName = it.subjectName,
-                            subjectIcon = it.subjectIcon,
-                            colorHex = it.colorHex,
-                            isCompleted = isDone,
-                            examType = finalExamType
-                        )
-                    }
-                    db.examDao().insertExams(exams)
-                    count += exams.size
-                }
-
-                // 2. Process and cache events
-                if (body.events.isNotEmpty()) {
-                    val events = body.events.map {
-                        EventEntity(
-                            id = it.id,
-                            groupId = it.groupId,
-                            eventDate = it.eventDate,
-                            timeStr = it.timeStr,
-                            title = it.title,
-                            description = it.description,
-                            category = it.category,
-                            location = it.location,
-                            createdAt = it.createdAt
-                        )
-                    }
-                    db.eventDao().insertEvents(events)
-                    count += events.size
-                }
-
-                // 3. Process and cache homeworks
-                if (body.homeworks.isNotEmpty()) {
-                    val currentUserId = db.userDao().getUserSync()?.id ?: "local_user"
-                    val hws = body.homeworks.map {
-                        val pendingToggle = db.outboxDao().getPendingByEntityId(it.id)
-                        if (pendingToggle == null || pendingToggle.entityType != "HOMEWORK_TOGGLE") {
-                            if (it.isCompleted) {
-                                db.homeworkDao().insertCompletion(HomeworkCompletionEntity(homeworkId = it.id, userId = currentUserId))
-                            } else {
-                                db.homeworkDao().deleteCompletion(it.id, currentUserId)
+                    // 1. Process and cache exams
+                    if (body.exams.isNotEmpty()) {
+                        val exams = body.exams.mapNotNull {
+                            if (db.outboxDao().getPendingMutation(it.id, "EXAM_DELETE") != null) {
+                                return@mapNotNull null
                             }
+                            val local = db.examDao().getExamById(it.id)
+                            val pendingToggle = db.outboxDao().getPendingByEntityId(it.id)
+                            val isDone = if (pendingToggle != null && pendingToggle.entityType == "EXAM_TOGGLE") {
+                                local?.isCompleted ?: it.isCompleted
+                            } else if (local != null && local.syncStatus == "PENDING") {
+                                local.isCompleted
+                            } else {
+                                it.isCompleted
+                            }
+                            val finalExamType = if (it.examType.isNotBlank()) it.examType else (local?.examType ?: "MONTHLY")
+                            ExamEntity(
+                                id = it.id,
+                                groupId = it.groupId,
+                                examDate = it.examDate,
+                                subjectId = it.subjectId,
+                                title = it.title,
+                                requiredChapters = it.requiredChapters,
+                                notes = it.notes,
+                                subjectName = it.subjectName,
+                                subjectIcon = it.subjectIcon,
+                                colorHex = it.colorHex,
+                                isCompleted = isDone,
+                                examType = finalExamType,
+                                isOfficial = it.isOfficial,
+                                createdBy = it.createdBy
+                            )
                         }
-                        HomeworkEntity(
-                            id = it.id,
-                            groupId = it.groupId,
-                            studyDate = it.studyDate,
-                            dueDate = it.dueDate,
-                            subjectId = it.subjectId,
-                            title = it.title,
-                            details = it.details,
-                            pageNumbers = it.pageNumbers,
-                            questionNumbers = it.questionNumbers,
-                            taskType = it.taskType,
-                            subjectName = it.subjectName,
-                            subjectIcon = it.subjectIcon,
-                            colorHex = it.colorHex,
-                            mediaUrlsJson = org.json.JSONArray(it.mediaUrls).toString(),
-                            createdAt = it.createdAt
-                        )
+                        val reconciledMonthExams = ServerSnapshotReconciliation.preservePending(
+                            serverRows = exams,
+                            localPendingRows = db.examDao().getExamSnapshotPreservationRows(groupId)
+                        ) { it.id }
+                        db.examDao().insertExams(reconciledMonthExams)
+                        count += exams.size
                     }
-                    db.homeworkDao().insertHomeworks(hws)
-                    count += hws.size
+
+                    // 2. Process and cache events
+                    if (body.events.isNotEmpty()) {
+                        val events = body.events.map {
+                            EventEntity(
+                                id = it.id,
+                                groupId = it.groupId,
+                                eventDate = it.eventDate,
+                                timeStr = it.timeStr,
+                                title = it.title,
+                                description = it.description,
+                                category = it.category,
+                                location = it.location,
+                                createdAt = it.createdAt,
+                                createdBy = it.createdBy
+                            )
+                        }
+                        val reconciledMonthEvents = ServerSnapshotReconciliation.preservePending(
+                            serverRows = events,
+                            localPendingRows = db.eventDao().getPendingEvents(groupId)
+                        ) { it.id }
+                        db.eventDao().insertEvents(reconciledMonthEvents)
+                        count += events.size
+                    }
+
+                    // 3. Process and cache homeworks
+                    if (body.homeworks.isNotEmpty()) {
+                        val currentUserId = db.userDao().getUserSync()?.id ?: "local_user"
+                        val hws = body.homeworks.map {
+                            val pendingToggle = db.outboxDao().getPendingByEntityId(it.id)
+                            if (pendingToggle == null || pendingToggle.entityType != "HOMEWORK_TOGGLE") {
+                                if (it.isCompleted) {
+                                    db.homeworkDao().insertCompletion(HomeworkCompletionEntity(homeworkId = it.id, userId = currentUserId))
+                                } else {
+                                    db.homeworkDao().deleteCompletion(it.id, currentUserId)
+                                }
+                            }
+                            HomeworkEntity(
+                                id = it.id,
+                                groupId = it.groupId,
+                                studyDate = it.studyDate,
+                                dueDate = it.dueDate,
+                                subjectId = it.subjectId,
+                                title = it.title,
+                                details = it.details,
+                                pageNumbers = it.pageNumbers,
+                                questionNumbers = it.questionNumbers,
+                                taskType = it.taskType,
+                                subjectName = it.subjectName,
+                                subjectIcon = it.subjectIcon,
+                                colorHex = it.colorHex,
+                                mediaUrlsJson = org.json.JSONArray(it.mediaUrls).toString(),
+                                createdAt = it.createdAt,
+                                isOfficial = it.isOfficial,
+                                createdBy = it.createdBy
+                            )
+                        }
+                        val reconciledMonthHomeworks = ServerSnapshotReconciliation.preservePending(
+                            serverRows = hws,
+                            localPendingRows = db.homeworkDao().getPendingHomeworks(groupId)
+                        ) { it.id }
+                        db.homeworkDao().insertHomeworks(reconciledMonthHomeworks)
+                        count += hws.size
+                    }
+
                 }
 
                 SyncResult.Success(count)
@@ -927,38 +1389,54 @@ class TanweerRepository(
     }
 
     suspend fun syncIssues(groupId: String): SyncResult = withContext(Dispatchers.IO) {
-        if (groupId.isBlank()) return@withContext SyncResult.Offline()
-        try {
-            val res = api.getIssues(groupId)
-            if (res.isSuccessful && res.body()?.issues != null) {
-                val issues = res.body()!!.issues.map {
-                    IssueEntity(
-                        id = it.id,
-                        groupId = it.groupId,
-                        subjectId = it.subjectId,
-                        homeworkId = it.homeworkId,
-                        examId = it.examId,
-                        title = it.title,
-                        description = it.description,
-                        status = it.status,
-                        bestCommentId = it.bestCommentId,
-                        authorName = it.authorName,
-                        subjectName = it.subjectName,
-                        subjectIcon = it.subjectIcon,
-                        commentsCount = it.commentsCount,
-                        createdAt = it.createdAt
-                    )
+        issueDataMutex.withLock {
+            if (groupId.isBlank()) return@withLock SyncResult.Offline()
+            try {
+                val res = api.getIssues(groupId)
+                val body = res.body()
+                if (res.isSuccessful && body?.success == true) {
+                    if (!ServerSnapshotValidation.hasOptionalMatchingCount(body.totalCount, body.issues.size) ||
+                        !ServerSnapshotValidation.hasUniqueNonBlankIds(body.issues.map { it.id }) ||
+                        !ServerSnapshotValidation.allBelongToGroup(body.issues.map { it.groupId }, groupId)
+                    ) {
+                        return@withLock SyncResult.Error(
+                            "لقطة الاستفسارات تحتوي معرفات فارغة/مكررة أو لا تطابق المجموعة؛ احتُفظت البيانات المحلية"
+                        )
+                    }
+                    val issues = body.issues.map {
+                        IssueEntity(
+                            id = it.id,
+                            groupId = it.groupId,
+                            subjectId = it.subjectId,
+                            homeworkId = it.homeworkId,
+                            examId = it.examId,
+                            title = it.title,
+                            description = it.description,
+                            status = it.status,
+                            bestCommentId = it.bestCommentId,
+                            authorName = it.authorName,
+                            createdByUserId = it.createdByUserId,
+                            subjectName = it.subjectName,
+                            subjectIcon = it.subjectIcon,
+                            commentsCount = it.commentsCount,
+                            createdAt = it.createdAt
+                        )
+                    }
+                    db.withTransaction {
+                        val reconciledIssues = ServerSnapshotReconciliation.preservePending(
+                            serverRows = issues,
+                            localPendingRows = db.issueDao().getPendingIssues(groupId)
+                        ) { it.id }
+                        db.issueDao().clearSyncedIssues(groupId)
+                        if (reconciledIssues.isNotEmpty()) db.issueDao().insertIssues(reconciledIssues)
+                    }
+                    SyncResult.Success(issues.size)
+                } else {
+                    resolveHttpError(res, "أوفلاين: الاستفسارات")
                 }
-                db.issueDao().clearSyncedIssues(groupId)
-                if (issues.isNotEmpty()) {
-                    db.issueDao().insertIssues(issues)
-                }
-                SyncResult.Success(issues.size)
-            } else {
-                resolveHttpError(res, "أوفلاين: الاستفسارات")
+            } catch (e: Exception) {
+                resolveException(e, "أوفلاين: الاستفسارات")
             }
-        } catch (e: Exception) {
-            resolveException(e, "أوفلاين: الاستفسارات")
         }
     }
 
@@ -1072,62 +1550,26 @@ class TanweerRepository(
     // =========================================================================
 
     fun getGroups(): Flow<List<GroupItem>> {
-        return db.groupDao().getGroups().map { list ->
-            list.map {
-                GroupItem(
-                    id = it.id,
-                    name = it.name,
-                    type = it.type,
-                    description = it.description,
-                    icon = it.icon,
-                    role = it.role,
-                    memberCount = it.memberCount
-                )
-            }
-        }
+        return db.groupDao().getGroups().map { list -> list.map { it.toGroupItem() } }
     }
 
     fun getMyGroups(): Flow<List<GroupItem>> {
-        return db.groupDao().getMyGroups().map { list ->
-            list.map {
-                GroupItem(
-                    id = it.id,
-                    name = it.name,
-                    type = it.type,
-                    description = it.description,
-                    icon = it.icon,
-                    role = it.role,
-                    memberCount = it.memberCount
-                )
-            }
-        }
+        return db.groupDao().getMyGroups().map { list -> list.map { it.toGroupItem() } }
     }
 
     fun getDiscoverGroups(): Flow<List<GroupItem>> {
-        return db.groupDao().getDiscoverGroups().map { list ->
-            list.map {
-                GroupItem(
-                    id = it.id,
-                    name = it.name,
-                    type = it.type,
-                    description = it.description,
-                    icon = it.icon,
-                    role = it.role,
-                    memberCount = it.memberCount
-                )
-            }
-        }
+        return db.groupDao().getDiscoverGroups().map { list -> list.map { it.toGroupItem() } }
     }
 
     suspend fun joinGroup(groupId: String, reason: String? = null): Result<GenericResponse> = withContext(Dispatchers.IO) {
         try {
             val res = api.joinGroupRequest(groupId, com.magd.tanweer.data.model.JoinGroupBody(reason = reason))
-            if (res.isSuccessful && res.body() != null) {
-                val body = res.body()!!
-                syncGroups()
+            val body = res.body()
+            if (res.isSuccessful && body?.success == true) {
                 Result.success(body)
             } else {
-                val errorMsg = res.body()?.error?.message ?: res.body()?.message ?: "تعذر إتمام طلب الانضمام"
+                val errorMsg = body?.error?.message ?: body?.message
+                    ?: if (res.isSuccessful) "الخادم لم يؤكد طلب الانضمام (success=false)" else "تعذر إتمام طلب الانضمام (HTTP ${res.code()})"
                 Result.failure(Exception(errorMsg))
             }
         } catch (e: Exception) {
@@ -1190,14 +1632,52 @@ class TanweerRepository(
         return db.bookReadingDao().getNotes(bookId)
     }
 
-    suspend fun addNote(bookId: String, pageIndex: Int, noteText: String) = withContext(Dispatchers.IO) {
-        val entity = BookNoteEntity(
-            id = "note_${bookId}_${pageIndex}_${System.currentTimeMillis()}",
-            bookId = bookId,
-            pageIndex = pageIndex,
-            noteText = noteText
+    suspend fun addNote(
+        bookId: String,
+        pageIndex: Int,
+        noteText: String,
+        noteId: String
+    ): BookNoteEntity = withContext(Dispatchers.IO) {
+        val normalizedText = noteText.trim()
+        val stableNoteId = noteId.trim()
+        require(normalizedText.isNotEmpty()) { "Note text must not be blank" }
+        require(stableNoteId.isNotEmpty()) { "Note ID must not be blank" }
+
+        val normalizedPageIndex = pageIndex.coerceAtLeast(0)
+        val notesDao = db.bookReadingDao()
+        val existing = notesDao.getNoteById(stableNoteId)
+        if (existing != null) {
+            BookNoteFlowConfirmation.requireMatchingRequest(
+                existing = existing,
+                bookId = bookId,
+                pageIndex = normalizedPageIndex,
+                noteText = normalizedText
+            )
+        } else {
+            val entity = BookNoteEntity(
+                id = stableNoteId,
+                bookId = bookId,
+                pageIndex = normalizedPageIndex,
+                noteText = normalizedText
+            )
+            try {
+                notesDao.insertNote(entity)
+            } catch (conflict: android.database.sqlite.SQLiteConstraintException) {
+                // A concurrent retry may have inserted this ID after our initial lookup.
+                val concurrentInsert = notesDao.getNoteById(stableNoteId) ?: throw conflict
+                BookNoteFlowConfirmation.requireMatchingRequest(
+                    existing = concurrentInsert,
+                    bookId = bookId,
+                    pageIndex = normalizedPageIndex,
+                    noteText = normalizedText
+                )
+            }
+        }
+
+        BookNoteFlowConfirmation.awaitPersistedNote(
+            notes = notesDao.getNotes(bookId),
+            expectedNoteId = stableNoteId
         )
-        db.bookReadingDao().insertNote(entity)
     }
 
     suspend fun deleteNote(id: String) = withContext(Dispatchers.IO) {
@@ -1246,12 +1726,17 @@ class TanweerRepository(
         db.bookReadingDao().clearDrawingForPage(bookId, pageIndex)
     }
 
-    suspend fun getOrExtractPageText(bookId: String, pageIndex: Int, pdfFile: java.io.File): String = withContext(Dispatchers.IO) {
+    suspend fun getOrExtractPageText(
+        context: android.content.Context,
+        bookId: String,
+        pageIndex: Int,
+        pdfFile: java.io.File
+    ): String = withContext(Dispatchers.IO) {
         val cached = db.bookReadingDao().getExtractedPage(bookId, pageIndex)
         if (cached != null && cached.extractedText.isNotBlank()) {
             return@withContext cached.extractedText
         }
-        val extracted = com.magd.tanweer.util.PdfTextExtractor.extractPageText(pdfFile, pageIndex)
+        val extracted = com.magd.tanweer.util.PdfTextExtractor.extractPageText(context, pdfFile, pageIndex)
         if (extracted.isNotBlank()) {
             db.bookReadingDao().insertExtractedPage(
                 BookExtractedPageEntity(
@@ -1343,7 +1828,7 @@ class TanweerRepository(
                     endTime = endTime
                 )
             )
-            if (res.isSuccessful) {
+            if (res.isSuccessful && res.body()?.success == true) {
                 db.scheduleDao().insertSlots(listOf(entity.copy(syncStatus = "SYNCED")))
                 Result.success(ScheduleMutationResult.SavedDirectly())
             } else if (res.code() == 403) {
@@ -1357,7 +1842,7 @@ class TanweerRepository(
                         reason = "اقتراح تعديل الجدول الدراسي"
                     )
                 )
-                if (propRes.isSuccessful) {
+                if (propRes.isSuccessful && propRes.body()?.success == true) {
                     Result.success(ScheduleMutationResult.SubmittedAsProposal())
                 } else {
                     Result.failure(Exception("لا تملك صلاحية تعديل الجدول مباشرة، وتعذر إرسال الاقتراح: ${propRes.message()}"))
@@ -1385,7 +1870,7 @@ class TanweerRepository(
                 "{\"groupId\":\"$groupId\",\"dayOfWeek\":$dayOfWeek,\"slotOrder\":$slotOrder}"
             }
             val outboxItem = OutboxEntity(
-                id = "ob_sch_${slotId}_${System.currentTimeMillis()}",
+                id = "ob_sch_${slotId}_${java.util.UUID.randomUUID()}",
                 entityType = "SCHEDULE_SLOT_UPDATE",
                 entityId = slotId,
                 operation = "CREATE",
@@ -1399,7 +1884,7 @@ class TanweerRepository(
     suspend fun deleteScheduleSlot(groupId: String, dayOfWeek: Int, slotOrder: Int): Result<ScheduleSlotDeleteResult> = withContext(Dispatchers.IO) {
         try {
             val res = api.deleteScheduleSlot(groupId, dayOfWeek, slotOrder)
-            if (res.isSuccessful) {
+            if (res.isSuccessful && res.body()?.success == true) {
                 db.scheduleDao().deleteSlot(groupId, dayOfWeek, slotOrder)
                 Result.success(ScheduleSlotDeleteResult.Synced())
             } else {
@@ -1416,7 +1901,7 @@ class TanweerRepository(
                 }.toString()
             } catch (_: Exception) { "{}" }
             val outboxItem = OutboxEntity(
-                id = "ob_schdel_${groupId}_${dayOfWeek}_${slotOrder}_${System.currentTimeMillis()}",
+                id = "ob_schdel_${groupId}_${dayOfWeek}_${slotOrder}_${java.util.UUID.randomUUID()}",
                 entityType = "SCHEDULE_SLOT_DELETE",
                 entityId = "${groupId}:${dayOfWeek}:${slotOrder}",
                 operation = "DELETE",
@@ -1529,11 +2014,138 @@ class TanweerRepository(
         }
     }
 
+    suspend fun submitProfileChangeRequest(
+        request: ProfileChangeRequestBody
+    ): Result<ProfileChangeSubmitResult> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.submitProfileChangeRequest(request)
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true && body.request != null) {
+                Result.success(body.request)
+            } else {
+                Result.failure(Exception(
+                    body?.message ?: body?.error?.message ?: response.errorBody()?.string()
+                    ?: "?? ??? ????? ????? ??? ????? ????????"
+                ))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception("???? ????? ??? ????? ????????. ???? ?? ????? ???????? ?? ???? ??????.", error))
+        }
+    }
+
+    suspend fun getMyProfileChangeRequests(): Result<List<ProfileChangeRequestItem>> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getMyProfileChangeRequests()
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(body.requests)
+            } else {
+                Result.failure(Exception(body?.message ?: response.errorBody()?.string() ?: "???? ????? ????? ????? ????????"))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception("???? ??????? ?????? ????? ????? ????????", error))
+        }
+    }
+
+    suspend fun getProfileChangeInbox(): Result<List<ProfileChangeRequestItem>> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getProfileChangeInbox()
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(body.requests)
+            } else {
+                Result.failure(Exception(body?.message ?: response.errorBody()?.string() ?: "???? ????? ????? ????????"))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception("???? ??????? ?????? ????? ????????", error))
+        }
+    }
+
+    suspend fun decideProfileChangeRequest(
+        requestId: String,
+        decision: String,
+        reason: String?
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.decideProfileChangeRequest(
+                requestId,
+                ProfileChangeDecisionRequest(decision = decision, reason = reason)
+            )
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(body.message ?: "?? ??? ???? ????????")
+            } else {
+                Result.failure(Exception(body?.error?.message ?: body?.message ?: response.errorBody()?.string() ?: "???? ??? ???? ????????"))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception("???? ??????? ???? ???? ????????", error))
+        }
+    }
+
+    suspend fun createBugReport(
+        request: CreateBugReportRequest,
+        screenshotFile: File? = null
+    ): Result<BugReportSubmitResponse> = withContext(Dispatchers.IO) {
+        try {
+            var mediaId = request.mediaId
+            if (screenshotFile != null) {
+                if (!screenshotFile.exists() || screenshotFile.length() <= 0L || screenshotFile.length() > 1_800_000L) {
+                    return@withContext Result.failure(Exception("??? ?? ???? ???? ?????? ??? ?? 1.8 ????????"))
+                }
+                val mimeType = when (screenshotFile.extension.lowercase()) {
+                    "png" -> "image/png"
+                    "webp" -> "image/webp"
+                    else -> "image/jpeg"
+                }
+                val fileBody = screenshotFile.asRequestBody(mimeType.toMediaTypeOrNull())
+                val part = MultipartBody.Part.createFormData("file", screenshotFile.name, fileBody)
+                val upload = api.uploadMedia(part)
+                val uploadBody = upload.body()
+                if (!isConfirmedServerWrite(upload.isSuccessful, uploadBody?.success) ||
+                    uploadBody?.id.isNullOrBlank()
+                ) {
+                    return@withContext Result.failure(Exception(
+                        uploadBody?.error?.message ?: uploadBody?.message
+                        ?: "???? ??? ???? ??????"
+                    ))
+                }
+                mediaId = uploadBody!!.id
+            }
+
+            val response = api.createBugReport(request.copy(mediaId = mediaId))
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true && body.report != null) {
+                Result.success(body)
+            } else {
+                Result.failure(Exception(
+                    body?.error?.message ?: body?.message ?: response.errorBody()?.string()
+                    ?: "?? ???? ?????? ??? ??????"
+                ))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception("???? ????? ???? ?????. ????? ??????? ????? ?????? ??? ???? ???????.", error))
+        }
+    }
+
+    suspend fun getMyBugReports(): Result<List<BugReportItem>> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getMyBugReports()
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(body.reports)
+            } else {
+                Result.failure(Exception(body?.error?.message ?: body?.message ?: response.errorBody()?.string() ?: "???? ????? ?????? ???????"))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception("???? ??????? ?????? ?????? ???????", error))
+        }
+    }
+
     suspend fun getScheduleMetaAndSlots(groupId: String): Result<com.magd.tanweer.data.model.ScheduleResponse> = withContext(Dispatchers.IO) {
         try {
             val res = api.getSchedule(groupId)
-            if (res.isSuccessful && res.body() != null) {
-                val body = res.body()!!
+            val body = res.body()
+            if (res.isSuccessful && body?.success == true) {
                 val slots = body.slots.map {
                     ScheduleSlotEntity(
                         id = it.id,
@@ -1545,16 +2157,14 @@ class TanweerRepository(
                         subjectIcon = it.subjectIcon,
                         colorHex = it.colorHex,
                         startTime = it.startTime,
-                        endTime = it.endTime
+                        endTime = it.endTime,
+                        syncStatus = "SYNCED"
                     )
                 }
-                db.scheduleDao().clearSlots(groupId)
-                if (slots.isNotEmpty()) {
-                    db.scheduleDao().insertSlots(slots)
-                }
+                db.scheduleDao().reconcileGroupSchedule(groupId, slots)
                 Result.success(body)
             } else {
-                Result.failure(Exception("تعذر جلب بيانات الجدول"))
+                Result.failure(Exception(body?.let { "تعذر جلب بيانات الجدول (HTTP ${res.code()})" } ?: "تعذر جلب بيانات الجدول"))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -1631,13 +2241,48 @@ class TanweerRepository(
     suspend fun getGroupMembers(groupId: String): Result<com.magd.tanweer.data.model.GroupMembersResponse> = withContext(Dispatchers.IO) {
         try {
             val res = api.getGroupMembers(groupId)
-            if (res.isSuccessful && res.body() != null) {
-                Result.success(res.body()!!)
+            val body = res.body()
+            if (res.isSuccessful && body?.success == true) {
+                Result.success(body)
             } else {
-                Result.failure(Exception("تعذر جلب أعضاء المجموعة"))
+                val message = res.errorBody()?.string()?.takeIf { it.isNotBlank() }
+                    ?: "تعذر جلب أعضاء المجموعة (HTTP ${res.code()})"
+                Result.failure(Exception(message))
             }
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    suspend fun updateGroupMetadata(
+        groupId: String,
+        name: String,
+        description: String,
+        icon: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.updateGroupMetadata(
+                groupId,
+                UpdateGroupMetadataRequest(
+                    name = name.trim(),
+                    description = description.trim(),
+                    icon = icon.trim()
+                )
+            )
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(body.message ?: "Group information updated.")
+            } else {
+                val serverMessage = body?.error?.message ?: body?.message
+                    ?: response.errorBody()?.string()?.takeIf { it.isNotBlank() }
+                Result.failure(
+                    IllegalStateException(
+                        serverMessage ?: "Unable to update group information (HTTP " + response.code() + ")."
+                    )
+                )
+            }
+        } catch (error: Exception) {
+            Result.failure(error)
         }
     }
 
@@ -1693,11 +2338,32 @@ class TanweerRepository(
         }
     }
 
-    suspend fun createPublicGroup(name: String, description: String? = null, icon: String? = "👥"): Result<GenericResponse> = withContext(Dispatchers.IO) {
+    suspend fun leaveGroup(groupId: String): Result<String> = withContext(Dispatchers.IO) {
         try {
-            val res = api.createPublicGroup(com.magd.tanweer.data.model.CreateGroupRequest(name, description, icon))
+            val response = api.leaveGroup(groupId)
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(body.message ?: "تمت مغادرة المجموعة بنجاح")
+            } else {
+                Result.failure(Exception(body?.error?.message ?: body?.message ?: "تعذر مغادرة المجموعة"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createPublicGroup(
+        name: String,
+        description: String? = null,
+        icon: String? = "👥",
+        visibility: String = "PUBLIC",
+        chatPolicy: String = "MEMBERS"
+    ): Result<GenericResponse> = withContext(Dispatchers.IO) {
+        try {
+            val res = api.createPublicGroup(
+                com.magd.tanweer.data.model.CreateGroupRequest(name, description, icon, visibility, chatPolicy)
+            )
             if (res.isSuccessful && res.body()?.success == true) {
-                syncGroups()
                 Result.success(res.body()!!)
             } else {
                 val errorMsg = res.body()?.error?.message ?: res.body()?.message ?: "تعذر إنشاء المجموعة"
@@ -1829,10 +2495,186 @@ class TanweerRepository(
     suspend fun getAdminDashboard(): Result<com.magd.tanweer.data.model.AdminDashboardResponse> = withContext(Dispatchers.IO) {
         try {
             val res = api.getAdminDashboard()
-            if (res.isSuccessful && res.body() != null) {
-                Result.success(res.body()!!)
+            val body = res.body()
+            if (res.isSuccessful && body?.success == true) {
+                Result.success(body)
             } else {
-                Result.failure(Exception("تعذر جلب بيانات إدارة المدرسة"))
+                Result.failure(Exception(body?.let { "الخادم لم يؤكد بيانات إدارة المدرسة" } ?: "تعذر جلب بيانات إدارة المدرسة (HTTP ${res.code()})"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getMyAttendanceStatus(): Result<com.magd.tanweer.data.model.MyAttendanceStatusResponse> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getMyAttendanceStatus()
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) Result.success(body)
+            else Result.failure(Exception(body?.error?.message ?: "تعذر تحميل حالة الحضور"))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    suspend fun checkInAttendance(): Result<com.magd.tanweer.data.model.AttendanceActionResponse> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.checkInAttendance()
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) Result.success(body)
+            else Result.failure(Exception(body?.error?.message ?: "تعذر تسجيل الحضور"))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    suspend fun getAttendanceGroups(): Result<List<com.magd.tanweer.data.model.AttendanceGroup>> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getAttendanceGroups()
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) Result.success(body.groups)
+            else Result.failure(Exception(body?.error?.message ?: "تعذر تحميل شعب الحضور"))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    suspend fun updateAttendanceSetting(
+        groupId: String,
+        enabled: Boolean
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.updateAttendanceSetting(
+                groupId,
+                com.magd.tanweer.data.model.AttendanceGroupSettingRequest(enabled)
+            )
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) Result.success(Unit)
+            else Result.failure(Exception(body?.message ?: "تعذر تحديث إعداد الحضور"))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    suspend fun getAttendanceRoster(
+        groupId: String,
+        fromDate: String,
+        toDate: String
+    ): Result<com.magd.tanweer.data.model.AttendanceRosterResponse> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getAttendanceRoster(groupId, fromDate, toDate)
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) Result.success(body)
+            else Result.failure(Exception(body?.error?.message ?: "تعذر تحميل سجل الحضور"))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    suspend fun correctAttendanceRecord(
+        groupId: String,
+        studentId: String,
+        attendanceDate: String,
+        status: String,
+        reason: String
+    ): Result<com.magd.tanweer.data.model.AttendanceActionResponse> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.correctAttendanceRecord(
+                groupId,
+                studentId,
+                attendanceDate,
+                com.magd.tanweer.data.model.AttendanceCorrectionRequest(status, reason)
+            )
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) Result.success(body)
+            else Result.failure(Exception(body?.error?.message ?: "تعذر تصحيح سجل الحضور"))
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+    suspend fun updateSchoolStudentStatus(userId: String, status: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.updateSchoolStudentStatus(
+                userId,
+                com.magd.tanweer.data.model.UpdateStudentStatusRequest(status = status)
+            )
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(body.message ?: "تم تحديث حالة حساب الطالب")
+            } else {
+                Result.failure(Exception(body?.error?.message ?: body?.message ?: "تعذر تحديث حالة حساب الطالب (HTTP ${response.code()})"))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception(error.localizedMessage ?: "تعذر الاتصال بالخادم لتحديث الحساب"))
+        }
+    }
+
+    suspend fun removeSchoolStudentFromClass(userId: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.removeSchoolStudentFromClass(userId)
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                Result.success(body.message ?: "تم فصل الطالب من شعبته")
+            } else {
+                Result.failure(Exception(body?.error?.message ?: body?.message ?: "تعذر فصل الطالب من شعبته (HTTP ${response.code()})"))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception(error.localizedMessage ?: "تعذر الاتصال بالخادم لفصل الطالب"))
+        }
+    }
+    suspend fun getMyNotifications(archived: Boolean = false): Result<List<com.magd.tanweer.data.model.AppNotification>> = withContext(Dispatchers.IO) {
+        try {
+            val res = api.getMyNotifications(archived)
+            val body = res.body()
+            if (res.isSuccessful && body?.success == true) {
+                Result.success(body.notifications)
+            } else {
+                Result.failure(Exception("تعذر جلب إشعارات الحساب (HTTP ${res.code()})"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markMyNotificationRead(notificationId: String) =
+        mutateMyNotification(notificationId) { api.markMyNotificationRead(it) }
+
+    suspend fun archiveMyNotification(notificationId: String) =
+        mutateMyNotification(notificationId) { api.archiveMyNotification(it) }
+
+    suspend fun restoreMyNotification(notificationId: String) =
+        mutateMyNotification(notificationId) { api.restoreMyNotification(it) }
+
+    private suspend fun mutateMyNotification(
+        notificationId: String,
+        request: suspend (String) -> retrofit2.Response<com.magd.tanweer.data.model.NotificationMutationResponse>
+    ): Result<com.magd.tanweer.data.model.NotificationMutationResponse> = withContext(Dispatchers.IO) {
+        try {
+            val response = request(notificationId)
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true && body.notificationId == notificationId) {
+                Result.success(body)
+            } else {
+                Result.failure(
+                    Exception(
+                        body?.error?.message
+                            ?: "لم يؤكد الخادم تحديث الإشعار (HTTP ${response.code()})"
+                    )
+                )
+            }
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    suspend fun generateMyRecoveryCode(): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val res = api.generateMyRecoveryCode()
+            val body = res.body()
+            if (res.isSuccessful && body?.success == true && !body.recoveryCode.isNullOrBlank()) {
+                Result.success(body.recoveryCode)
+            } else {
+                Result.failure(Exception(body?.error?.message ?: body?.message ?: "تعذر تغيير رمز الاسترداد"))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -1863,46 +2705,11 @@ class TanweerRepository(
         return array.toString()
     }
 
-    private fun parseMediaJson(jsonStr: String?): List<MediaItem> {
-        if (jsonStr.isNullOrBlank() || jsonStr == "[]") return emptyList()
-        return try {
-            val array = JSONArray(jsonStr)
-            val list = mutableListOf<MediaItem>()
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i)
-                if (obj != null) {
-                    list.add(
-                        MediaItem(
-                            id = obj.optString("id", "media_$i"),
-                            pageOrder = obj.optInt("pageOrder", i + 1),
-                            url = obj.optString("url", ""),
-                            mimeType = obj.optString("mimeType", "image/jpeg"),
-                            fileSize = obj.optInt("fileSize", 0)
-                        )
-                    )
-                }
-            }
-            list
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
+    private fun parseMediaJson(jsonStr: String?): List<MediaItem> =
+        ContentMediaJson.parse(jsonStr)
 
-    private fun serializeMediaList(media: List<MediaItem>): String {
-        if (media.isEmpty()) return "[]"
-        val array = JSONArray()
-        for (m in media) {
-            val obj = JSONObject().apply {
-                put("id", m.id)
-                put("pageOrder", m.pageOrder)
-                put("url", m.url)
-                put("mimeType", m.mimeType)
-                put("fileSize", m.fileSize)
-            }
-            array.put(obj)
-        }
-        return array.toString()
-    }
+    private fun serializeMediaList(media: List<MediaItem>): String =
+        ContentMediaJson.serialize(media)
 
     private fun mapContentEntityToItem(it: ContentEntity): ContentItem {
         return ContentItem(
@@ -1984,7 +2791,9 @@ class TanweerRepository(
                         mediaUrls = parseStringListJson(it.mediaUrlsJson),
                         isCompleted = completedIds.contains(it.id),
                         createdAt = it.createdAt,
-                        syncStatus = it.syncStatus
+                        syncStatus = it.syncStatus,
+                        isOfficial = it.isOfficial,
+                        createdBy = it.createdBy
                     )
                 }
             }
@@ -2018,57 +2827,26 @@ class TanweerRepository(
                         mediaUrls = parseStringListJson(it.mediaUrlsJson),
                         isCompleted = completedIds.contains(it.id),
                         createdAt = it.createdAt,
-                        syncStatus = it.syncStatus
+                        syncStatus = it.syncStatus,
+                        isOfficial = it.isOfficial,
+                        createdBy = it.createdBy
                     )
                 }
             }
         }
     }
 
-    fun getExams(groupId: String): Flow<List<ExamItem>> {
-        return db.examDao().getExams(groupId).map { list ->
-            list.map {
-                ExamItem(
-                    id = it.id,
-                    groupId = it.groupId,
-                    examDate = it.examDate,
-                    subjectId = it.subjectId,
-                    title = it.title,
-                    requiredChapters = it.requiredChapters,
-                    notes = it.notes,
-                    subjectName = it.subjectName,
-                    subjectIcon = it.subjectIcon,
-                    colorHex = it.colorHex,
-                    isCompleted = it.isCompleted,
-                    examType = it.examType,
-                    syncStatus = it.syncStatus
-                )
-            }
-        }
-    }
+    fun getExams(groupId: String): Flow<List<ExamItem>> =
+        db.examDao().getExams(groupId).map { rows -> rows.map(::mapExamEntity) }
 
-    fun getAllHistoricalExams(): Flow<List<ExamItem>> {
-        return db.examDao().getAllHistoricalExams().map { list ->
-            list.map {
-                ExamItem(
-                    id = it.id,
-                    groupId = it.groupId,
-                    examDate = it.examDate,
-                    subjectId = it.subjectId,
-                    title = it.title,
-                    requiredChapters = it.requiredChapters,
-                    notes = it.notes,
-                    subjectName = it.subjectName,
-                    subjectIcon = it.subjectIcon,
-                    colorHex = it.colorHex,
-                    isCompleted = it.isCompleted,
-                    examType = it.examType,
-                    syncStatus = it.syncStatus
-                )
-            }
-        }
-    }
+    fun getLocalPendingExams(groupId: String): Flow<List<ExamItem>> =
+        db.examDao().getLocalPendingExams(groupId).map { rows -> rows.map(::mapExamEntity) }
 
+    fun getFailedExams(groupId: String): Flow<List<ExamItem>> =
+        db.examDao().getFailedExams(groupId).map { rows -> rows.map(::mapExamEntity) }
+
+    fun getAllHistoricalExams(): Flow<List<ExamItem>> =
+        db.examDao().getAllHistoricalExams().map { rows -> rows.map(::mapExamEntity) }
     suspend fun getStoredBooksReleaseTag(): String? = withContext(Dispatchers.IO) {
         db.syncMetaDao().getSyncEtag("books_release_tag")
     }
@@ -2086,7 +2864,10 @@ class TanweerRepository(
                     category = it.category,
                     location = it.location,
                     createdAt = it.createdAt,
-                    syncStatus = it.syncStatus
+                    createdBy = it.createdBy,
+                    syncStatus = it.syncStatus,
+                    sourceName = it.sourceName,
+                    isOfficial = it.isOfficial
                 )
             }
         }
@@ -2106,6 +2887,7 @@ class TanweerRepository(
                     status = it.status,
                     bestCommentId = it.bestCommentId,
                     authorName = it.authorName,
+                    createdByUserId = it.createdByUserId,
                     subjectName = it.subjectName,
                     subjectIcon = it.subjectIcon,
                     commentsCount = it.commentsCount,
@@ -2130,6 +2912,7 @@ class TanweerRepository(
                     status = it.status,
                     bestCommentId = it.bestCommentId,
                     authorName = it.authorName,
+                    createdByUserId = it.createdByUserId,
                     subjectName = it.subjectName,
                     subjectIcon = it.subjectIcon,
                     commentsCount = it.commentsCount,
@@ -2150,6 +2933,7 @@ class TanweerRepository(
                     authorName = it.authorName,
                     comment = it.comment,
                     isBestAnswer = it.isBestAnswer,
+                    isTeacherAnswer = it.isTeacherAnswer,
                     createdAt = it.createdAt,
                     syncStatus = it.syncStatus
                 )
@@ -2195,58 +2979,775 @@ class TanweerRepository(
         }
     }
 
+    private fun GroupChatTopicItem.toRoomTopic(): GroupChatTopicEntity = GroupChatTopicEntity(
+        id = id,
+        groupId = groupId,
+        rootMessageId = rootMessageId,
+        title = title,
+        createdBy = createdBy,
+        createdAt = createdAt,
+        lastActivityAt = lastActivityAt,
+        closedAt = closedAt,
+        messageCount = messageCount,
+        rootSenderName = rootSenderName,
+        rootText = rootText
+    )
+
+    private fun GroupChatTopicEntity.toTopicItem(): GroupChatTopicItem = GroupChatTopicItem(
+        id = id,
+        groupId = groupId,
+        rootMessageId = rootMessageId,
+        title = title,
+        createdBy = createdBy,
+        createdAt = createdAt,
+        lastActivityAt = lastActivityAt,
+        closedAt = closedAt,
+        messageCount = messageCount,
+        rootSenderName = rootSenderName,
+        rootText = rootText
+    )
+
+    fun observeGroupChatTopics(groupId: String): Flow<List<GroupChatTopicItem>> =
+        db.groupChatTopicDao().observeTopics(groupId).map { rows -> rows.map { it.toTopicItem() } }
+
+    suspend fun syncGroupChatTopics(groupId: String): SyncResult = withContext(Dispatchers.IO) {
+        if (groupId.isBlank()) return@withContext SyncResult.Offline()
+        try {
+            val response = api.getGroupChatTopics(groupId)
+            val body = response.body()
+            if (!response.isSuccessful || body?.success != true) {
+                return@withContext resolveHttpError(response, "تعذر جلب مواضيع النقاش")
+            }
+            if (body.topics.any { it.groupId != groupId || it.id.isBlank() || it.rootMessageId.isBlank() }) {
+                return@withContext SyncResult.Error("استجابة مواضيع النقاش لا تطابق المجموعة المطلوبة؛ احتُفظ بالبيانات المحلية")
+            }
+            db.groupChatTopicDao().replaceTopics(groupId, body.topics.map { it.toRoomTopic() })
+            SyncResult.Success(body.topics.size)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            resolveException(error, "تعذر جلب مواضيع النقاش")
+        }
+    }
+
+    suspend fun createGroupChatTopic(groupId: String, title: String, rootMessageId: String): GroupChatTopicItem? =
+        withContext(Dispatchers.IO) {
+            val cleanTitle = title.trim().replace(Regex("\\s+"), " ")
+            if (groupId.isBlank() || rootMessageId.isBlank() || cleanTitle.length !in 3..80) return@withContext null
+            try {
+                val response = api.createGroupChatTopic(groupId, CreateGroupChatTopicRequest(cleanTitle, rootMessageId))
+                val topic = response.body()?.topic
+                if (!response.isSuccessful || response.body()?.success != true || topic == null ||
+                    topic.groupId != groupId || topic.rootMessageId != rootMessageId || topic.title != cleanTitle
+                ) return@withContext null
+                db.groupChatTopicDao().upsertTopic(topic.toRoomTopic())
+                topic
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("TanweerRepository", "Group chat topic creation failed", error)
+                null
+            }
+        }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeGroupChatTopicMessages(groupId: String, topicId: String): Flow<List<ChatMessageItem>> =
+        db.userDao().getUser().flatMapLatest { user ->
+            db.chatDao().getTopicMessages(groupId, topicId).map { rows ->
+                rows.filter { it.groupId == groupId && it.topicId == topicId }
+                    .map { it.toChatUiItem(user?.id.orEmpty()) }
+            }
+        }
+
+    suspend fun syncGroupChatTopicMessages(groupId: String, topicId: String): SyncResult = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || topicId.isBlank()) return@withContext SyncResult.Offline()
+        try {
+            val response = api.getGroupChatTopicMessages(groupId, topicId)
+            val body = response.body()
+            val topic = body?.topic
+            if (!response.isSuccessful || body?.success != true || topic == null) {
+                return@withContext resolveHttpError(response, "تعذر جلب رسائل الموضوع")
+            }
+            if (topic.id != topicId || topic.groupId != groupId ||
+                body.messages.any { it.groupId != groupId || it.topicId != topicId }
+            ) return@withContext SyncResult.Error("رسائل الموضوع لا تطابق المجموعة والموضوع المطلوبين؛ احتُفظ بالبيانات المحلية")
+            db.withTransaction {
+                db.groupChatTopicDao().upsertTopic(topic.toRoomTopic())
+                if (body.messages.isNotEmpty()) db.chatDao().insertMessages(body.messages.map { it.toChatRoomEntity() })
+            }
+            val currentUserId = db.userDao().getUserSync()?.id.orEmpty()
+            val visibleIncomingIds = body.messages.filter {
+                it.senderId != currentUserId && it.deletedAt == null
+            }.map { it.id }.distinct().take(100)
+            if (visibleIncomingIds.isNotEmpty()) {
+                sendChatReceiptBatch("message_delivered", visibleIncomingIds)
+                sendChatReceiptBatch("message_read", visibleIncomingIds)
+            }
+            SyncResult.Success(body.messages.size)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            resolveException(error, "تعذر جلب رسائل الموضوع")
+        }
+    }
+
+    suspend fun sendGroupChatTopicMessage(
+        groupId: String,
+        topicId: String,
+        text: String,
+        replyToMessageId: String? = null,
+        mentionUserIds: List<String> = emptyList()
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cleanText = text.trim()
+        if (groupId.isBlank() || topicId.isBlank() || cleanText.isBlank() || cleanText.length > 4000) return@withContext false
+        val user = db.userDao().getUserSync() ?: return@withContext false
+        if (user.id.isBlank() || db.groupChatTopicDao().getTopic(groupId, topicId)?.closedAt != null) return@withContext false
+        val messageId = "msg_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
+        val now = System.currentTimeMillis()
+        val pending = ChatMessageItem(
+            id = messageId,
+            groupId = groupId,
+            senderId = user.id,
+            senderName = user.fullName,
+            senderGradeSection = "${user.gradeId?.toString().orEmpty()} — ${user.sectionId.orEmpty()}",
+            text = cleanText,
+            timestamp = now,
+            isMe = true,
+            status = "SENDING",
+            replyToMessageId = replyToMessageId,
+            topicId = topicId
+        )
+        db.chatDao().insertMessage(pending.toChatRoomEntity())
+        try {
+            val response = api.postGroupChatTopicMessage(
+                groupId,
+                topicId,
+                PostMessageRequest(
+                    id = messageId,
+                    text = cleanText,
+                    replyToMessageId = replyToMessageId,
+                    mentionUserIds = mentionUserIds.distinct().take(10)
+                )
+            )
+            val confirmed = response.body()?.message
+            if (response.isSuccessful && response.body()?.success == true && confirmed != null &&
+                confirmed.id == messageId && confirmed.groupId == groupId && confirmed.topicId == topicId && confirmed.text == cleanText
+            ) {
+                db.withTransaction {
+                    db.chatDao().insertMessage(confirmed.toChatRoomEntity())
+                    db.groupChatTopicDao().recordTopicMessage(groupId, topicId, confirmed.timestamp)
+                }
+                true
+            } else {
+                db.chatDao().updateMessageStatus(messageId, "FAILED")
+                false
+            }
+        } catch (cancelled: CancellationException) {
+            db.chatDao().updateMessageStatus(messageId, "FAILED")
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group chat topic message send failed", error)
+            db.chatDao().updateMessageStatus(messageId, "FAILED")
+            false
+        }
+    }
+
+    suspend fun closeGroupChatTopic(groupId: String, topicId: String): Boolean = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || topicId.isBlank()) return@withContext false
+        try {
+            val response = api.closeGroupChatTopic(groupId, topicId)
+            if (!response.isSuccessful || response.body()?.success != true) return@withContext false
+            db.groupChatTopicDao().markTopicClosed(groupId, topicId, System.currentTimeMillis())
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group chat topic close failed", error)
+            false
+        }
+    }
+
+    fun observePendingGroupChatAttachments(accountId: String, groupId: String): Flow<List<CachedGroupAttachmentOutboxEntity>> =
+        db.groupChatAttachmentDao().observePendingAttachments(accountId, groupId)
+
+    private fun detectGroupChatAttachmentMime(bytes: ByteArray): String? = when {
+        bytes.size >= 3 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte() && bytes[2] == 0xff.toByte() -> "image/jpeg"
+        bytes.size >= 8 && bytes.sliceArray(0..7).contentEquals(byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) -> "image/png"
+        bytes.size >= 12 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" && String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> "image/webp"
+        bytes.size >= 6 && String(bytes, 0, 6, Charsets.US_ASCII) in setOf("GIF87a", "GIF89a") -> "image/gif"
+        bytes.size >= 5 && String(bytes, 0, 5, Charsets.US_ASCII) == "%PDF-" -> "application/pdf"
+        bytes.size >= 12 && String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp" &&
+            String(bytes, 8, 4, Charsets.US_ASCII) in setOf("M4A ", "M4B ", "isom", "iso2", "mp41", "mp42") -> "audio/mp4"
+        else -> null
+    }
+
+    private fun sanitizeGroupChatAttachmentName(fileName: String): String =
+        fileName.replace(Regex("[\\\\/\\u0000-\\u001f\\u007f<>:\"|?*]"), "_")
+            .trim().take(120).ifBlank { "attachment" }
+
+    suspend fun sendGroupChatAttachment(
+        groupId: String,
+        accountId: String,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        durationMs: Long? = null,
+        onProgress: (Float) -> Unit = {}
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cleanName = sanitizeGroupChatAttachmentName(fileName)
+        val supported = setOf("image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "audio/mp4")
+        if (groupId.isBlank() || accountId.isBlank() || db.userDao().getUserSync()?.id != accountId ||
+            bytes.isEmpty() || bytes.size > MAX_GROUP_CHAT_ATTACHMENT_BYTES || mimeType !in supported ||
+            detectGroupChatAttachmentMime(bytes) != mimeType ||
+            (mimeType == "audio/mp4" && (durationMs == null || durationMs !in 1_000L..120_000L)) ||
+            (mimeType != "audio/mp4" && durationMs != null)
+        ) return@withContext false
+        if (db.groupChatAttachmentDao().countPendingAttachments(accountId) >= MAX_PENDING_GROUP_CHAT_ATTACHMENTS) {
+            return@withContext false
+        }
+        val pending = CachedGroupAttachmentOutboxEntity(
+            accountId = accountId,
+            clientNonce = UUID.randomUUID().toString(),
+            groupId = groupId,
+            fileName = cleanName,
+            mimeType = mimeType,
+            bytes = bytes.copyOf(),
+            createdAt = System.currentTimeMillis(),
+            status = "PENDING",
+            durationMs = durationMs
+        )
+        db.groupChatAttachmentDao().upsertPendingAttachment(pending)
+        transmitPendingGroupChatAttachment(pending, onProgress)
+    }
+
+    private suspend fun transmitPendingGroupChatAttachment(
+        pending: CachedGroupAttachmentOutboxEntity,
+        onProgress: (Float) -> Unit = {}
+    ): Boolean {
+        val accountId = pending.accountId
+        if (accountId.isBlank() || db.userDao().getUserSync()?.id != accountId) return false
+        db.groupChatAttachmentDao().updatePendingAttachmentStatus(accountId, pending.clientNonce, "UPLOADING")
+        return try {
+            val rawBody = pending.bytes.toRequestBody(pending.mimeType.toMediaTypeOrNull())
+            val trackedBody = GroupAttachmentProgressRequestBody(rawBody) { uploaded, total ->
+                if (total > 0L) onProgress((uploaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+            }
+            val filePart = MultipartBody.Part.createFormData("file", pending.fileName, trackedBody)
+            val response = api.uploadGroupChatAttachment(
+                pending.groupId,
+                filePart,
+                pending.clientNonce.toRequestBody("text/plain".toMediaTypeOrNull()),
+                pending.durationMs?.toString()?.toRequestBody("text/plain".toMediaTypeOrNull())
+            )
+            val body = response.body()
+            val message = body?.message
+            val confirmed = response.isSuccessful && body?.success == true && message != null &&
+                message.id.isNotBlank() && message.groupId == pending.groupId &&
+                message.senderId == accountId && message.attachmentId?.isNotBlank() == true &&
+                message.attachmentFileName == pending.fileName &&
+                message.attachmentMimeType == pending.mimeType &&
+                message.attachmentFileSize == pending.bytes.size.toLong() &&
+                if (pending.mimeType == "audio/mp4") {
+                    message.attachmentDurationMs != null && pending.durationMs != null &&
+                        kotlin.math.abs(message.attachmentDurationMs - pending.durationMs) <= 2_000L
+                } else message.attachmentDurationMs == null
+            if (!confirmed) {
+                db.groupChatAttachmentDao().updatePendingAttachmentStatus(accountId, pending.clientNonce, "FAILED")
+                return false
+            }
+            db.withTransaction {
+                db.chatDao().insertMessage(message!!.toChatRoomEntity())
+                db.groupChatAttachmentDao().deletePendingAttachment(accountId, pending.clientNonce)
+            }
+            true
+        } catch (cancelled: CancellationException) {
+            db.groupChatAttachmentDao().updatePendingAttachmentStatus(accountId, pending.clientNonce, "FAILED")
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group chat attachment upload failed", error)
+            db.groupChatAttachmentDao().updatePendingAttachmentStatus(accountId, pending.clientNonce, "FAILED")
+            false
+        }
+    }
+
+    suspend fun retryPendingGroupChatAttachments(
+        accountId: String,
+        groupId: String,
+        onProgress: (Float) -> Unit = {}
+    ): Int = withContext(Dispatchers.IO) {
+        if (accountId.isBlank() || db.userDao().getUserSync()?.id != accountId || groupId.isBlank()) return@withContext 0
+        var succeeded = 0
+        db.groupChatAttachmentDao().getPendingAttachments(accountId, groupId).forEach { pending ->
+            if (transmitPendingGroupChatAttachment(pending, onProgress)) succeeded++
+        }
+        succeeded
+    }
+
+    suspend fun downloadGroupChatAttachment(accountId: String, groupId: String, attachmentId: String): ByteArray? =
+        withContext(Dispatchers.IO) {
+            if (accountId.isBlank() || db.userDao().getUserSync()?.id != accountId ||
+                groupId.isBlank() || attachmentId.isBlank() || attachmentId.length > 128
+            ) return@withContext null
+            try {
+                val response = api.downloadGroupChatAttachment(groupId, attachmentId)
+                if (!response.isSuccessful) return@withContext null
+                val body = response.body() ?: return@withContext null
+                body.use {
+                    if (it.contentLength() > MAX_GROUP_CHAT_ATTACHMENT_BYTES) return@withContext null
+                    val source = it.source()
+                    val buffer = Buffer()
+                    while (!source.exhausted()) {
+                        val remaining = MAX_GROUP_CHAT_ATTACHMENT_BYTES.toLong() + 1L - buffer.size
+                        if (remaining <= 0L) return@withContext null
+                        source.read(buffer, minOf(8192L, remaining))
+                    }
+                    if (buffer.size !in 1..MAX_GROUP_CHAT_ATTACHMENT_BYTES.toLong()) return@withContext null
+                    buffer.readByteArray()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("TanweerRepository", "Group chat attachment download failed", error)
+                null
+            }
+        }
+    suspend fun loadGroupChatDraft(groupId: String, expectedUserId: String): String = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || expectedUserId.isBlank()) return@withContext ""
+        if (db.userDao().getUserSync()?.id != expectedUserId) return@withContext ""
+        db.chatDao().getDraft(expectedUserId, groupId)?.text.orEmpty()
+    }
+
+    suspend fun saveGroupChatDraft(groupId: String, expectedUserId: String, text: String) = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || expectedUserId.isBlank()) return@withContext
+        if (db.userDao().getUserSync()?.id != expectedUserId) return@withContext
+        val userId = expectedUserId
+        if (text.isBlank()) {
+            db.chatDao().deleteDraft(userId, groupId)
+        } else {
+            db.chatDao().saveDraft(
+                ChatDraftEntity(
+                    userId = userId,
+                    groupId = groupId,
+                    text = text,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+    private fun ChatMessageItem.toChatRoomEntity(): ChatMessageEntity {
+        val encodedReactions = org.json.JSONArray().apply {
+            reactions.forEach { reaction ->
+                put(org.json.JSONObject().apply {
+                    put("emoji", reaction.emoji)
+                    put("count", reaction.count)
+                    put("reactedByMe", reaction.reactedByMe)
+                })
+            }
+        }.toString()
+        return ChatMessageEntity(
+            id = id,
+            groupId = groupId,
+            senderId = senderId,
+            senderName = senderName,
+            senderGradeSection = senderGradeSection,
+            text = text,
+            timestamp = timestamp,
+            status = status,
+            replyToMessageId = replyToMessageId,
+            messageType = messageType,
+            systemEventType = systemEventType,
+            systemEventPayload = systemEventPayload,
+            editedAt = editedAt,
+            deletedAt = deletedAt,
+            recipientCount = recipientCount,
+            deliveredCount = deliveredCount,
+            readCount = readCount,
+            readReceiptEligibleCount = readReceiptEligibleCount,
+            reactionsJson = encodedReactions,
+            isPinned = isPinned,
+            pinnedAt = pinnedAt,
+            attachmentId = attachmentId,
+            attachmentFileName = attachmentFileName,
+            attachmentMimeType = attachmentMimeType,
+            attachmentFileSize = attachmentFileSize,
+            topicId = topicId,
+            attachmentDurationMs = attachmentDurationMs
+        )
+    }
+
+    private fun ChatMessageEntity.toChatUiItem(currentUserId: String): ChatMessageItem {
+        val parsedReactions = ArrayList<ChatReactionItem>()
+        val array = runCatching { org.json.JSONArray(reactionsJson ?: "[]") }.getOrNull()
+        if (array != null) {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val emoji = item.optString("emoji")
+                if (emoji.isNotBlank()) {
+                    parsedReactions += ChatReactionItem(
+                        emoji = emoji,
+                        count = item.optInt("count", 0),
+                        reactedByMe = item.optBoolean("reactedByMe", false)
+                    )
+                }
+            }
+        }
+        return ChatMessageItem(
+            id = id,
+            groupId = groupId,
+            senderId = senderId,
+            senderName = senderName,
+            senderGradeSection = senderGradeSection,
+            text = text,
+            timestamp = timestamp,
+            isMe = senderId == currentUserId,
+            status = status,
+            replyToMessageId = replyToMessageId,
+            messageType = messageType,
+            systemEventType = systemEventType,
+            systemEventPayload = systemEventPayload,
+            editedAt = editedAt,
+            deletedAt = deletedAt,
+            recipientCount = recipientCount ?: 0,
+            deliveredCount = deliveredCount ?: 0,
+            readCount = readCount ?: 0,
+            readReceiptEligibleCount = readReceiptEligibleCount ?: 0,
+            reactions = parsedReactions,
+            isPinned = isPinned,
+            pinnedAt = pinnedAt,
+            attachmentId = attachmentId,
+            attachmentFileName = attachmentFileName,
+            attachmentMimeType = attachmentMimeType,
+            attachmentFileSize = attachmentFileSize,
+            topicId = topicId,
+            attachmentDurationMs = attachmentDurationMs
+        )
+    }
+
+    private fun encodeChatReactions(array: org.json.JSONArray?): String {
+        return array?.toString() ?: "[]"
+    }
+
+    private fun sendChatReceiptBatch(type: String, messageIds: List<String>) {
+        if (messageIds.isEmpty()) return
+        val uniqueIds = messageIds.filter { it.isNotBlank() }.distinct().take(100)
+        if (uniqueIds.isEmpty()) return
+        val payload = JSONObject().apply {
+            put("type", type)
+            put("messageIds", org.json.JSONArray(uniqueIds))
+        }
+        chatManager.sendMessage(payload)
+    }
     // Chat with real WebSocket + Server REST API
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun getChatMessages(groupId: String): Flow<List<ChatMessageItem>> {
         return db.userDao().getUser().flatMapLatest { user ->
             val currentUserId = user?.id ?: ""
             db.chatDao().getMessages(groupId).map { list ->
-                list.map {
-                    ChatMessageItem(
-                        id = it.id,
-                        groupId = it.groupId,
-                        senderId = it.senderId,
-                        senderName = it.senderName,
-                        senderGradeSection = it.senderGradeSection,
-                        text = it.text,
-                        timestamp = it.timestamp,
-                        isMe = (it.senderId == currentUserId),
-                        status = it.status
-                    )
-                }
+                list.map { it.toChatUiItem(currentUserId) }
             }
         }
     }
 
-    suspend fun connectToGroupChat(groupId: String, myUserId: String) = withContext(Dispatchers.IO) {
+    /**
+     * Fetches the most recent server-persisted chat messages without opening a WebSocket.
+     * The server enforces active group membership and currently returns the latest 100 rows.
+     * Existing local messages are not cleared because older cached history may predate that window.
+     */
+    suspend fun syncGroupChatHistory(groupId: String): SyncResult = withContext(Dispatchers.IO) {
+        if (groupId.isBlank()) return@withContext SyncResult.Offline()
         try {
             val res = api.getGroupMessages(groupId)
-            if (res.isSuccessful && res.body()?.messages != null) {
-                val msgs = res.body()!!.messages.map {
-                    ChatMessageEntity(
-                        id = it.id,
-                        groupId = it.groupId,
-                        senderId = it.senderId,
-                        senderName = it.senderName,
-                        senderGradeSection = it.senderGradeSection,
-                        text = it.text,
-                        timestamp = it.timestamp,
-                        status = "SENT"
+            val body = res.body()
+            if (res.isSuccessful && body?.success == true) {
+                if (body.messages.any { it.groupId != groupId }) {
+                    return@withContext SyncResult.Error(
+                        "رد الخادم للمحادثة لا يطابق المجموعة المطلوبة؛ احتُفظ بالرسائل المحلية"
                     )
                 }
-                db.chatDao().insertMessages(msgs)
+                val messages = body.messages.map { it.toChatRoomEntity() }
+                if (messages.isNotEmpty()) db.chatDao().insertMessages(messages)
+                SyncResult.Success(messages.size)
+            } else {
+                resolveHttpError(res, "تعذر جلب سجل المحادثة")
             }
-        } catch (_: Exception) {}
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            resolveException(e, "تعذر جلب سجل المحادثة")
+        }
+    }
 
-        chatManager.connect(groupId) { json ->
+    /**
+     * Searches the complete server-side group history. Room fallback is used only for
+     * transport-level offline failures; authorization and server errors never fall back
+     * to stale cached data.
+     */
+    suspend fun searchGroupChatMessages(
+        groupId: String,
+        query: String,
+        senderId: String? = null,
+        fromTimestamp: Long? = null,
+        toTimestamp: Long? = null,
+        cursor: GroupChatSearchCursor? = null,
+        limit: Int = 25
+    ): GroupChatSearchPage = withContext(Dispatchers.IO) {
+        val scopedGroupId = groupId.trim()
+        val normalizedQuery = query.trim()
+        require(scopedGroupId.isNotEmpty()) { "المجموعة المطلوبة غير صالحة." }
+        require(normalizedQuery.length in 2..80) { "اكتب حرفين على الأقل للبحث." }
+        require(limit in 1..50) { "عدد نتائج البحث غير صالح." }
+        require(fromTimestamp == null || toTimestamp == null || fromTimestamp <= toTimestamp) {
+            "نطاق التاريخ غير صالح."
+        }
+
+        val currentUserId = db.userDao().getUserSync()?.id.orEmpty()
+        try {
+            val response = api.searchGroupChatMessages(
+                groupId = scopedGroupId,
+                query = normalizedQuery,
+                senderId = senderId,
+                from = fromTimestamp,
+                to = toTimestamp,
+                beforeTimestamp = cursor?.beforeTimestamp,
+                beforeId = cursor?.beforeId,
+                limit = limit
+            )
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                require(body.groupId == scopedGroupId) {
+                    "رد البحث لا يطابق المجموعة المطلوبة؛ لم تُحفظ النتائج."
+                }
+                require(body.results.all {
+                    it.groupId == scopedGroupId && it.id.isNotBlank() &&
+                        it.deletedAt == null && it.messageType != "SYSTEM"
+                }) {
+                    "تضمن رد البحث رسائل خارج النطاق المسموح؛ لم تُحفظ النتائج."
+                }
+
+                val messages = body.results.map { item ->
+                    item.copy(isMe = item.senderId == currentUserId)
+                }
+                if (messages.isNotEmpty()) {
+                    db.chatDao().insertMessages(messages.map { it.toChatRoomEntity() })
+                }
+                GroupChatSearchPage(
+                    messages = messages,
+                    nextCursor = body.nextCursor,
+                    cachedOnly = false
+                )
+            } else {
+                val message = when (response.code()) {
+                    401, 403 -> "لم يعد حسابك مخولاً لعرض سجل هذه المجموعة."
+                    429 -> "أُجريت عمليات بحث كثيرة خلال وقت قصير. انتظر قليلاً ثم أعد المحاولة."
+                    else -> "تعذر البحث في سجل المجموعة حالياً (HTTP ${response.code()})."
+                }
+                throw IllegalStateException(message)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (offline: IOException) {
+            val cached = db.chatDao().searchCachedMessages(
+                groupId = scopedGroupId,
+                query = normalizedQuery,
+                senderId = senderId,
+                fromTimestamp = fromTimestamp,
+                toTimestamp = toTimestamp,
+                limit = limit
+            ).map { it.toChatUiItem(currentUserId) }
+                .filter { it.groupId == scopedGroupId && it.deletedAt == null && it.messageType != "SYSTEM" }
+
+            GroupChatSearchPage(
+                messages = cached,
+                nextCursor = null,
+                cachedOnly = true
+            )
+        }
+    }
+    private val _groupChatTypingEvents = MutableSharedFlow<GroupChatTypingEvent>(extraBufferCapacity = 64)
+    val groupChatTypingEvents: SharedFlow<GroupChatTypingEvent> = _groupChatTypingEvents.asSharedFlow()
+
+    fun sendGroupChatTypingState(groupId: String, isTyping: Boolean): Boolean {
+        val isActive = activeChatGroupId == groupId
+        return isActive && chatManager.sendTypingState(isTyping)
+    }
+    private val chatConnectionLock = Any()
+    @Volatile private var chatConnectionGeneration = 0L
+    @Volatile private var activeChatGroupId: String? = null
+
+    private fun isActiveChatConnection(groupId: String, generation: Long): Boolean =
+        activeChatGroupId == groupId && chatConnectionGeneration == generation
+
+    private fun invalidateChatConnection() {
+        activeChatGroupId?.let { chatManager.sendTypingState(false) }
+        synchronized(chatConnectionLock) {
+            chatConnectionGeneration += 1
+            activeChatGroupId = null
+        }
+        chatManager.disconnect()
+    }
+
+    private suspend fun refreshActiveChatHistory(
+        groupId: String,
+        generation: Long
+    ): SyncResult {
+        if (!isActiveChatConnection(groupId, generation)) {
+            return SyncResult.Error("انتهت جلسة المحادثة قبل تحديث سجل الرسائل")
+        }
+
+        return try {
+            val response = api.getGroupMessages(groupId)
+            val body = response.body()
+
+            if (!isActiveChatConnection(groupId, generation)) {
+                SyncResult.Error("تم تغيير المجموعة قبل اكتمال تحديث سجل الرسائل")
+            } else if (response.isSuccessful && body?.success == true) {
+                if (body.messages.any { it.groupId != groupId || it.id.isBlank() }) {
+                    SyncResult.Error("رد سجل المحادثة لا يطابق المجموعة المطلوبة؛ احتُفظ بالرسائل المحلية")
+                } else {
+                    val messages = body.messages.map { item -> item.toChatRoomEntity() }
+
+                    if (!isActiveChatConnection(groupId, generation)) {
+                        return SyncResult.Error("تم تغيير المجموعة قبل حفظ سجل المحادثة")
+                    }
+                    if (messages.isNotEmpty()) {
+                        db.chatDao().insertMessages(messages)
+                        recentMessageIds.addAll(messages.map { it.id })
+                        val currentUserId = db.userDao().getUserSync()?.id.orEmpty()
+                        val incomingIds = messages.filter {
+                            it.messageType == "USER" && it.senderId != currentUserId && it.deletedAt == null
+                        }.map { it.id }
+                        sendChatReceiptBatch("message_delivered", incomingIds)
+                        sendChatReceiptBatch("message_read", incomingIds.takeLast(20))
+                    }
+                    SyncResult.Success(messages.size)
+                }
+            } else {
+                resolveHttpError(response, "تعذر تحديث سجل المحادثة")
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (isActiveChatConnection(groupId, generation)) {
+                Log.w("TanweerRepository", "Could not refresh history for active chat group $groupId", error)
+            }
+            resolveException(error, "تعذر تحديث سجل المحادثة")
+        }
+    }
+
+    suspend fun connectToGroupChat(
+        groupId: String,
+        myUserId: String,
+        onHistoryReconciled: ((SyncResult) -> Unit)? = null
+    ) = withContext(Dispatchers.IO) {
+        if (activeChatGroupId != null && activeChatGroupId != groupId) chatManager.sendTypingState(false)
+        val generation = synchronized(chatConnectionLock) {
+            chatConnectionGeneration += 1
+            activeChatGroupId = groupId
+            chatConnectionGeneration
+        }
+        val historyMutex = Mutex()
+        suspend fun refreshHistory(): SyncResult = historyMutex.withLock {
+            refreshActiveChatHistory(groupId, generation)
+        }
+
+        // Open/switch the live channel immediately. A slow history request must not
+        // keep the previous group's socket alive or later replace a newer selection.
+        chatManager.connect(groupId, onMessage = { json ->
+            if (!isActiveChatConnection(groupId, generation)) return@connect
             try {
                 val type = json.optString("type", "")
+                if (type == "typing_start" || type == "typing_stop") {
+                    val eventGroupId = json.optString("groupId", "")
+                    val typingUserId = json.optString("userId", "")
+                    if (eventGroupId == groupId && typingUserId.isNotBlank()) {
+                        _groupChatTypingEvents.tryEmit(
+                            GroupChatTypingEvent(
+                                groupId = groupId,
+                                userId = typingUserId,
+                                fullName = json.optString("fullName", "").take(60),
+                                isTyping = type == "typing_start"
+                            )
+                        )
+                    }
+                    return@connect
+                }
+                if (type == "message_deleted") {
+                    val deletedGroupId = json.optString("groupId", "")
+                    val deletedMessageId = json.optString("messageId", "")
+                    if (deletedGroupId == groupId && deletedMessageId.isNotBlank()) {
+                        recentMessageIds.remove(deletedMessageId)
+                        CoroutineScope(Dispatchers.IO).launch {
+                            if (isActiveChatConnection(groupId, generation)) {
+                                db.chatDao().markMessageDeleted(groupId, deletedMessageId, json.optLong("deletedAt", System.currentTimeMillis()))
+                            }
+                        }
+                    }
+                    return@connect
+                }
+                if (type == "message_receipt_update") {
+                    val id = json.optString("messageId", "")
+                    if (id.isNotBlank()) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            if (isActiveChatConnection(groupId, generation)) {
+                                db.chatDao().updateMessageReceipts(
+                                    id,
+                                    json.optString("status", "SENT_TO_SERVER"),
+                                    json.optInt("recipientCount"),
+                                    json.optInt("deliveredCount"),
+                                    json.optInt("readCount"),
+                                    json.optInt("readReceiptEligibleCount")
+                                )
+                            }
+                        }
+                    }
+                    return@connect
+                }
+                if (type == "message_edited") {
+                    val id = json.optString("messageId", "")
+                    val editedText = json.optString("text", "")
+                    if (id.isNotBlank()) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            if (isActiveChatConnection(groupId, generation)) {
+                                db.chatDao().updateMessageText(groupId, id, editedText, json.optLong("editedAt"))
+                            }
+                        }
+                    }
+                    return@connect
+                }
+                if (type == "message_pin_update") {
+                    val id = json.optString("messageId", "")
+                    if (id.isNotBlank()) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            if (isActiveChatConnection(groupId, generation)) {
+                                val isPinned = json.optBoolean("isPinned", false)
+                                val pinnedAt = json.optLong("pinnedAt").takeIf { it > 0L }
+                                db.chatDao().updateMessagePin(groupId, id, isPinned, pinnedAt)
+                                refreshGroupMessagePins(groupId)
+                            }
+                        }
+                    }
+                    return@connect
+                }
+                if (type == "message_reactions_updated") {
+                    val id = json.optString("messageId", "")
+                    if (id.isNotBlank()) {
+                        CoroutineScope(Dispatchers.IO).launch {
+                            if (isActiveChatConnection(groupId, generation)) {
+                                db.chatDao().updateMessageReactions(groupId, id, encodeChatReactions(json.optJSONArray("reactions")))
+                            }
+                        }
+                    }
+                    return@connect
+                }
                 if (type == "ack") {
                     val ackId = json.optString("id", "")
                     if (ackId.isNotBlank()) {
                         recentMessageIds.add(ackId)
+                        pendingChatAcks.remove(ackId)?.complete(true)
                         CoroutineScope(Dispatchers.IO).launch {
-                            db.chatDao().updateMessageStatus(ackId, "SENT")
+                            if (isActiveChatConnection(groupId, generation)) {
+                                db.chatDao().updateMessageStatusUnlessReceiptConfirmed(ackId, "SENT_TO_SERVER")
+                            }
                         }
                     }
                     return@connect
@@ -2255,8 +3756,36 @@ class TanweerRepository(
                 if (type == "message_error") {
                     val errId = json.optString("id", "")
                     if (errId.isNotBlank()) {
+                        pendingChatAcks.remove(errId)?.complete(false)
                         CoroutineScope(Dispatchers.IO).launch {
-                            db.chatDao().updateMessageStatus(errId, "FAILED")
+                            if (isActiveChatConnection(groupId, generation)) {
+                                db.chatDao().updateMessageStatus(errId, "FAILED")
+                            }
+                        }
+                    }
+                    return@connect
+                }
+
+                if (type == "system_event") {
+                    val eventId = json.optString("id", "")
+                    if (eventId.isNotBlank() && recentMessageIds.add(eventId)) {
+                        val systemEvent = ChatMessageEntity(
+                            id = eventId,
+                            groupId = groupId,
+                            senderId = "SYSTEM_EVENT",
+                            senderName = "Tanweer",
+                            senderGradeSection = "SYSTEM",
+                            text = json.optString("text", ""),
+                            timestamp = json.optLong("timestamp", System.currentTimeMillis()),
+                            status = "SENT_TO_SERVER",
+                            messageType = "SYSTEM",
+                            systemEventType = json.optString("eventType").takeIf { it.isNotBlank() },
+                            systemEventPayload = json.optJSONObject("payload")?.toString()
+                        )
+                        CoroutineScope(Dispatchers.IO).launch {
+                            if (isActiveChatConnection(groupId, generation)) {
+                                db.chatDao().insertMessage(systemEvent)
+                            }
                         }
                     }
                     return@connect
@@ -2271,26 +3800,55 @@ class TanweerRepository(
 
                 if (text.isNotBlank() && id.isNotBlank()) {
                     if (senderId == myUserId) {
-                        // My own message echo from server broadcast: confirmed saved and published
                         recentMessageIds.add(id)
+                        pendingChatAcks.remove(id)?.complete(true)
                         CoroutineScope(Dispatchers.IO).launch {
-                            db.chatDao().updateMessageStatus(id, "SENT")
+                            if (isActiveChatConnection(groupId, generation)) {
+                                db.chatDao().updateMessageReceipts(
+                                    id,
+                                    json.optString("status", "SENT_TO_SERVER"),
+                                    json.optInt("recipientCount"),
+                                    json.optInt("deliveredCount"),
+                                    json.optInt("readCount"),
+                                    json.optInt("readReceiptEligibleCount")
+                                )
+                            }
                         }
-                    } else {
-                        // Message from another member: insert if not already received
-                        if (recentMessageIds.add(id)) {
-                            val entity = ChatMessageEntity(
-                                id = id,
-                                groupId = groupId,
-                                senderId = senderId,
-                                senderName = senderName,
-                                senderGradeSection = senderGradeSection,
-                                text = text,
-                                timestamp = timestamp,
-                                status = "SENT"
-                            )
-                            CoroutineScope(Dispatchers.IO).launch {
-                                db.chatDao().insertMessage(entity)
+                    } else if (recentMessageIds.add(id)) {
+                        val entity = ChatMessageEntity(
+                            id = id,
+                            groupId = groupId,
+                            senderId = senderId,
+                            senderName = senderName,
+                            senderGradeSection = senderGradeSection,
+                            text = text,
+                            timestamp = timestamp,
+                            status = json.optString("status", "SENT_TO_SERVER"),
+                            replyToMessageId = json.optString("replyToMessageId").takeIf { it.isNotBlank() },
+                            topicId = json.optString("topicId").takeIf { it.isNotBlank() },
+                            messageType = json.optString("messageType", "USER"),
+                            editedAt = json.optLong("editedAt").takeIf { it > 0 },
+                            deletedAt = json.optLong("deletedAt").takeIf { it > 0 },
+                            recipientCount = json.optInt("recipientCount"),
+                            deliveredCount = json.optInt("deliveredCount"),
+                            readCount = json.optInt("readCount"),
+                            readReceiptEligibleCount = json.optInt("readReceiptEligibleCount")
+                        )
+                        CoroutineScope(Dispatchers.IO).launch {
+                            if (isActiveChatConnection(groupId, generation)) {
+                                val topicId = entity.topicId
+                                if (topicId != null) {
+                                    val insertedRowId = db.chatDao().insertMessageIfAbsent(entity)
+                                    if (insertedRowId != -1L) {
+                                        db.groupChatTopicDao().recordTopicMessage(groupId, topicId, timestamp)
+                                        sendChatReceiptBatch("message_delivered", listOf(id))
+                                    }
+                                } else {
+                                    db.chatDao().insertMessage(entity)
+                                    // Main timeline is visible while the group chat is active.
+                                    sendChatReceiptBatch("message_delivered", listOf(id))
+                                    sendChatReceiptBatch("message_read", listOf(id))
+                                }
                             }
                         }
                     }
@@ -2298,102 +3856,399 @@ class TanweerRepository(
             } catch (e: Exception) {
                 Log.e("TanweerRepository", "Error handling incoming chat WS frame", e)
             }
-        }
+        }, onReconnected = {
+            CoroutineScope(Dispatchers.IO).launch {
+                val result = refreshHistory()
+                if (isActiveChatConnection(groupId, generation)) {
+                    if (result !is SyncResult.Success) {
+                        Log.w("TanweerRepository", "Chat history reconciliation after reconnect failed for $groupId")
+                    }
+                    onHistoryReconciled?.invoke(result)
+                }
+            }
+        })
+
+        refreshHistory()
     }
 
     suspend fun disconnectFromGroupChat() = withContext(Dispatchers.IO) {
-        chatManager.disconnect()
+        invalidateChatConnection()
     }
 
     private var lastSentMessageSignature: String? = null
     private var lastSentMessageTime: Long = 0L
+    private val pendingChatAcks = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+
+    private suspend fun sendChatMessageOverWebSocketAndAwaitAck(
+        messageId: String,
+        payload: JSONObject
+    ): Boolean? {
+        val acknowledgement = CompletableDeferred<Boolean>()
+        pendingChatAcks[messageId] = acknowledgement
+
+        if (!chatManager.sendMessage(payload)) {
+            pendingChatAcks.remove(messageId, acknowledgement)
+            return null
+        }
+
+        return try {
+            // A successful WebSocket enqueue is not a successful publication.
+            // Wait for the server's database-persisted ACK (or explicit rejection).
+            withTimeoutOrNull(8_000L) { acknowledgement.await() }
+        } finally {
+            pendingChatAcks.remove(messageId, acknowledgement)
+        }
+    }
+
+    private suspend fun sendChatMessageOverHttp(
+        groupId: String,
+        messageId: String,
+        text: String,
+        replyToMessageId: String? = null,
+        mentionUserIds: List<String> = emptyList()
+    ): Boolean {
+        return try {
+            val response = api.postGroupMessage(
+                groupId,
+                PostMessageRequest(id = messageId, text = text, replyToMessageId = replyToMessageId, mentionUserIds = mentionUserIds)
+            )
+            response.isSuccessful && response.body()?.confirmsMessage(messageId, groupId, text) == true
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "HTTP chat delivery confirmation failed", error)
+            false
+        }
+    }
 
     suspend fun sendChatMessage(
         groupId: String,
         senderId: String,
         senderName: String,
         senderGradeSection: String,
-        text: String
+        text: String,
+        replyToMessageId: String? = null,
+        mentionUserIds: List<String> = emptyList()
     ): Boolean = withContext(Dispatchers.IO) {
         val cleanText = text.trim()
-        if (cleanText.isBlank()) return@withContext false
+        if (cleanText.isBlank() || groupId.isBlank()) return@withContext false
 
-        // Debounce exact duplicate sends within 1.5s
+        // Debouncing must never report success for an earlier message that is
+        // still awaiting confirmation.
         val now = System.currentTimeMillis()
-        val sig = "$groupId|$senderId|$cleanText"
-        if (sig == lastSentMessageSignature && (now - lastSentMessageTime < 1500L)) {
-            return@withContext true
+        val signature = "$groupId|$senderId|$cleanText|$replyToMessageId"
+        if (signature == lastSentMessageSignature && now - lastSentMessageTime < 1_500L) {
+            return@withContext false
         }
-        lastSentMessageSignature = sig
+        lastSentMessageSignature = signature
         lastSentMessageTime = now
 
-        val msgId = "msg_${now}_${(1000..9999).random()}"
-        recentMessageIds.add(msgId)
+        val messageId = "msg_${now}_${(1000..9999).random()}"
+        recentMessageIds.add(messageId)
 
-        val localMsg = ChatMessageEntity(
-            id = msgId,
-            groupId = groupId,
-            senderId = senderId,
-            senderName = senderName,
-            senderGradeSection = senderGradeSection,
-            text = cleanText,
-            timestamp = now,
-            status = "SENDING"
+        db.chatDao().insertMessage(
+            ChatMessageEntity(
+                id = messageId,
+                groupId = groupId,
+                senderId = senderId,
+                senderName = senderName,
+                senderGradeSection = senderGradeSection,
+                text = cleanText,
+                timestamp = now,
+                status = "SENDING",
+                replyToMessageId = replyToMessageId
+            )
         )
-        db.chatDao().insertMessage(localMsg)
 
-        val json = JSONObject().apply {
-            put("id", msgId)
+        val payload = JSONObject().apply {
+            put("id", messageId)
             put("groupId", groupId)
             put("senderId", senderId)
             put("senderName", senderName)
             put("senderGradeSection", senderGradeSection)
             put("text", cleanText)
             put("timestamp", now)
+            if (replyToMessageId != null) put("replyToMessageId", replyToMessageId)
+            if (mentionUserIds.isNotEmpty()) put("mentionUserIds", org.json.JSONArray(mentionUserIds))
         }
-        val wsSent = chatManager.sendMessage(json)
 
-        if (!wsSent) {
-            // Fallback to HTTP REST endpoint if WebSocket is not connected
-            try {
-                val res = api.postGroupMessage(groupId, PostMessageRequest(id = msgId, text = cleanText))
-                if (res.isSuccessful) {
-                    db.chatDao().updateMessageStatus(msgId, "SENT")
-                    true
-                } else {
-                    db.chatDao().updateMessageStatus(msgId, "FAILED")
-                    false
-                }
-            } catch (e: Exception) {
-                Log.w("TanweerRepository", "HTTP fallback send failed, marking as FAILED", e)
-                db.chatDao().updateMessageStatus(msgId, "FAILED")
-                false
+        val webSocketConfirmation = sendChatMessageOverWebSocketAndAwaitAck(messageId, payload)
+        val confirmed = when (webSocketConfirmation) {
+            true -> true
+            false -> false // The server explicitly rejected persistence/permission.
+            null -> sendChatMessageOverHttp(groupId, messageId, cleanText, replyToMessageId, mentionUserIds)
+        }
+
+        db.chatDao().updateMessageStatusUnlessReceiptConfirmed(messageId, if (confirmed) "SENT_TO_SERVER" else "FAILED")
+        confirmed
+    }
+
+    /**
+     * Deletes a group message only after the Worker confirms the exact group/message pair.
+     * The Room row is deliberately retained on transport errors, denials, or invalid ACKs.
+     */
+    suspend fun deleteGroupChatMessage(groupId: String, messageId: String): Boolean = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || messageId.isBlank()) return@withContext false
+        try {
+            val response = api.deleteGroupMessage(groupId, messageId)
+            val acknowledgement = response.body()
+            if (!response.isSuccessful || acknowledgement?.confirmsDeletion(messageId, groupId) != true) {
+                Log.w(
+                    "TanweerRepository",
+                    "Group message deletion was not confirmed for group=$groupId message=$messageId (HTTP " + response.code() + ")"
+                )
+                return@withContext false
             }
-        } else {
-            // Timeout reconciliation after 12s so message never stays SENDING forever
-            CoroutineScope(Dispatchers.IO).launch {
-                delay(12_000L)
-                val current = db.chatDao().getSendingMessagesSync(System.currentTimeMillis() - 10_000L)
-                if (current.any { it.id == msgId }) {
-                    try {
-                        val res = api.postGroupMessage(groupId, PostMessageRequest(id = msgId, text = cleanText))
-                        if (res.isSuccessful) {
-                            db.chatDao().updateMessageStatus(msgId, "SENT")
-                        } else {
-                            db.chatDao().updateMessageStatus(msgId, "FAILED")
-                        }
-                    } catch (e: Exception) {
-                        db.chatDao().updateMessageStatus(msgId, "FAILED")
-                    }
-                }
+
+            // The server has confirmed this precise deletion. Only now remove the local cache row.
+            db.chatDao().markMessageDeleted(groupId, messageId, acknowledgement.deletedAt ?: System.currentTimeMillis())
+
+            val activeGeneration = synchronized(chatConnectionLock) {
+                if (activeChatGroupId == groupId) chatConnectionGeneration else null
+            }
+            val reconciliation = if (activeGeneration != null) {
+                refreshActiveChatHistory(groupId, activeGeneration)
+            } else {
+                syncGroupChatHistory(groupId)
+            }
+            if (reconciliation !is SyncResult.Success) {
+                Log.w("TanweerRepository", "Chat history reconciliation after confirmed deletion was incomplete for $groupId")
             }
             true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group message deletion request failed for group=$groupId message=$messageId", error)
+            false
         }
     }
 
+    suspend fun editGroupChatMessage(groupId: String, messageId: String, text: String): Boolean = withContext(Dispatchers.IO) {
+        val cleanText = text.trim()
+        if (groupId.isBlank() || messageId.isBlank() || cleanText.isBlank()) return@withContext false
+        try {
+            val response = api.editGroupMessage(groupId, messageId, EditGroupMessageRequest(cleanText))
+            if (!response.isSuccessful || response.body()?.success != true) return@withContext false
+            db.chatDao().updateMessageText(groupId, messageId, cleanText, System.currentTimeMillis())
+            val generation = synchronized(chatConnectionLock) {
+                if (activeChatGroupId == groupId) chatConnectionGeneration else null
+            }
+            if (generation != null) refreshActiveChatHistory(groupId, generation)
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group message edit failed for $groupId/$messageId", error)
+            false
+        }
+    }
+
+    suspend fun toggleGroupChatReaction(groupId: String, messageId: String, emoji: String, active: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || messageId.isBlank() || emoji.isBlank()) return@withContext false
+        try {
+            val response = api.toggleGroupMessageReaction(groupId, messageId, SetChatReactionRequest(emoji, active))
+            if (!response.isSuccessful || response.body()?.success != true) return@withContext false
+            val generation = synchronized(chatConnectionLock) {
+                if (activeChatGroupId == groupId) chatConnectionGeneration else null
+            }
+            if (generation != null) refreshActiveChatHistory(groupId, generation)
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group message reaction failed for $groupId/$messageId", error)
+            false
+        }
+    }
+
+    suspend fun getGroupChatPolls(groupId: String): List<GroupChatPollItem> = withContext(Dispatchers.IO) {
+        if (groupId.isBlank()) return@withContext emptyList()
+        runCatching {
+            val response = api.getGroupChatPolls(groupId)
+            val body = response.body()
+            if (!response.isSuccessful || body?.success != true) emptyList()
+            else body.polls.filter { it.groupId == groupId && it.id.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun createGroupChatPoll(groupId: String, request: CreateGroupChatPollRequest): String? = withContext(Dispatchers.IO) {
+        if (groupId.isBlank()) return@withContext null
+        runCatching {
+            val response = api.createGroupChatPoll(groupId, request)
+            val body = response.body()
+            if (!response.isSuccessful || body?.success != true || body.pollId.isNullOrBlank()) return@runCatching null
+            val generation = synchronized(chatConnectionLock) {
+                if (activeChatGroupId == groupId) chatConnectionGeneration else null
+            }
+            if (generation != null) refreshActiveChatHistory(groupId, generation)
+            body.pollId
+        }.getOrNull()
+    }
+
+    suspend fun voteGroupChatPoll(groupId: String, pollId: String, optionIds: List<String>): Boolean = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || pollId.isBlank() || optionIds.isEmpty()) return@withContext false
+        runCatching {
+            val response = api.voteGroupChatPoll(groupId, pollId, VoteGroupChatPollRequest(optionIds))
+            response.isSuccessful && response.body()?.success == true
+        }.getOrDefault(false)
+    }
+
+    suspend fun closeGroupChatPoll(groupId: String, pollId: String): Boolean = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || pollId.isBlank()) return@withContext false
+        runCatching {
+            val response = api.closeGroupChatPoll(groupId, pollId)
+            response.isSuccessful && response.body()?.success == true
+        }.getOrDefault(false)
+    }
+
+    fun observeGroupMessagePins(groupId: String): Flow<List<ChatMessageItem>> {
+        if (groupId.isBlank()) return kotlinx.coroutines.flow.flowOf(emptyList())
+        return db.chatDao().observePinnedMessages(groupId).map { entities ->
+            entities.map { it.toChatUiItem("") }
+        }
+    }
+
+    suspend fun refreshGroupMessagePins(groupId: String): Boolean = withContext(Dispatchers.IO) {
+        if (groupId.isBlank()) return@withContext false
+        try {
+            val response = api.getGroupMessagePins(groupId)
+            val body = response.body()
+            if (!response.isSuccessful || body?.success != true || body.groupId != groupId) {
+                return@withContext false
+            }
+            if (body.maxPins != 5 || body.count != body.pins.size || body.pins.size > 5) {
+                return@withContext false
+            }
+            if (body.pins.any { pin ->
+                    pin.groupId != groupId ||
+                        pin.id.isBlank() ||
+                        !pin.isPinned ||
+                        pin.pinnedAt == null ||
+                        pin.deletedAt != null ||
+                        pin.messageType != "USER"
+                }
+            ) {
+                return@withContext false
+            }
+
+            val pinnedEntities = body.pins
+                .sortedByDescending { it.pinnedAt ?: 0L }
+                .map { it.toChatRoomEntity() }
+            db.chatDao().replaceGroupMessagePins(groupId, pinnedEntities)
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Pinned group messages refresh failed for $groupId", error)
+            false
+        }
+    }
+    suspend fun setGroupChatMessagePin(
+        groupId: String,
+        messageId: String,
+        pinned: Boolean
+    ): GroupChatPinActionResult = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || messageId.isBlank()) return@withContext GroupChatPinActionResult.FAILED
+        try {
+            val response = api.setGroupMessagePin(groupId, messageId, SetChatMessagePinRequest(pinned))
+            if (!response.isSuccessful) {
+                val errorCode = runCatching {
+                    JSONObject(response.errorBody()?.string().orEmpty())
+                        .optJSONObject("error")?.optString("code")
+                }.getOrNull()
+                return@withContext if (errorCode == "PIN_LIMIT_REACHED") {
+                    GroupChatPinActionResult.LIMIT_REACHED
+                } else {
+                    GroupChatPinActionResult.FAILED
+                }
+            }
+            val body = response.body()
+            if (body?.success != true || body.isPinned != pinned ||
+                (pinned && body.pinnedAt == null) || (!pinned && body.pinnedAt != null)) {
+                return@withContext GroupChatPinActionResult.FAILED
+            }
+            db.chatDao().updateMessagePin(groupId, messageId, body.isPinned, body.pinnedAt)
+            refreshGroupMessagePins(groupId)
+            GroupChatPinActionResult.SUCCESS
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group message pin update failed for $groupId/$messageId", error)
+            GroupChatPinActionResult.FAILED
+        }
+    }
+    suspend fun getGroupMessageEdits(groupId: String, messageId: String): List<GroupMessageEditItem> = withContext(Dispatchers.IO) {
+        if (groupId.isBlank() || messageId.isBlank()) return@withContext emptyList()
+        try {
+            val response = api.getGroupMessageEdits(groupId, messageId)
+            if (response.isSuccessful && response.body()?.success == true) response.body()?.edits.orEmpty()
+            else emptyList()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Group message edit history failed for $groupId/$messageId", error)
+            emptyList()
+        }
+    }
+
+    suspend fun getChatSettings(): ChatSettingsResponse? = withContext(Dispatchers.IO) {
+        try {
+            val response = api.getChatSettings()
+            if (response.isSuccessful && response.body()?.success == true) response.body() else null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Chat settings fetch failed", error)
+            null
+        }
+    }
+
+    suspend fun updateChatReadReceipts(enabled: Boolean): ChatSettingsResponse? = withContext(Dispatchers.IO) {
+        try {
+            val response = api.updateChatSettings(UpdateChatSettingsRequest(readReceiptsEnabled = enabled))
+            if (response.isSuccessful && response.body()?.success == true) response.body() else null
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w("TanweerRepository", "Chat privacy settings update failed", error)
+            null
+        }
+    }
+
+    suspend fun updateGlobalChatSettings(request: UpdateChatSettingsRequest): ChatSettingsResponse? =
+        withContext(Dispatchers.IO) {
+            try {
+                val response = api.updateChatSettings(request)
+                if (response.isSuccessful && response.body()?.success == true) response.body() else null
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("TanweerRepository", "Global chat settings update failed", error)
+                null
+            }
+        }
     suspend fun retryChatMessage(msg: ChatMessageItem) = withContext(Dispatchers.IO) {
         db.chatDao().updateMessageStatus(msg.id, "SENDING")
-        val json = JSONObject().apply {
+        if (!msg.topicId.isNullOrBlank()) {
+            try {
+                val response = api.postGroupChatTopicMessage(
+                    msg.groupId,
+                    msg.topicId,
+                    PostMessageRequest(id = msg.id, text = msg.text, replyToMessageId = msg.replyToMessageId)
+                )
+                val confirmed = response.body()?.message
+                if (response.isSuccessful && response.body()?.success == true && confirmed?.id == msg.id &&
+                    confirmed.groupId == msg.groupId && confirmed.topicId == msg.topicId && confirmed.text == msg.text
+                ) db.chatDao().insertMessage(confirmed.toChatRoomEntity())
+                else db.chatDao().updateMessageStatusUnlessReceiptConfirmed(msg.id, "FAILED")
+            } catch (cancelled: CancellationException) {
+                db.chatDao().updateMessageStatusUnlessReceiptConfirmed(msg.id, "FAILED")
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("TanweerRepository", "Group topic message retry failed", error)
+                db.chatDao().updateMessageStatusUnlessReceiptConfirmed(msg.id, "FAILED")
+            }
+            return@withContext
+        }
+        val payload = JSONObject().apply {
             put("id", msg.id)
             put("groupId", msg.groupId)
             put("senderId", msg.senderId)
@@ -2401,21 +4256,16 @@ class TanweerRepository(
             put("senderGradeSection", msg.senderGradeSection)
             put("text", msg.text)
             put("timestamp", msg.timestamp)
+            if (msg.replyToMessageId != null) put("replyToMessageId", msg.replyToMessageId)
         }
-        val wsSent = chatManager.sendMessage(json)
-        if (!wsSent) {
-            try {
-                val res = api.postGroupMessage(msg.groupId, PostMessageRequest(id = msg.id, text = msg.text))
-                if (res.isSuccessful) {
-                    db.chatDao().updateMessageStatus(msg.id, "SENT")
-                } else {
-                    db.chatDao().updateMessageStatus(msg.id, "FAILED")
-                }
-            } catch (_: Exception) {
-                db.chatDao().updateMessageStatus(msg.id, "FAILED")
-            }
+
+        val webSocketConfirmation = sendChatMessageOverWebSocketAndAwaitAck(msg.id, payload)
+        val confirmed = when (webSocketConfirmation) {
+            true -> true
+            false -> false
+            null -> sendChatMessageOverHttp(msg.groupId, msg.id, msg.text, msg.replyToMessageId)
         }
-        // If wsSent is true, message status remains SENDING until server ACK/echo confirms persistence
+        db.chatDao().updateMessageStatusUnlessReceiptConfirmed(msg.id, if (confirmed) "SENT_TO_SERVER" else "FAILED")
     }
 
     suspend fun addLesson(
@@ -2499,10 +4349,10 @@ class TanweerRepository(
                     val reqFile = page.file.asRequestBody("image/jpeg".toMediaTypeOrNull())
                     val part = MultipartBody.Part.createFormData("file", "page_${index + 1}_${page.file.name}", reqFile)
                     val uploadRes = api.uploadMedia(part)
-                    if (uploadRes.isSuccessful && uploadRes.body() != null) {
+                    if (isConfirmedServerWrite(uploadRes.isSuccessful, uploadRes.body()?.success)) {
                         val body = uploadRes.body()!!
                         remoteUrl = body.url ?: body.relativeUrl?.let { rel ->
-                            if (rel.startsWith("http")) rel else "https://tanweer.magd.workers.dev/${rel.removePrefix("/")}"
+                            if (rel.startsWith("http")) rel else NetworkModule.resolveApiUrl(rel)
                         }
                         serverChecksum = body.checksum ?: page.sha256
                     }
@@ -2556,7 +4406,7 @@ class TanweerRepository(
                     media = uploadedMediaItems
                 )
             )
-            if (res.isSuccessful) {
+            if (isConfirmedServerWrite(res.isSuccessful, res.body()?.success)) {
                 val body = res.body()
                 val serverId = body?.contentId ?: body?.id
                 if (body?.isDuplicate == true && serverId != null && serverId != id) {
@@ -2576,7 +4426,10 @@ class TanweerRepository(
                 Result.success(PublicationResult(finalId, PublicationState.SYNCED, "تم توثيق ونشر الدرس على الخادم بنجاح 🚀"))
             } else {
                 db.contentDao().updateMediaAndSyncStatus(id, serializeMediaList(uploadedMediaItems), "FAILED")
-                Result.failure(Exception(res.message() ?: "فشل تسجيل الدرس على السيرفر"))
+                val body = res.body()
+                val message = body?.error?.message ?: body?.message
+                    ?: if (res.isSuccessful) "الخادم لم يؤكد حفظ الدرس (success=false)" else "فشل تسجيل الدرس على السيرفر (HTTP ${res.code()})"
+                Result.failure(Exception(message))
             }
         } catch (e: Exception) {
             val payload = JSONObject().apply {
@@ -2589,7 +4442,7 @@ class TanweerRepository(
                 put("authorGradeSection", authorGradeSection)
             }.toString()
             val outboxItem = OutboxEntity(
-                id = "ob_lsc_${id}_${System.currentTimeMillis()}",
+                id = "ob_lsc_${id}_${java.util.UUID.randomUUID()}",
                 entityType = "LESSON_CREATE",
                 entityId = id,
                 operation = "CREATE",
@@ -2620,10 +4473,10 @@ class TanweerRepository(
                         val reqFile = file.asRequestBody("image/jpeg".toMediaTypeOrNull())
                         val part = MultipartBody.Part.createFormData("file", "retry_${file.name}", reqFile)
                         val uploadRes = api.uploadMedia(part)
-                        if (uploadRes.isSuccessful && uploadRes.body() != null) {
+                    if (isConfirmedServerWrite(uploadRes.isSuccessful, uploadRes.body()?.success)) {
                             val body = uploadRes.body()!!
                             val remoteUrl = body.url ?: body.relativeUrl?.let { rel ->
-                                if (rel.startsWith("http")) rel else "https://tanweer.magd.workers.dev/${rel.removePrefix("/")}"
+                                if (rel.startsWith("http")) rel else NetworkModule.resolveApiUrl(rel)
                             }
                             if (remoteUrl != null) {
                                 val csum = body.checksum ?: item.checksum ?: try { ImageProcessingUtils.calculateSha256(file.readBytes()) } catch (_: Exception) { null }
@@ -2666,7 +4519,7 @@ class TanweerRepository(
                     media = updatedMediaItems
                 )
             )
-            if (res.isSuccessful) {
+            if (isConfirmedServerWrite(res.isSuccessful, res.body()?.success)) {
                 val body = res.body()
                 if (body?.isDuplicate == true && body.contentId != null && body.contentId != contentId) {
                     db.contentDao().deleteContentById(contentId)
@@ -2681,12 +4534,126 @@ class TanweerRepository(
                 }
                 Result.success(Unit)
             } else {
-                db.contentDao().updateSyncStatus(contentId, "FAILED")
-                Result.failure(Exception(res.message() ?: "فشل مزامنة الدرس مع السيرفر"))
+                val statusCode = res.code()
+                val responseBody = res.body()
+                val message = responseBody?.message ?: when {
+                    res.isSuccessful -> "الخادم لم يؤكد الحفظ (success=false)"
+                    statusCode in listOf(401, 403) -> "لا تملك صلاحية النشر (HTTP $statusCode)"
+                    else -> "رفض الخادم النشر (HTTP $statusCode)"
+                }
+                db.contentDao().updateSyncStatus(
+                    contentId,
+                    if (isRetryableHttpStatus(statusCode)) "PENDING" else "FAILED"
+                )
+                if (isRetryableHttpStatus(statusCode)) {
+                    Result.failure(Exception(message))
+                } else {
+                    Result.failure(PermanentHttpFailureException(statusCode, message))
+                }
             }
         } catch (e: Exception) {
             db.contentDao().updateSyncStatus(contentId, "FAILED")
             Result.failure(e)
+        }
+    }
+
+    suspend fun updateHomework(
+        homeworkId: String,
+        dueDate: String,
+        title: String,
+        details: String,
+        pageNumbers: String,
+        questionNumbers: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        homeworkMutationMutex.withLock {
+            val existing = db.homeworkDao().getHomeworkById(homeworkId)
+                ?: return@withLock Result.failure(IllegalArgumentException("الواجب غير موجود في البيانات المحلية"))
+
+            val currentUserId = db.userDao().getUserSync()?.id.orEmpty()
+            if (currentUserId.isBlank() || existing.createdBy.isBlank() || existing.createdBy != currentUserId) {
+                return@withLock Result.failure(SecurityException("لا تملك صلاحية تعديل هذا الواجب"))
+            }
+            if (!existing.syncStatus.equals("SYNCED", ignoreCase = true)) {
+                return@withLock Result.failure(IllegalStateException("لا يمكن تعديل واجب لم يؤكد الخادم حفظه بعد"))
+            }
+            if (title.isBlank() || dueDate.isBlank()) {
+                return@withLock Result.failure(IllegalArgumentException("عنوان الواجب وتاريخ التسليم مطلوبان"))
+            }
+
+            try {
+                val response = api.updateHomework(
+                    homeworkId,
+                    UpdateHomeworkRequest(
+                        dueDate = dueDate.trim(),
+                        title = title.trim(),
+                        details = details.trim(),
+                        pageNumbers = pageNumbers.trim(),
+                        questionNumbers = questionNumbers.trim()
+                    )
+                )
+                val body = response.body()
+                if (isConfirmedServerWrite(response.isSuccessful, body?.success)) {
+                    db.homeworkDao().insertHomework(
+                        existing.copy(
+                            dueDate = dueDate.trim(),
+                            title = title.trim(),
+                            details = details.trim().takeIf { it.isNotEmpty() },
+                            pageNumbers = pageNumbers.trim().takeIf { it.isNotEmpty() },
+                            questionNumbers = questionNumbers.trim().takeIf { it.isNotEmpty() },
+                            syncStatus = "SYNCED"
+                        )
+                    )
+                    Result.success(Unit)
+                } else {
+                    val message = body?.error?.message ?: body?.message ?: when (response.code()) {
+                        401, 403 -> "لا تملك صلاحية تعديل هذا الواجب"
+                        else -> "رفض الخادم تحديث الواجب (HTTP ${response.code()})"
+                    }
+                    Result.failure(Exception(message))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Result.failure(Exception(error.localizedMessage ?: "تعذر الاتصال بالخادم لتحديث الواجب"))
+            }
+        }
+    }
+
+    suspend fun deleteHomework(homeworkId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        homeworkMutationMutex.withLock {
+            val existing = db.homeworkDao().getHomeworkById(homeworkId)
+                ?: return@withLock Result.failure(IllegalArgumentException("الواجب غير موجود في البيانات المحلية"))
+
+            val currentUserId = db.userDao().getUserSync()?.id.orEmpty()
+            if (currentUserId.isBlank() || existing.createdBy.isBlank() || existing.createdBy != currentUserId) {
+                return@withLock Result.failure(SecurityException("لا تملك صلاحية حذف هذا الواجب"))
+            }
+            if (!existing.syncStatus.equals("SYNCED", ignoreCase = true)) {
+                return@withLock Result.failure(IllegalStateException("لا يمكن حذف واجب لم يؤكد الخادم حفظه بعد"))
+            }
+
+            try {
+                val response = api.deleteHomework(homeworkId)
+                val body = response.body()
+                if (isConfirmedServerWrite(response.isSuccessful, body?.success)) {
+                    db.withTransaction {
+                        db.homeworkDao().deleteHomeworkById(homeworkId)
+                        db.homeworkDao().deleteCompletionsForHomework(homeworkId)
+                        db.dailyPlanDao().deleteByHomeworkId(homeworkId, currentUserId)
+                    }
+                    Result.success(Unit)
+                } else {
+                    val message = body?.error?.message ?: body?.message ?: when (response.code()) {
+                        401, 403 -> "لا تملك صلاحية حذف هذا الواجب"
+                        else -> "رفض الخادم حذف الواجب (HTTP ${response.code()})"
+                    }
+                    Result.failure(Exception(message))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Result.failure(Exception(error.localizedMessage ?: "تعذر الاتصال بالخادم لحذف الواجب"))
+            }
         }
     }
 
@@ -2700,7 +4667,8 @@ class TanweerRepository(
         pageNumbers: String?,
         questionNumbers: String?,
         taskType: String = "HOMEWORK",
-        mediaUrls: List<String> = emptyList()
+        mediaUrls: List<String> = emptyList(),
+        isOfficial: Boolean = false
     ): Result<PublicationResult> = withContext(Dispatchers.IO) {
         val user = db.userDao().getUserSync()
         val gradeSubjects = SchoolHierarchy.getSubjectsForGrade(user?.gradeId ?: 10)
@@ -2723,7 +4691,9 @@ class TanweerRepository(
             colorHex = subject?.colorHex ?: "#00E5FF",
             mediaUrlsJson = serializeStringList(mediaUrls),
             createdAt = System.currentTimeMillis(),
-            syncStatus = "SYNCING"
+            syncStatus = "SYNCING",
+            isOfficial = isOfficial,
+            createdBy = user?.id.orEmpty()
         )
         db.homeworkDao().insertHomework(entity)
 
@@ -2740,10 +4710,11 @@ class TanweerRepository(
                     pageNumbers = pageNumbers,
                     questionNumbers = questionNumbers,
                     taskType = taskType,
-                    mediaUrls = mediaUrls
+                    mediaUrls = mediaUrls,
+                    isOfficial = isOfficial
                 )
             )
-            if (res.isSuccessful) {
+            if (isConfirmedServerWrite(res.isSuccessful, res.body()?.success)) {
                 val serverId = res.body()?.homeworkId ?: res.body()?.id
                 if (serverId != null && serverId != id) {
                     val updatedEntity = entity.copy(id = serverId, syncStatus = "SYNCED")
@@ -2755,7 +4726,10 @@ class TanweerRepository(
                 }
             } else {
                 db.homeworkDao().updateSyncStatus(id, "FAILED")
-                Result.failure(Exception(res.message() ?: "فشل حفظ الواجب في السيرفر"))
+                val body = res.body()
+                val message = body?.error?.message ?: body?.message
+                    ?: if (res.isSuccessful) "الخادم لم يؤكد حفظ الواجب (success=false)" else "فشل حفظ الواجب في السيرفر (HTTP ${res.code()})"
+                Result.failure(Exception(message))
             }
         } catch (e: Exception) {
             // Queue in Outbox for offline synchronization
@@ -2770,9 +4744,10 @@ class TanweerRepository(
                 put("questionNumbers", questionNumbers ?: "")
                 put("taskType", taskType)
                 put("mediaUrls", serializeStringList(mediaUrls))
+                put("isOfficial", isOfficial)
             }.toString()
             val outboxItem = OutboxEntity(
-                id = "ob_hwc_${id}_${System.currentTimeMillis()}",
+                id = "ob_hwc_${id}_${java.util.UUID.randomUUID()}",
                 entityType = "HOMEWORK_CREATE",
                 entityId = id,
                 operation = "CREATE",
@@ -2794,7 +4769,8 @@ class TanweerRepository(
         pageNumbers: String?,
         questionNumbers: String?,
         taskType: String = "HOMEWORK",
-        pages: List<ProcessedPageResult> = emptyList()
+        pages: List<ProcessedPageResult> = emptyList(),
+        isOfficial: Boolean = false
     ): Result<PublicationResult> = withContext(Dispatchers.IO) {
         val user = db.userDao().getUserSync()
         val gradeSubjects = SchoolHierarchy.getSubjectsForGrade(user?.gradeId ?: 10)
@@ -2819,7 +4795,9 @@ class TanweerRepository(
             colorHex = subject?.colorHex ?: "#00E5FF",
             mediaUrlsJson = serializeStringList(localUrls),
             createdAt = System.currentTimeMillis(),
-            syncStatus = "SYNCING"
+            syncStatus = "SYNCING",
+            isOfficial = isOfficial,
+            createdBy = user?.id.orEmpty()
         )
         db.homeworkDao().insertHomework(entity)
 
@@ -2833,10 +4811,10 @@ class TanweerRepository(
                     val reqFile = page.file.asRequestBody("image/jpeg".toMediaTypeOrNull())
                     val part = MultipartBody.Part.createFormData("file", "hw_${index + 1}_${page.file.name}", reqFile)
                     val uploadRes = api.uploadMedia(part)
-                    if (uploadRes.isSuccessful && uploadRes.body() != null) {
+                    if (isConfirmedServerWrite(uploadRes.isSuccessful, uploadRes.body()?.success)) {
                         val body = uploadRes.body()!!
                         remoteUrl = body.url ?: body.relativeUrl?.let { rel ->
-                            if (rel.startsWith("http")) rel else "https://tanweer.magd.workers.dev/${rel.removePrefix("/")}"
+                            if (rel.startsWith("http")) rel else NetworkModule.resolveApiUrl(rel)
                         }
                     }
                 }
@@ -2875,10 +4853,11 @@ class TanweerRepository(
                     pageNumbers = pageNumbers,
                     questionNumbers = questionNumbers,
                     taskType = taskType,
-                    mediaUrls = uploadedUrls
+                    mediaUrls = uploadedUrls,
+                    isOfficial = isOfficial
                 )
             )
-            if (res.isSuccessful) {
+            if (isConfirmedServerWrite(res.isSuccessful, res.body()?.success)) {
                 val serverId = res.body()?.homeworkId ?: res.body()?.id
                 val finalId = if (serverId != null && serverId != id) {
                     val updatedEntity = entity.copy(
@@ -2904,7 +4883,10 @@ class TanweerRepository(
                     syncStatus = "FAILED"
                 )
                 db.homeworkDao().insertHomework(updatedEntity)
-                Result.failure(Exception("فشل إرسال الواجب للسيرفر"))
+                val body = res.body()
+                val message = body?.error?.message ?: body?.message
+                    ?: if (res.isSuccessful) "الخادم لم يؤكد حفظ الواجب (success=false)" else "فشل إرسال الواجب للسيرفر (HTTP ${res.code()})"
+                Result.failure(Exception(message))
             }
         } catch (e: Exception) {
             val updatedEntity = entity.copy(
@@ -2923,9 +4905,10 @@ class TanweerRepository(
                 put("questionNumbers", questionNumbers ?: "")
                 put("taskType", taskType)
                 put("mediaUrls", serializeStringList(uploadedUrls))
+                put("isOfficial", isOfficial)
             }.toString()
             val outboxItem = OutboxEntity(
-                id = "ob_hwc_${id}_${System.currentTimeMillis()}",
+                id = "ob_hwc_${id}_${java.util.UUID.randomUUID()}",
                 entityType = "HOMEWORK_CREATE",
                 entityId = id,
                 operation = "CREATE",
@@ -2955,10 +4938,10 @@ class TanweerRepository(
                         val reqFile = file.asRequestBody("image/jpeg".toMediaTypeOrNull())
                         val part = MultipartBody.Part.createFormData("file", "retry_hw_${file.name}", reqFile)
                         val uploadRes = api.uploadMedia(part)
-                        if (uploadRes.isSuccessful && uploadRes.body() != null) {
+                    if (isConfirmedServerWrite(uploadRes.isSuccessful, uploadRes.body()?.success)) {
                             val body = uploadRes.body()!!
                             val remoteUrl = body.url ?: body.relativeUrl?.let { rel ->
-                                if (rel.startsWith("http")) rel else "https://tanweer.magd.workers.dev/${rel.removePrefix("/")}"
+                                if (rel.startsWith("http")) rel else NetworkModule.resolveApiUrl(rel)
                             }
                             if (remoteUrl != null) {
                                 finalRemoteUrls.add(remoteUrl)
@@ -3006,10 +4989,11 @@ class TanweerRepository(
                     pageNumbers = hw.pageNumbers,
                     questionNumbers = hw.questionNumbers,
                     taskType = hw.taskType,
-                    mediaUrls = finalRemoteUrls
+                    mediaUrls = finalRemoteUrls,
+                    isOfficial = hw.isOfficial
                 )
             )
-            if (res.isSuccessful) {
+            if (isConfirmedServerWrite(res.isSuccessful, res.body()?.success)) {
                 val serverId = res.body()?.homeworkId ?: res.body()?.id
                 if (serverId != null && serverId != hw.id) {
                     val updated = hw.copy(
@@ -3034,8 +5018,22 @@ class TanweerRepository(
                 }
                 Result.success(Unit)
             } else {
-                db.homeworkDao().updateSyncStatus(homeworkId, "FAILED")
-                Result.failure(Exception(res.message() ?: "فشل المزامنة"))
+                val statusCode = res.code()
+                val responseBody = res.body()
+                val message = responseBody?.message ?: when {
+                    res.isSuccessful -> "الخادم لم يؤكد الحفظ (success=false)"
+                    statusCode in listOf(401, 403) -> "لا تملك صلاحية النشر (HTTP $statusCode)"
+                    else -> "رفض الخادم النشر (HTTP $statusCode)"
+                }
+                db.homeworkDao().updateSyncStatus(
+                    homeworkId,
+                    if (isRetryableHttpStatus(statusCode)) "PENDING" else "FAILED"
+                )
+                if (isRetryableHttpStatus(statusCode)) {
+                    Result.failure(Exception(message))
+                } else {
+                    Result.failure(PermanentHttpFailureException(statusCode, message))
+                }
             }
         } catch (e: Exception) {
             db.homeworkDao().updateSyncStatus(homeworkId, "FAILED")
@@ -3058,7 +5056,7 @@ class TanweerRepository(
         if (isNotSyncedYet) {
             // Queue toggle in Outbox for when homework creation completes
             val outboxItem = OutboxEntity(
-                id = "ob_hwt_${homeworkId}_${System.currentTimeMillis()}",
+                id = "ob_hwt_${homeworkId}_${java.util.UUID.randomUUID()}",
                 entityType = "HOMEWORK_TOGGLE",
                 entityId = homeworkId,
                 operation = "UPDATE",
@@ -3070,21 +5068,37 @@ class TanweerRepository(
 
         try {
             val res = api.toggleHomework(homeworkId, ToggleCompletionRequest(isCompleted = targetStatus))
-            if (res.isSuccessful) {
+            val responseBody = res.body()
+            if (res.isSuccessful && responseBody?.success == true) {
                 db.outboxDao().deleteByEntityId(homeworkId)
                 HomeworkToggleResult.SyncedWithServer(targetStatus)
-            } else if (res.code() in listOf(401, 403)) {
-                // Rollback on rejection or authorization failure
+            } else if (res.isSuccessful) {
                 if (currentStatus) {
                     db.homeworkDao().insertCompletion(HomeworkCompletionEntity(homeworkId = homeworkId, userId = currentUserId))
                 } else {
                     db.homeworkDao().deleteCompletion(homeworkId, currentUserId)
                 }
-                HomeworkToggleResult.Failed(currentStatus, "لا تملك صلاحية تغيير حالة الواجب في السيرفر (كود ${res.code()})")
+                HomeworkToggleResult.Failed(
+                    currentStatus,
+                    responseBody?.message
+                        ?: "الخادم لم يؤكد تغيير حالة الواجب (success=false)"
+                )
+            } else if (res.code() in listOf(400, 401, 403, 409, 422)) {
+                // Permanent client/authorization rejection: restore the previous local state.
+                if (currentStatus) {
+                    db.homeworkDao().insertCompletion(HomeworkCompletionEntity(homeworkId = homeworkId, userId = currentUserId))
+                } else {
+                    db.homeworkDao().deleteCompletion(homeworkId, currentUserId)
+                }
+                HomeworkToggleResult.Failed(
+                    currentStatus,
+                    responseBody?.message
+                        ?: "رفض الخادم تغيير حالة الواجب (HTTP ${res.code()})"
+                )
             } else if (res.code() == 404) {
                 // If 404 on server, preserve local user action and queue Outbox retry
                 val outboxItem = OutboxEntity(
-                    id = "ob_hwt_${homeworkId}_${System.currentTimeMillis()}",
+                    id = "ob_hwt_${homeworkId}_${java.util.UUID.randomUUID()}",
                     entityType = "HOMEWORK_TOGGLE",
                     entityId = homeworkId,
                     operation = "UPDATE",
@@ -3095,7 +5109,7 @@ class TanweerRepository(
             } else {
                 // Server temporary error -> queue for background retry
                 val outboxItem = OutboxEntity(
-                    id = "ob_hwt_${homeworkId}_${System.currentTimeMillis()}",
+                    id = "ob_hwt_${homeworkId}_${java.util.UUID.randomUUID()}",
                     entityType = "HOMEWORK_TOGGLE",
                     entityId = homeworkId,
                     operation = "UPDATE",
@@ -3107,7 +5121,7 @@ class TanweerRepository(
         } catch (e: Exception) {
             // Offline or network exception -> queue for background retry
             val outboxItem = OutboxEntity(
-                id = "ob_hwt_${homeworkId}_${System.currentTimeMillis()}",
+                id = "ob_hwt_${homeworkId}_${java.util.UUID.randomUUID()}",
                 entityType = "HOMEWORK_TOGGLE",
                 entityId = homeworkId,
                 operation = "UPDATE",
@@ -3125,8 +5139,11 @@ class TanweerRepository(
         title: String,
         requiredChapters: String?,
         notes: String?,
-        examType: String = "MONTHLY"
+        examType: String = "MONTHLY",
+        isOfficial: Boolean = false
     ): Result<ExamAddResult> = withContext(Dispatchers.IO) {
+        examMutationMutex.lock()
+        try {
         val user = db.userDao().getUserSync()
         val gradeSubjects = SchoolHierarchy.getSubjectsForGrade(user?.gradeId ?: 10)
         val subject = gradeSubjects.find { it.id == subjectId }
@@ -3144,7 +5161,9 @@ class TanweerRepository(
             subjectIcon = subject?.icon ?: "🔴",
             colorHex = subject?.colorHex ?: "#FF3366",
             examType = examType,
-            syncStatus = "SYNCING"
+            syncStatus = "SYNCING",
+            isOfficial = isOfficial,
+            createdBy = user?.id.orEmpty()
         )
         db.examDao().insertExam(entity)
 
@@ -3158,10 +5177,11 @@ class TanweerRepository(
                     title = title,
                     requiredChapters = requiredChapters,
                     notes = notes,
-                    examType = examType
+                    examType = examType,
+                    isOfficial = isOfficial,
                 )
             )
-            if (res.isSuccessful) {
+            if (isConfirmedServerWrite(res.isSuccessful, res.body()?.success)) {
                 val serverId = res.body()?.examId ?: res.body()?.id
                 if (serverId != null && serverId != id) {
                     val updatedEntity = entity.copy(id = serverId, syncStatus = "SYNCED")
@@ -3172,9 +5192,34 @@ class TanweerRepository(
                     db.examDao().updateSyncStatus(id, "SYNCED")
                     Result.success(ExamAddResult.Synced(id))
                 }
-            } else if (res.code() in listOf(401, 403)) {
-                db.examDao().updateSyncStatus(id, "FAILED")
-                Result.failure(Exception(res.message() ?: "لا تملك صلاحية حفظ هذا الاختبار"))
+            } else if (!isRetryableHttpStatus(res.code())) {
+                val body = res.body()
+                val message = body?.error?.message ?: body?.message ?: if (res.isSuccessful) {
+                    "الخادم لم يؤكد حفظ الاختبار (success=false)"
+                } else if (res.code() in listOf(401, 403)) {
+                    "لا تملك صلاحية حفظ هذا الاختبار (HTTP ${res.code()})"
+                } else {
+                    "رفض الخادم حفظ هذا الاختبار بسبب بيانات غير مقبولة (HTTP ${res.code()})"
+                }
+                val failedAt = System.currentTimeMillis()
+                db.withTransaction {
+                    db.examDao().updateSyncStatus(id, "FAILED")
+                    db.outboxDao().insertOutbox(
+                        OutboxEntity(
+                            id = "ob_exc_${id}_rejected_${java.util.UUID.randomUUID()}",
+                            entityType = "EXAM_CREATE",
+                            entityId = id,
+                            operation = "CREATE",
+                            payloadJson = buildExamCreatePayload(entity),
+                            attempts = 1,
+                            createdAt = failedAt,
+                            lastAttemptAt = failedAt,
+                            error = message,
+                            status = "FAILED"
+                        )
+                    )
+                }
+                Result.failure(Exception(message))
             } else {
                 val examJson = try {
                     org.json.JSONObject().apply {
@@ -3186,10 +5231,11 @@ class TanweerRepository(
                         put("requiredChapters", requiredChapters)
                         put("notes", notes)
                         put("examType", examType)
+                        put("isOfficial", isOfficial)
                     }.toString()
                 } catch (_: Exception) { "{}" }
                 val outboxItem = OutboxEntity(
-                    id = "ob_exc_${id}_${System.currentTimeMillis()}",
+                    id = "ob_exc_${id}_${java.util.UUID.randomUUID()}",
                     entityType = "EXAM_CREATE",
                     entityId = id,
                     operation = "CREATE",
@@ -3211,10 +5257,11 @@ class TanweerRepository(
                     put("requiredChapters", requiredChapters)
                     put("notes", notes)
                     put("examType", examType)
+                    put("isOfficial", isOfficial)
                 }.toString()
             } catch (_: Exception) { "{}" }
             val outboxItem = OutboxEntity(
-                id = "ob_exc_${id}_${System.currentTimeMillis()}",
+                id = "ob_exc_${id}_${java.util.UUID.randomUUID()}",
                 entityType = "EXAM_CREATE",
                 entityId = id,
                 operation = "CREATE",
@@ -3224,40 +5271,160 @@ class TanweerRepository(
             db.examDao().updateSyncStatus(id, "PENDING")
             Result.success(ExamAddResult.QueuedOffline(id))
         }
+        } finally {
+            examMutationMutex.unlock()
+        }
     }
 
-    suspend fun toggleExamCompletion(examId: String, targetStatus: Boolean): Result<Boolean> = withContext(Dispatchers.IO) {
-        val exam = db.examDao().getExamById(examId)
-        val isNotSyncedYet = exam != null && exam.syncStatus != "SYNCED"
-        db.examDao().updateExamCompletion(examId, targetStatus)
-
-        if (isNotSyncedYet) {
-            val outboxItem = OutboxEntity(
-                id = "ob_examt_${examId}_${System.currentTimeMillis()}",
-                entityType = "EXAM_TOGGLE",
-                entityId = examId,
-                operation = "UPDATE",
-                payloadJson = "{\"isCompleted\": $targetStatus}"
-            )
-            db.outboxDao().insertOutbox(outboxItem)
-            return@withContext Result.success(targetStatus)
-        }
-
+    suspend fun retryFailedExam(examId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        examMutationMutex.lock()
         try {
-            val res = api.toggleExamCompletion(examId, ToggleCompletionRequest(isCompleted = targetStatus))
-            if (res.isSuccessful) {
-                db.outboxDao().deleteByEntityId(examId)
-                val serverCompleted = res.body()?.isCompleted ?: targetStatus
-                db.examDao().updateExamCompletion(examId, serverCompleted)
-                Result.success(serverCompleted)
-            } else if (res.code() in listOf(401, 403)) {
-                // Rollback on rejection or authorization failure
-                db.examDao().updateExamCompletion(examId, !targetStatus)
-                Result.failure(Exception("لا تملك صلاحية تغيير حالة الاختبار (كود ${res.code()})"))
-            } else {
-                // Server temporary failure: queue in outbox for reliable retry
+            val exam = db.examDao().getExamById(examId)
+                ?: return@withContext Result.failure(IllegalStateException("الاختبار المحلي غير موجود"))
+            if (exam.syncStatus != "FAILED") {
+                return@withContext Result.failure(IllegalStateException("لا يمكن إعادة المحاولة إلا لاختبار فاشل"))
+            }
+
+            val activeMutation = db.outboxDao().getActiveExamCreateMutation(examId)
+            if (activeMutation != null) {
+                return@withContext Result.failure(IllegalStateException("توجد عملية إرسال نشطة لهذا الاختبار؛ انتظر اكتمالها"))
+            }
+
+            db.withTransaction {
+                val latestExam = db.examDao().getExamById(examId)
+                    ?: throw IllegalStateException("الاختبار المحلي غير موجود")
+                if (latestExam.syncStatus != "FAILED") {
+                    throw IllegalStateException("تغيرت حالة الاختبار؛ حدّث القائمة ثم أعد المحاولة")
+                }
+
+                val activeMutation = db.outboxDao().getActiveExamCreateMutation(examId)
+                if (activeMutation != null) {
+                    throw IllegalStateException("توجد عملية إرسال نشطة لهذا الاختبار؛ انتظر اكتمالها")
+                }
+                val latestMutation = db.outboxDao().getExamCreateMutation(examId)
+                if (latestMutation == null) {
+                    val now = System.currentTimeMillis()
+                    db.outboxDao().insertOutbox(
+                        OutboxEntity(
+                            id = "ob_exc_${examId}_retry_${java.util.UUID.randomUUID()}",
+                            entityType = "EXAM_CREATE",
+                            entityId = examId,
+                            operation = "CREATE",
+                            payloadJson = buildExamCreatePayload(latestExam),
+                            attempts = 1,
+                            createdAt = now,
+                            lastAttemptAt = now,
+                            error = "إعادة محاولة يدوية لسجل فشل سابق",
+                            status = "FAILED"
+                        )
+                    )
+                } else if (latestMutation.status != "FAILED") {
+                    throw IllegalStateException("توجد عملية إرسال نشطة لهذا الاختبار؛ انتظر اكتمالها")
+                }
+            }
+
+            val requeued = mutationQueue.retryFailedExamCreate(examId)
+            if (requeued <= 0) {
+                return@withContext Result.failure(IllegalStateException("تعذر إعادة إدراج الاختبار في قائمة الإرسال"))
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            examMutationMutex.unlock()
+        }
+    }
+
+    suspend fun discardFailedExam(examId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        examMutationMutex.lock()
+        try {
+            val discarded = db.withTransaction {
+                val exam = db.examDao().getExamById(examId) ?: return@withTransaction false
+                if (exam.syncStatus != "FAILED") return@withTransaction false
+
+                val activeMutation = db.outboxDao().getActiveExamCreateMutation(examId)
+                if (activeMutation != null) {
+                    return@withTransaction false
+                }
+
+                db.outboxDao().deleteFailedExamCreate(examId)
+                db.examDao().deleteExamById(examId)
+                true
+            }
+            if (discarded) Result.success(Unit)
+            else Result.failure(IllegalStateException("لم يُحذف السجل: حالته لم تعد فاشلة أو أن الإرسال ما زال نشطاً"))
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            examMutationMutex.unlock()
+        }
+    }
+    suspend fun toggleExamCompletion(examId: String, targetStatus: Boolean): Result<Boolean> = withContext(Dispatchers.IO) {
+        examMutationMutex.lock()
+        try {
+            val pendingDelete = db.outboxDao().getPendingMutation(examId, "EXAM_DELETE")
+            if (pendingDelete != null) {
+                return@withContext Result.failure(Exception("لا يمكن تغيير حالة اختبار قيد الحذف"))
+            }
+
+            val exam = db.examDao().getExamById(examId)
+                ?: return@withContext Result.failure(Exception("الاختبار غير موجود"))
+            if (exam.syncStatus == "DELETE_PENDING") {
+                return@withContext Result.failure(Exception("طلب حذف هذا الاختبار قيد المزامنة"))
+            }
+
+            val pendingToggle = db.outboxDao().getPendingMutation(examId, "EXAM_TOGGLE")
+            val mustQueue = exam.syncStatus != "SYNCED" || pendingToggle != null
+            db.examDao().updateExamCompletion(examId, targetStatus)
+
+            if (mustQueue) {
                 val outboxItem = OutboxEntity(
-                    id = "ob_examt_${examId}_${System.currentTimeMillis()}",
+                    id = "ob_examt_${examId}_${java.util.UUID.randomUUID()}",
+                    entityType = "EXAM_TOGGLE",
+                    entityId = examId,
+                    operation = "UPDATE",
+                    payloadJson = "{\"isCompleted\": $targetStatus}"
+                )
+                db.outboxDao().insertOutbox(outboxItem)
+                return@withContext Result.success(targetStatus)
+            }
+
+            try {
+                val res = api.toggleExamCompletion(examId, ToggleCompletionRequest(isCompleted = targetStatus))
+                val responseBody = res.body()
+                if (res.isSuccessful && responseBody?.success == true) {
+                    db.outboxDao().deleteByEntityIdAndType(examId, "EXAM_TOGGLE")
+                    val serverCompleted = responseBody.isCompleted ?: targetStatus
+                    db.examDao().updateExamCompletion(examId, serverCompleted)
+                    Result.success(serverCompleted)
+                } else if (res.isSuccessful) {
+                    db.examDao().updateExamCompletion(examId, !targetStatus)
+                    Result.failure(
+                        Exception(responseBody?.message
+                            ?: "الخادم لم يؤكد تغيير حالة الاختبار (success=false)")
+                    )
+                } else if (res.code() in listOf(400, 401, 403, 409, 422)) {
+                    // Rollback on permanent client/authorization rejection.
+                    db.examDao().updateExamCompletion(examId, !targetStatus)
+                    Result.failure(
+                        Exception(responseBody?.message
+                            ?: "رفض الخادم تغيير حالة الاختبار (HTTP ${res.code()})")
+                    )
+                } else {
+                    val outboxItem = OutboxEntity(
+                        id = "ob_examt_${examId}_${java.util.UUID.randomUUID()}",
+                        entityType = "EXAM_TOGGLE",
+                        entityId = examId,
+                        operation = "UPDATE",
+                        payloadJson = "{\"isCompleted\": $targetStatus}"
+                    )
+                    db.outboxDao().insertOutbox(outboxItem)
+                    Result.success(targetStatus)
+                }
+            } catch (_: Exception) {
+                // Network failure: retain the desired state for reliable retry.
+                val outboxItem = OutboxEntity(
+                    id = "ob_examt_${examId}_${java.util.UUID.randomUUID()}",
                     entityType = "EXAM_TOGGLE",
                     entityId = examId,
                     operation = "UPDATE",
@@ -3266,17 +5433,8 @@ class TanweerRepository(
                 db.outboxDao().insertOutbox(outboxItem)
                 Result.success(targetStatus)
             }
-        } catch (_: Exception) {
-            // Network failure: queue in outbox for reliable offline retry
-            val outboxItem = OutboxEntity(
-                id = "ob_examt_${examId}_${System.currentTimeMillis()}",
-                entityType = "EXAM_TOGGLE",
-                entityId = examId,
-                operation = "UPDATE",
-                payloadJson = "{\"isCompleted\": $targetStatus}"
-            )
-            db.outboxDao().insertOutbox(outboxItem)
-            Result.success(targetStatus)
+        } finally {
+            examMutationMutex.unlock()
         }
     }
 
@@ -3290,6 +5448,8 @@ class TanweerRepository(
         location: String? = null
     ): Result<EventAddResult> = withContext(Dispatchers.IO) {
         val id = "evt_${System.currentTimeMillis()}"
+        val creatorId = db.userDao().getUserSync()?.id?.takeIf { it.isNotBlank() }
+            ?: return@withContext Result.failure(IllegalStateException("تعذر تحديد حساب منشئ الفعالية"))
         val entity = EventEntity(
             id = id,
             groupId = groupId,
@@ -3300,7 +5460,10 @@ class TanweerRepository(
             category = category,
             location = location,
             createdAt = System.currentTimeMillis(),
-            syncStatus = "SYNCING"
+            createdBy = creatorId,
+            syncStatus = "SYNCING",
+            sourceName = if (groupId == "all") "إدارة المدرسة" else null,
+            isOfficial = groupId == "all" && category.equals("ANNOUNCEMENT", ignoreCase = true)
         )
         db.eventDao().insertEvent(entity)
 
@@ -3317,7 +5480,7 @@ class TanweerRepository(
                     location = location
                 )
             )
-            if (res.isSuccessful) {
+            if (isConfirmedServerWrite(res.isSuccessful, res.body()?.success)) {
                 val serverId = res.body()?.eventId ?: res.body()?.id
                 if (serverId != null && serverId != id) {
                     val updatedEntity = entity.copy(id = serverId, syncStatus = "SYNCED")
@@ -3328,12 +5491,27 @@ class TanweerRepository(
                     db.eventDao().updateSyncStatus(id, "SYNCED")
                     Result.success(EventAddResult.Synced(id))
                 }
-            } else if (res.code() in listOf(401, 403)) {
-                db.eventDao().updateSyncStatus(id, "FAILED")
-                Result.failure(Exception(res.message() ?: "لا تملك صلاحية نشر هذه الفعالية"))
+            } else if (!isRetryableHttpStatus(res.code())) {
+                if (groupId == "all" && category.equals("ANNOUNCEMENT", ignoreCase = true)) {
+                    db.eventDao().deleteEventById(id)
+                } else {
+                    db.eventDao().updateSyncStatus(id, "FAILED")
+                }
+                val body = res.body()
+                val message = body?.error?.message ?: body?.message ?: if (res.isSuccessful) {
+                    "الخادم لم يؤكد نشر الفعالية (success=false)"
+                } else if (res.code() in listOf(401, 403)) {
+                    "لا تملك صلاحية نشر هذه الفعالية (HTTP ${res.code()})"
+                } else {
+                    "رفض الخادم إنشاء الفعالية بسبب بيانات غير مقبولة (HTTP ${res.code()})"
+                }
+                Result.failure(Exception(message))
+            } else if (groupId == "all" && category.equals("ANNOUNCEMENT", ignoreCase = true)) {
+                db.eventDao().deleteEventById(id)
+                Result.failure(Exception("يلزم الاتصال بالإنترنت لنشر التعميم الرسمي. لم يتم تسجيله كمنشور ناجح."))
             } else {
                 val outboxItem = OutboxEntity(
-                    id = "ob_evc_${id}_${System.currentTimeMillis()}",
+                    id = "ob_evc_${id}_${java.util.UUID.randomUUID()}",
                     entityType = "EVENT_CREATE",
                     entityId = id,
                     operation = "CREATE",
@@ -3344,20 +5522,127 @@ class TanweerRepository(
                 Result.success(EventAddResult.QueuedOffline(id))
             }
         } catch (e: Exception) {
-            // Queue in Outbox for offline synchronization
-            val outboxItem = OutboxEntity(
-                id = "ob_evc_${id}_${System.currentTimeMillis()}",
-                entityType = "EVENT_CREATE",
-                entityId = id,
-                operation = "CREATE",
-                payloadJson = "{}"
-            )
-            db.outboxDao().insertOutbox(outboxItem)
-            db.eventDao().updateSyncStatus(id, "PENDING")
-            Result.success(EventAddResult.QueuedOffline(id))
+            if (groupId == "all" && category.equals("ANNOUNCEMENT", ignoreCase = true)) {
+                db.eventDao().deleteEventById(id)
+                Result.failure(Exception("تعذر نشر التعميم دون الاتصال بالخادم. لم يُحفظ محلياً كمنشور ناجح. تحقق من الإنترنت وحاول مجدداً."))
+            } else {
+                // Queue ordinary local events for later synchronization.
+                val outboxItem = OutboxEntity(
+                    id = "ob_evc_${id}_${java.util.UUID.randomUUID()}",
+                    entityType = "EVENT_CREATE",
+                    entityId = id,
+                    operation = "CREATE",
+                    payloadJson = "{}"
+                )
+                db.outboxDao().insertOutbox(outboxItem)
+                db.eventDao().updateSyncStatus(id, "PENDING")
+                Result.success(EventAddResult.QueuedOffline(id))
+            }
         }
     }
 
+    suspend fun updateEvent(
+        eventId: String,
+        eventDate: String,
+        timeStr: String?,
+        title: String,
+        description: String?,
+        location: String?
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val currentUserId = db.userDao().getUserSync()?.id.orEmpty()
+        val existing = db.eventDao().getEventById(eventId)
+            ?: return@withContext Result.failure(IllegalArgumentException("الفعالية غير موجودة في الأرشيف المحلي"))
+
+        if (currentUserId.isBlank() || existing.createdBy.isBlank() || existing.createdBy != currentUserId) {
+            return@withContext Result.failure(SecurityException("لا تملك صلاحية تعديل هذه الفعالية"))
+        }
+        if (!existing.syncStatus.equals("SYNCED", ignoreCase = true)) {
+            return@withContext Result.failure(IllegalStateException("لا يمكن تعديل فعالية لم يؤكد الخادم حفظها بعد"))
+        }
+        if (eventDate.isBlank() || title.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("عنوان الفعالية وتاريخها مطلوبان"))
+        }
+
+        if (existing.category.equals("HOLIDAY", ignoreCase = true) && description.isNullOrBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("سبب الإجازة مطلوب ولا يمكن مسحه"))
+        }
+
+        try {
+            val response = api.updateEvent(
+                eventId,
+                UpdateEventRequest(
+                    eventDate = eventDate.trim(),
+                    timeStr = timeStr?.trim().orEmpty(),
+                    title = title.trim(),
+                    description = description?.trim().orEmpty(),
+                    location = location?.trim().orEmpty()
+                )
+            )
+            val body = response.body()
+            if (isConfirmedServerWrite(response.isSuccessful, body?.success)) {
+                db.eventDao().insertEvent(
+                    existing.copy(
+                        eventDate = eventDate.trim(),
+                        timeStr = timeStr?.trim()?.takeIf { it.isNotEmpty() },
+                        title = title.trim(),
+                        description = description?.trim()?.takeIf { it.isNotEmpty() },
+                        location = location?.trim()?.takeIf { it.isNotEmpty() },
+                        syncStatus = "SYNCED"
+                    )
+                )
+                Result.success(Unit)
+            } else {
+                Result.failure(Exception(body?.error?.message ?: body?.message ?: "رفض الخادم تحديث الفعالية (HTTP ${response.code()})"))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(Exception(error.localizedMessage ?: "تعذر الاتصال بالخادم لتحديث الفعالية"))
+        }
+    }
+
+    suspend fun deleteEvent(eventId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val currentUserId = db.userDao().getUserSync()?.id.orEmpty()
+        val existing = db.eventDao().getEventById(eventId)
+            ?: return@withContext Result.failure(IllegalArgumentException("الفعالية غير موجودة في الأرشيف المحلي"))
+
+        if (currentUserId.isBlank() || existing.createdBy.isBlank() || existing.createdBy != currentUserId) {
+            return@withContext Result.failure(SecurityException("لا تملك صلاحية حذف هذه الفعالية"))
+        }
+        if (!existing.syncStatus.equals("SYNCED", ignoreCase = true)) {
+            return@withContext Result.failure(IllegalStateException("لا يمكن حذف فعالية لم يؤكد الخادم حفظها بعد"))
+        }
+
+        try {
+            val response = api.deleteEvent(eventId)
+            val body = response.body()
+            if (isConfirmedServerWrite(response.isSuccessful, body?.success)) {
+                db.eventDao().deleteEventById(eventId)
+                Result.success(Unit)
+            } else {
+                Result.failure(Exception(body?.error?.message ?: body?.message ?: "رفض الخادم حذف الفعالية (HTTP ${response.code()})"))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(Exception(error.localizedMessage ?: "تعذر الاتصال بالخادم لحذف الفعالية"))
+        }
+    }
+    suspend fun dismissSchoolAnnouncement(eventId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val response = api.dismissSchoolAnnouncement(eventId)
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true) {
+                // Remove only this local copy after the server confirms the account-scoped dismissal.
+                db.eventDao().deleteEventById(eventId)
+                Result.success(Unit)
+            } else {
+                Result.failure(Exception(body?.error?.message ?: body?.message ?: "تعذر إخفاء التعميم من حسابك"))
+            }
+        } catch (error: Exception) {
+            Result.failure(Exception(error.localizedMessage ?: "تعذر الاتصال بالخادم لإخفاء التعميم"))
+        }
+    }
     suspend fun createHoliday(
         groupId: String,
         eventDate: String,
@@ -3379,182 +5664,249 @@ class TanweerRepository(
 
     suspend fun checkAndApplyDataGeneration(context: android.content.Context, serverGeneration: String?): Boolean = withContext(Dispatchers.IO) {
         if (serverGeneration.isNullOrBlank()) return@withContext false
-        val prefs = context.getSharedPreferences("tanweer_prefs", android.content.Context.MODE_PRIVATE)
-        val lastGen = prefs.getString("data_generation", null)
-        if (lastGen == null) {
-            // TA-20: Distinguish between clean fresh installation and legacy local data/outbox items
-            val hasExistingUser = db.userDao().getUserSync() != null
-            val hasPendingOutbox = db.outboxDao().getPendingItemsSync().isNotEmpty()
-            val hasExistingGroups = db.groupDao().getMyGroupsSync().isNotEmpty()
 
-            if (hasExistingUser || hasPendingOutbox || hasExistingGroups) {
-                Log.w("TanweerRepo", "No data_generation in preferences but local tables/outbox contain pre-existing data. Purging stale local data to align with server generation $serverGeneration!")
-                return@withContext try {
-                    db.clearAllTables()
-                    NetworkModule.setAuthToken(null)
-                    prefs.edit().putString("data_generation", serverGeneration).apply()
-                    true
-                } catch (e: Exception) {
-                    Log.e("TanweerRepo", "Error clearing tables on missing generation with existing data", e)
-                    false
-                }
-            } else {
-                prefs.edit().putString("data_generation", serverGeneration).apply()
-                return@withContext false
-            }
+        val prefs = context.getSharedPreferences("tanweer_prefs", android.content.Context.MODE_PRIVATE)
+        val accountId = db.userDao().getUserSync()?.id?.takeIf { it.isNotBlank() } ?: "anonymous"
+        val serverScope = NetworkModule.apiBaseUrl.trim().trimEnd('/').lowercase(java.util.Locale.ROOT)
+        val markerKey = "data_generation|$serverScope|$accountId"
+        val previousGeneration = prefs.getString(markerKey, null)
+
+        if (previousGeneration.isNullOrBlank()) {
+            // Older installations have no reliable baseline; initializing is non-destructive.
+            prefs.edit().putString(markerKey, serverGeneration).commit()
+            Log.i("TanweerRepo", "Initialized data-generation marker for account $accountId at $serverScope")
+            return@withContext false
         }
-        if (lastGen != serverGeneration) {
-            Log.w("TanweerRepo", "Server data generation changed from $lastGen to $serverGeneration. Purging local data!")
-            return@withContext try {
-                db.clearAllTables()
-                NetworkModule.setAuthToken(null)
-                prefs.edit().putString("data_generation", serverGeneration).apply()
-                true
-            } catch (e: Exception) {
-                Log.e("TanweerRepo", "Error clearing tables on data generation change", e)
-                false
-            }
+
+        if (!DataGenerationPolicy.hasChanged(previousGeneration, serverGeneration)) {
+            return@withContext false
         }
-        false
+
+        Log.w("TanweerRepository", "Server generation changed; forcing a local account reset.")
+        logout(
+            context = context,
+            revokeServerSession = false,
+            preservedGenerationMarker = markerKey,
+            wipeAllPrivateFiles = true
+        )
+        if (!prefs.edit().putString(markerKey, serverGeneration).commit()) {
+            Log.e("TanweerRepository", "Local data was cleared but the new generation marker could not be persisted")
+        }
+        true
     }
 
     suspend fun syncIssueDetails(issueId: String): SyncResult = withContext(Dispatchers.IO) {
-        try {
-            val res = api.getIssueDetails(issueId)
-            if (res.isSuccessful && res.body() != null) {
-                val detail = res.body()!!
-                val comments = detail.comments.map {
-                    IssueCommentEntity(
-                        id = it.id,
-                        issueId = it.issueId,
-                        userId = it.userId,
-                        authorName = it.authorName,
-                        comment = it.comment,
-                        isBestAnswer = it.isBestAnswer || (detail.issue.bestCommentId == it.id),
-                        createdAt = it.createdAt
+        issueDataMutex.withLock { syncIssueDetailsLocked(issueId) }
+    }
+
+    /**
+     * Must only be called while IssueDataSyncCoordinator.mutex is held.
+     */
+    private suspend fun syncIssueDetailsLocked(issueId: String): SyncResult {
+        return when (val refresh = IssueDataSyncCoordinator.refreshIssueDetailsLocked(db, api, issueId)) {
+            is IssueDetailsRefreshResult.Success -> SyncResult.Success(refresh.commentsCount)
+            is IssueDetailsRefreshResult.InvalidSnapshot -> SyncResult.Error(refresh.message)
+            IssueDetailsRefreshResult.Offline -> SyncResult.Offline("أوفلاين: تفاصيل الاستفسار")
+        }
+    }
+
+    suspend fun addIssueComment(issueId: String, comment: String): Result<CommentAddResult> =
+        withContext(Dispatchers.IO) {
+            issueDataMutex.withLock {
+                val user = db.userDao().getUserSync()
+                    ?: return@withLock Result.failure(Exception("غير مسجل"))
+                val commentId = "cmt_" + System.currentTimeMillis()
+                val entity = IssueCommentEntity(
+                    id = commentId,
+                    issueId = issueId,
+                    userId = user.id,
+                    authorName = user.fullName,
+                    comment = comment,
+                    isBestAnswer = false,
+                    createdAt = System.currentTimeMillis(),
+                    syncStatus = "SYNCING"
+                )
+                db.issueDao().insertComment(entity)
+
+                try {
+                    val res = api.addIssueComment(issueId, AddCommentRequest(id = commentId, comment = comment))
+                    val responseBody = res.body()
+                    if (res.isSuccessful && responseBody?.success == true) {
+                        db.withTransaction {
+                            db.issueDao().confirmCommentSync(
+                                commentId,
+                                responseBody.isTeacherAnswer == true
+                            )
+                            db.issueDao().markIssueInDiscussion(issueId)
+                            db.issueDao().reconcileIssueCommentsCount(issueId)
+                        }
+                        // The POST ACK is authoritative. A follow-up GET refreshes all
+                        // details when available but cannot turn a confirmed write into failure.
+                        syncIssueDetailsLocked(issueId)
+                        Result.success(CommentAddResult.Synced())
+                    } else if (res.isSuccessful) {
+                        db.issueDao().updateCommentSyncStatus(commentId, "FAILED")
+                        Result.failure(
+                            Exception(responseBody?.message
+                                ?: "الخادم لم يؤكد حفظ التعليق (success=false)")
+                        )
+                    } else if (res.code() in listOf(400, 401, 403, 404, 409, 422)) {
+                        db.issueDao().updateCommentSyncStatus(commentId, "FAILED")
+                        Result.failure(Exception(responseBody?.message
+                            ?: "رفض الخادم حفظ التعليق (HTTP " + res.code() + ")"))
+                    } else {
+                        val outboxItem = OutboxEntity(
+                            id = "ob_com_" + commentId + "_" + java.util.UUID.randomUUID(),
+                            entityType = "ISSUE_COMMENT_CREATE",
+                            entityId = commentId,
+                            operation = "CREATE",
+                            payloadJson = JSONObject().put("issueId", issueId).put("comment", comment).toString()
+                        )
+                        db.outboxDao().insertOutbox(outboxItem)
+                        db.issueDao().updateCommentSyncStatus(commentId, "PENDING")
+                        Result.success(CommentAddResult.QueuedOffline())
+                    }
+                } catch (e: Exception) {
+                    val outboxItem = OutboxEntity(
+                        id = "ob_com_" + commentId + "_" + java.util.UUID.randomUUID(),
+                        entityType = "ISSUE_COMMENT_CREATE",
+                        entityId = commentId,
+                        operation = "CREATE",
+                        payloadJson = JSONObject().put("issueId", issueId).put("comment", comment).toString()
+                    )
+                    db.outboxDao().insertOutbox(outboxItem)
+                    db.issueDao().updateCommentSyncStatus(commentId, "PENDING")
+                    Result.success(CommentAddResult.QueuedOffline())
+                }
+            }
+        }
+
+    /**
+     * Hides an owner's issue locally and persists a server DELETE operation.
+     * Room data is retained until the server acknowledges deletion; a permanent
+     * authorization/validation rejection restores the row through the queue.
+     */
+    suspend fun queueDeleteIssue(issueId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        issueDataMutex.withLock {
+            val user = db.userDao().getUserSync()
+                ?: return@withLock Result.failure(IllegalStateException("\u064a\u062c\u0628 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062f\u062e\u0648\u0644 \u0623\u0648\u0644\u0627\u064b"))
+            val issue = db.issueDao().getIssueSync(issueId)
+                ?: return@withLock Result.success(Unit)
+            if (issue.createdByUserId.isBlank() || issue.createdByUserId != user.id) {
+                return@withLock Result.failure(SecurityException("\u0644\u0627 \u064a\u0645\u0643\u0646\u0643 \u062d\u0630\u0641 \u0627\u0633\u062a\u0641\u0633\u0627\u0631 \u0644\u0627 \u062a\u0645\u0644\u0643\u0647"))
+            }
+
+            val operationId = "ob_issue_delete_$issueId"
+            db.withTransaction {
+                val existing = db.outboxDao().getOutboxItemById(operationId)
+                val pendingCreate = db.outboxDao().getIssueCreateMutation(issueId)
+                if (pendingCreate?.status == "FAILED") {
+                    db.outboxDao().requeueFailedIssueCreate(issueId)
+                }
+                if (existing == null) {
+                    db.outboxDao().insertOutbox(
+                        OutboxEntity(
+                            id = operationId,
+                            entityType = "ISSUE_DELETE",
+                            entityId = issueId,
+                            operation = "DELETE",
+                            payloadJson = JSONObject().put("issueId", issueId).put("groupId", issue.groupId).toString()
+                        )
+                    )
+                } else if (existing.status == "FAILED") {
+                    db.outboxDao().updateOutboxStatus(operationId, status = "PENDING", now = System.currentTimeMillis(), error = null)
+                }
+                db.issueDao().updateIssueSyncStatus(issueId, "DELETE_PENDING")
+            }
+            mutationQueue.triggerDrain()
+            Result.success(Unit)
+        }
+    }
+
+    suspend fun retrySyncIssueComment(
+        issueId: String,
+        commentId: String,
+        commentText: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        issueDataMutex.withLock {
+            db.issueDao().updateCommentSyncStatus(commentId, "SYNCING")
+            try {
+                val res = api.addIssueComment(issueId, AddCommentRequest(id = commentId, comment = commentText))
+                val body = res.body()
+                if (res.isSuccessful && body?.success == true) {
+                    db.withTransaction {
+                        db.issueDao().confirmCommentSync(commentId, body.isTeacherAnswer == true)
+                        db.issueDao().markIssueInDiscussion(issueId)
+                        db.issueDao().reconcileIssueCommentsCount(issueId)
+                    }
+                    syncIssueDetailsLocked(issueId)
+                    Result.success(Unit)
+                } else {
+                    db.issueDao().updateCommentSyncStatus(commentId, "FAILED")
+                    Result.failure(
+                        Exception(body?.error?.message ?: body?.message
+                            ?: if (res.isSuccessful) "الخادم لم يؤكد حفظ التعليق (success=false)"
+                            else "فشل إرسال التعليق (HTTP " + res.code() + ")")
                     )
                 }
-                if (comments.isNotEmpty()) {
-                    db.issueDao().insertComments(comments)
+            } catch (e: Exception) {
+                db.issueDao().updateCommentSyncStatus(commentId, "FAILED")
+                Result.failure(e)
+            }
+        }
+    }
+
+    suspend fun markBestAnswer(issueId: String, commentId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            issueDataMutex.withLock {
+                val existingIssue = db.issueDao().getIssueSync(issueId)
+                val prevBestCommentId = existingIssue?.bestCommentId
+                val prevStatus = existingIssue?.status ?: "OPEN"
+                val prevSyncStatus = existingIssue?.syncStatus ?: "SYNCED"
+
+                db.withTransaction {
+                    db.issueDao().setBestAnswer(issueId, commentId)
+                    db.issueDao().markIssueSolved(issueId, commentId)
                 }
-                val issue = detail.issue
-                db.issueDao().insertIssue(
-                    IssueEntity(
-                        id = issue.id,
-                        groupId = issue.groupId,
-                        subjectId = issue.subjectId,
-                        homeworkId = issue.homeworkId,
-                        examId = issue.examId,
-                        title = issue.title,
-                        description = issue.description,
-                        status = issue.status,
-                        bestCommentId = issue.bestCommentId,
-                        authorName = issue.authorName,
-                        subjectName = issue.subjectName,
-                        subjectIcon = issue.subjectIcon,
-                        commentsCount = comments.size,
-                        createdAt = issue.createdAt
-                    )
-                )
-                SyncResult.Success(comments.size)
-            } else {
-                SyncResult.Offline()
+                try {
+                    val res = api.markBestAnswer(issueId, commentId)
+                    val body = res.body()
+                    if (res.isSuccessful && body?.success == true) {
+                        db.issueDao().updateSyncStatus(issueId, "SYNCED")
+                        syncIssueDetailsLocked(issueId)
+                        Result.success(Unit)
+                    } else {
+                        db.withTransaction {
+                            db.issueDao().revertIssueStatus(
+                                issueId,
+                                prevBestCommentId,
+                                prevStatus,
+                                prevSyncStatus
+                            )
+                            db.issueDao().revertCommentBestAnswer(issueId, prevBestCommentId)
+                        }
+                        val errMsg = body?.error?.message ?: body?.message ?: when {
+                            res.isSuccessful -> "الخادم لم يؤكد اعتماد أفضل إجابة (success=false)"
+                            res.code() == 403 -> "عذرًا، فقط صاحب السؤال أو المعلم يمكنه اعتماد أفضل إجابة"
+                            else -> res.message()?.ifBlank { null }
+                                ?: ("فشل اعتماد أفضل إجابة في السيرفر (" + res.code() + ")")
+                        }
+                        Result.failure(Exception(errMsg))
+                    }
+                } catch (e: Exception) {
+                    db.withTransaction {
+                        db.issueDao().revertIssueStatus(
+                            issueId,
+                            prevBestCommentId,
+                            prevStatus,
+                            prevSyncStatus
+                        )
+                        db.issueDao().revertCommentBestAnswer(issueId, prevBestCommentId)
+                    }
+                    Result.failure(e)
+                }
             }
-        } catch (e: Exception) {
-            SyncResult.Offline("أوفلاين: تفاصيل الاستفسار")
         }
-    }
-
-    suspend fun addIssueComment(issueId: String, comment: String): Result<CommentAddResult> = withContext(Dispatchers.IO) {
-        val user = db.userDao().getUserSync() ?: return@withContext Result.failure(Exception("غير مسجل"))
-        val commentId = "cmt_${System.currentTimeMillis()}"
-        val entity = IssueCommentEntity(
-            id = commentId,
-            issueId = issueId,
-            userId = user.id,
-            authorName = user.fullName,
-            comment = comment,
-            isBestAnswer = false,
-            createdAt = System.currentTimeMillis(),
-            syncStatus = "SYNCING"
-        )
-        db.issueDao().insertComment(entity)
-
-        try {
-            val res = api.addIssueComment(issueId, AddCommentRequest(id = commentId, comment = comment))
-            if (res.isSuccessful) {
-                db.issueDao().updateCommentSyncStatus(commentId, "SYNCED")
-                Result.success(CommentAddResult.Synced())
-            } else if (res.code() in listOf(401, 403)) {
-                db.issueDao().updateCommentSyncStatus(commentId, "FAILED")
-                Result.failure(Exception(res.message() ?: "فشل إرسال التعليق إلى السيرفر"))
-            } else {
-                val outboxItem = OutboxEntity(
-                    id = "ob_com_${commentId}_${System.currentTimeMillis()}",
-                    entityType = "ISSUE_COMMENT_CREATE",
-                    entityId = commentId,
-                    operation = "CREATE",
-                    payloadJson = "{\"issueId\":\"$issueId\",\"comment\":\"$comment\"}"
-                )
-                db.outboxDao().insertOutbox(outboxItem)
-                db.issueDao().updateCommentSyncStatus(commentId, "PENDING")
-                Result.success(CommentAddResult.QueuedOffline())
-            }
-        } catch (e: Exception) {
-            val outboxItem = OutboxEntity(
-                id = "ob_com_${commentId}_${System.currentTimeMillis()}",
-                entityType = "ISSUE_COMMENT_CREATE",
-                entityId = commentId,
-                operation = "CREATE",
-                payloadJson = "{\"issueId\":\"$issueId\",\"comment\":\"$comment\"}"
-            )
-            db.outboxDao().insertOutbox(outboxItem)
-            db.issueDao().updateCommentSyncStatus(commentId, "PENDING")
-            Result.success(CommentAddResult.QueuedOffline())
-        }
-    }
-
-    suspend fun retrySyncIssueComment(issueId: String, commentId: String, commentText: String): Result<Unit> = withContext(Dispatchers.IO) {
-        db.issueDao().updateCommentSyncStatus(commentId, "SYNCING")
-        try {
-            val res = api.addIssueComment(issueId, AddCommentRequest(id = commentId, comment = commentText))
-            if (res.isSuccessful) {
-                db.issueDao().updateCommentSyncStatus(commentId, "SYNCED")
-                Result.success(Unit)
-            } else {
-                db.issueDao().updateCommentSyncStatus(commentId, "FAILED")
-                Result.failure(Exception("فشل إرسال التعليق"))
-            }
-        } catch (e: Exception) {
-            db.issueDao().updateCommentSyncStatus(commentId, "FAILED")
-            Result.failure(e)
-        }
-    }
-
-    suspend fun markBestAnswer(issueId: String, commentId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val existingIssue = db.issueDao().getIssueSync(issueId)
-        val prevBestCommentId = existingIssue?.bestCommentId
-        val prevStatus = existingIssue?.status ?: "OPEN"
-
-        db.issueDao().setBestAnswer(issueId, commentId)
-        db.issueDao().markIssueSolved(issueId, commentId)
-        try {
-            val res = api.markBestAnswer(issueId, commentId)
-            if (res.isSuccessful) {
-                Result.success(Unit)
-            } else {
-                db.issueDao().revertIssueStatus(issueId, prevBestCommentId, prevStatus)
-                db.issueDao().revertCommentBestAnswer(issueId, prevBestCommentId)
-                val errMsg = if (res.code() == 403) "عذرًا، فقط صاحب السؤال أو المعلم يمكنه اعتماد أفضل إجابة"
-                             else (res.message()?.ifBlank { null } ?: "فشل اعتماد أفضل إجابة في السيرفر (${res.code()})")
-                Result.failure(Exception(errMsg))
-            }
-        } catch (e: Exception) {
-            db.issueDao().revertIssueStatus(issueId, prevBestCommentId, prevStatus)
-            db.issueDao().revertCommentBestAnswer(issueId, prevBestCommentId)
-            Result.failure(e)
-        }
-    }
 
     suspend fun createIssue(
         groupId: String,
@@ -3578,6 +5930,7 @@ class TanweerRepository(
             status = "OPEN",
             bestCommentId = null,
             authorName = authorName,
+            createdByUserId = db.userDao().getUserSync()?.id.orEmpty(),
             subjectName = subject?.name,
             subjectIcon = subject?.icon,
             commentsCount = 0,
@@ -3598,8 +5951,9 @@ class TanweerRepository(
                     description = description
                 )
             )
-            if (res.isSuccessful) {
-                val serverId = res.body()?.issueId ?: res.body()?.id
+            val responseBody = res.body()
+            if (res.isSuccessful && responseBody?.success == true) {
+                val serverId = responseBody.issueId ?: responseBody.id
                 if (serverId != null && serverId != id) {
                     val updatedEntity = entity.copy(id = serverId, syncStatus = "SYNCED")
                     db.issueDao().replaceIssueId(id, updatedEntity)
@@ -3609,12 +5963,16 @@ class TanweerRepository(
                     db.issueDao().updateSyncStatus(id, "SYNCED")
                     Result.success(IssueAddResult.Synced(id))
                 }
-            } else if (res.code() in listOf(401, 403)) {
+            } else if (res.isSuccessful) {
+                db.issueDao().updateSyncStatus(id, "FAILED")
+                Result.failure(Exception(responseBody?.message
+                    ?: "الخادم لم يؤكد إنشاء الاستفسار (success=false)"))
+            } else if (res.code() in listOf(400, 401, 403, 404, 409, 422)) {
                 db.issueDao().updateSyncStatus(id, "FAILED")
                 Result.failure(Exception(res.message() ?: "فشل إنشاء الاستفسار في السيرفر"))
             } else {
                 val outboxItem = OutboxEntity(
-                    id = "ob_isc_${id}_${System.currentTimeMillis()}",
+                    id = "ob_isc_${id}_${java.util.UUID.randomUUID()}",
                     entityType = "ISSUE_CREATE",
                     entityId = id,
                     operation = "CREATE",
@@ -3626,7 +5984,7 @@ class TanweerRepository(
             }
         } catch (e: Exception) {
             val outboxItem = OutboxEntity(
-                id = "ob_isc_${id}_${System.currentTimeMillis()}",
+                id = "ob_isc_${id}_${java.util.UUID.randomUUID()}",
                 entityType = "ISSUE_CREATE",
                 entityId = id,
                 operation = "CREATE",
@@ -3644,33 +6002,161 @@ class TanweerRepository(
         } catch (_: Exception) {}
     }
 
-    suspend fun deleteExamById(examId: String): Result<ExamDeleteResult> = withContext(Dispatchers.IO) {
-        db.examDao().deleteExamById(examId)
-        try {
-            val res = api.deleteExam(examId)
-            if (res.isSuccessful || res.code() == 404) {
-                Result.success(ExamDeleteResult.Synced())
-            } else {
-                val outboxItem = OutboxEntity(
-                    id = "ob_exd_${examId}_${System.currentTimeMillis()}",
+    private suspend fun queueExamDeletion(examId: String) {
+        val existing = db.outboxDao().getPendingMutation(examId, "EXAM_DELETE")
+        if (existing == null) {
+            db.outboxDao().insertOutbox(
+                OutboxEntity(
+                    id = "ob_exd_${examId}_${java.util.UUID.randomUUID()}",
                     entityType = "EXAM_DELETE",
                     entityId = examId,
                     operation = "DELETE",
                     payloadJson = "{}"
                 )
-                db.outboxDao().insertOutbox(outboxItem)
+            )
+        }
+        db.examDao().updateSyncStatus(examId, "DELETE_PENDING")
+        mutationQueue.triggerDrain()
+    }
+
+    suspend fun updateExam(
+        examId: String,
+        examDate: String,
+        subjectId: String,
+        title: String,
+        requiredChapters: String,
+        notes: String,
+        examType: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        examMutationMutex.withLock {
+            val existing = db.examDao().getExamById(examId)
+                ?: return@withLock Result.failure(Exception("Exam not found"))
+            if (!existing.syncStatus.equals("SYNCED", ignoreCase = true)) {
+                return@withLock Result.failure(Exception("Only server-confirmed exams can be edited"))
+            }
+            if (subjectId.isBlank() || title.isBlank() || examDate.isBlank()) {
+                return@withLock Result.failure(Exception("Exam subject, title, and date are required"))
+            }
+
+            val currentUser = db.userDao().getUserSync()
+            val selectedSubject = SchoolHierarchy.getSubjectsForGrade(currentUser?.gradeId ?: 10)
+                .find { it.id == subjectId }
+                ?: DefaultSubjects.find { it.id == subjectId }
+            val keepExistingSubjectMetadata = subjectId == existing.subjectId
+            val updatedSubjectName = selectedSubject?.name
+                ?: if (keepExistingSubjectMetadata) existing.subjectName else subjectId
+            val updatedSubjectIcon = selectedSubject?.icon
+                ?: if (keepExistingSubjectMetadata) existing.subjectIcon else "??"
+            val updatedSubjectColor = selectedSubject?.colorHex
+                ?: if (keepExistingSubjectMetadata) existing.colorHex else "#FF3366"
+
+            // UI ownership/permission checks are hints only; the Worker is the final authority.
+
+            try {
+                val response = api.updateExam(
+                    examId,
+                    UpdateExamRequest(
+                        examDate = examDate,
+                        subjectId = subjectId,
+                        title = title.trim(),
+                        requiredChapters = requiredChapters.trim(),
+                        notes = notes.trim(),
+                        examType = examType
+                    )
+                )
+                if (isConfirmedServerWrite(response.isSuccessful, response.body()?.success)) {
+                    db.examDao().insertExam(
+                        existing.copy(
+                            examDate = examDate,
+                            subjectId = subjectId,
+                            title = title.trim(),
+                            requiredChapters = requiredChapters.trim().ifEmpty { null },
+                            notes = notes.trim().ifEmpty { null },
+                            examType = examType,
+                            subjectName = updatedSubjectName,
+                            subjectIcon = updatedSubjectIcon,
+                            colorHex = updatedSubjectColor,
+                            syncStatus = "SYNCED"
+                        )
+                    )
+                    Result.success(Unit)
+                } else {
+                    val message = response.body()?.error?.message
+                        ?: response.body()?.message
+                        ?: when (response.code()) {
+                            401, 403 -> "You are not allowed to edit this exam"
+                            409 -> "Another monthly exam already exists for this subject"
+                            else -> "Unable to update exam (HTTP ${response.code()})"
+                        }
+                    Result.failure(Exception(message))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Result.failure(error)
+            }
+        }
+    }
+    suspend fun deleteExamById(examId: String): Result<ExamDeleteResult> = withContext(Dispatchers.IO) {
+        examMutationMutex.lock()
+        try {
+            val exam = db.examDao().getExamById(examId)
+                ?: return@withContext Result.failure(Exception("الاختبار غير موجود"))
+
+            val pendingCreate = db.outboxDao().getPendingMutation(examId, "EXAM_CREATE")
+            val pendingDelete = db.outboxDao().getPendingMutation(examId, "EXAM_DELETE")
+            val pendingToggle = db.outboxDao().getPendingMutation(examId, "EXAM_TOGGLE")
+            if (pendingDelete != null) {
+                return@withContext Result.success(ExamDeleteResult.QueuedOffline())
+            }
+
+            // Cancel any unclaimed create entry, but still confirm deletion on the server:
+            // even a failed/uncertain POST may have committed before its response was lost.
+            if (pendingCreate != null && pendingCreate.status != "SYNCING") {
+                db.outboxDao().deleteUnclaimedMutation(examId, "EXAM_CREATE")
+                if (db.outboxDao().getPendingMutation(examId, "EXAM_CREATE") != null) {
+                    queueExamDeletion(examId)
+                    return@withContext Result.success(ExamDeleteResult.QueuedOffline())
+                }
+            }
+
+            // A running create or review mutation must settle before the delete is sent.
+            if (pendingCreate?.status == "SYNCING" || pendingToggle != null) {
+                queueExamDeletion(examId)
+                return@withContext Result.success(ExamDeleteResult.QueuedOffline())
+            }
+
+            try {
+                val res = api.deleteExam(examId)
+                val responseBody = res.body()
+                when {
+                    (res.isSuccessful && responseBody?.success == true) || res.code() == 404 -> {
+                        db.examDao().deleteExamById(examId)
+                        db.outboxDao().deleteByEntityId(examId)
+                        Result.success(ExamDeleteResult.Synced())
+                    }
+                    res.isSuccessful -> {
+                        Result.failure(Exception(responseBody?.message
+                            ?: "الخادم لم يؤكد حذف الاختبار (success=false)"))
+                    }
+                    res.code() in 400..499 && res.code() !in listOf(408, 429) -> {
+                        val message = when (res.code()) {
+                            401, 403 -> "لا تملك صلاحية حذف هذا الاختبار (HTTP ${res.code()})"
+                            else -> "رفض الخادم حذف الاختبار (HTTP ${res.code()})"
+                        }
+                        Result.failure(Exception(message))
+                    }
+                    else -> {
+                        queueExamDeletion(examId)
+                        Result.success(ExamDeleteResult.QueuedOffline())
+                    }
+                }
+            } catch (_: Exception) {
+                queueExamDeletion(examId)
                 Result.success(ExamDeleteResult.QueuedOffline())
             }
-        } catch (e: Exception) {
-            val outboxItem = OutboxEntity(
-                id = "ob_exd_${examId}_${System.currentTimeMillis()}",
-                entityType = "EXAM_DELETE",
-                entityId = examId,
-                operation = "DELETE",
-                payloadJson = "{}"
-            )
-            db.outboxDao().insertOutbox(outboxItem)
-            Result.success(ExamDeleteResult.QueuedOffline())
+        } finally {
+            examMutationMutex.unlock()
         }
     }
 
@@ -3708,6 +6194,7 @@ class TanweerRepository(
 
     suspend fun processOutboxQueue(): Result<Int> = withContext(Dispatchers.IO) {
         try {
+            // drainQueue itself enforces the generation-verification gate; callers cannot bypass it.
             val count = mutationQueue.drainQueue()
             Result.success(count)
         } catch (e: Exception) {
@@ -3798,18 +6285,28 @@ class TanweerRepository(
         val req = SubmitCorrectionRequest(fieldName, originalValue, proposedValue, reason)
         try {
             val res = api.submitCorrection(contentId, req)
-            if (res.isSuccessful) {
+            val responseBody = res.body()
+            if (res.isSuccessful && responseBody?.success == true) {
                 db.correctionDao().updateStatus(id, "SUBMITTED")
+                Result.success(id)
+            } else {
+                db.correctionDao().updateStatus(id, "FAILED")
+                Result.failure(
+                    Exception(responseBody?.message
+                        ?: if (res.isSuccessful) "الخادم لم يؤكد استلام اقتراح التصحيح (success=false)"
+                        else "تعذر إرسال اقتراح التصحيح (HTTP ${res.code()})")
+                )
             }
-        } catch (_: Exception) {}
-
-        Result.success(id)
+        } catch (error: Exception) {
+            db.correctionDao().updateStatus(id, "FAILED")
+            Result.failure(Exception(error.localizedMessage ?: "تعذر الاتصال بالخادم لإرسال التصحيح"))
+        }
     }
 
     suspend fun getSystemVersion(): Result<com.magd.tanweer.data.remote.SystemVersionResponse> = withContext(Dispatchers.IO) {
         try {
             val res = api.getSystemVersion()
-            if (res.isSuccessful && res.body() != null) {
+            if (res.isSuccessful && res.body()?.success == true) {
                 Result.success(res.body()!!)
             } else {
                 Result.failure(Exception(res.message().ifBlank { "تعذر جلب بيانات التحديثات من الخادم" }))

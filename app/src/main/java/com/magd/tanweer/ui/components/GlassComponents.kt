@@ -1,4 +1,4 @@
-package com.magd.tanweer.ui.components
+﻿package com.magd.tanweer.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -146,7 +146,9 @@ fun GlassButton(
                 text = text,
                 fontSize = fontSize,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
+                maxLines = 2,
+                softWrap = true,
+                textAlign = TextAlign.Center,
                 lineHeight = if (size == GlassButtonSize.COMPACT) 16.sp else 20.sp
             )
         }
@@ -203,7 +205,9 @@ fun GlassOutlinedButton(
                 text = text,
                 fontSize = fontSize,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1,
+                maxLines = 2,
+                softWrap = true,
+                textAlign = TextAlign.Center,
                 lineHeight = if (size == GlassButtonSize.COMPACT) 16.sp else 20.sp
             )
         }
@@ -224,27 +228,33 @@ fun GlassTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
-    testTag: String = "glass_text_field"
+    testTag: String = "glass_text_field",
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else 5,
+    enabled: Boolean = true
 ) {
     Column(modifier = modifier) {
         if (label.isNotBlank()) {
             Text(
                 text = label,
-                fontSize = 13.sp,
+                fontSize = tanweerTextSize(13f),
                 color = TextSecondary,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.padding(bottom = 6.dp)
             )
         }
         OutlinedTextField(
+            enabled = enabled,
             value = value,
             onValueChange = onValueChange,
-            placeholder = { Text(placeholder, color = TextMuted, fontSize = 14.sp) },
+            placeholder = { Text(placeholder, color = TextMuted, fontSize = tanweerTextSize(14f)) },
             leadingIcon = if (leadingIcon != null) {
                 { Icon(leadingIcon, contentDescription = null, tint = CyanAccent) }
             } else null,
             isError = isError,
             singleLine = singleLine,
+            minLines = minLines,
+            maxLines = maxLines,
             visualTransformation = visualTransformation,
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,
@@ -266,7 +276,7 @@ fun GlassTextField(
             Text(
                 text = errorMessage,
                 color = RubyRed,
-                fontSize = 12.sp,
+                fontSize = tanweerTextSize(12f),
                 modifier = Modifier.padding(top = 4.dp, start = 4.dp)
             )
         }
@@ -292,10 +302,10 @@ fun GlassPill(
         Text(
             text = text,
             color = color,
-            fontSize = 12.sp,
+            fontSize = tanweerTextSize(12f),
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false
+            softWrap = true,
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -359,13 +369,13 @@ fun EmptyStateGlass(
         ) {
             Text(
                 text = icon,
-                fontSize = 40.sp,
+                fontSize = tanweerTextSize(40f),
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = title,
-                fontSize = 17.sp,
+                fontSize = tanweerTextSize(17f),
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary,
                 textAlign = TextAlign.Center
@@ -373,7 +383,7 @@ fun EmptyStateGlass(
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = subtitle,
-                fontSize = 13.sp,
+                fontSize = tanweerTextSize(13f),
                 color = TextSecondary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 24.dp)

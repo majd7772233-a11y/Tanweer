@@ -1,5 +1,6 @@
 package com.magd.tanweer.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -29,7 +30,9 @@ data class GroupEntity(
     val role: String,
     val memberCount: Int,
     val isDiscoverable: Boolean = false,
-    val isOfficial: Boolean = false
+    val isOfficial: Boolean = false,
+    val visibility: String = "PUBLIC",
+    val chatPolicy: String = "MEMBERS"
 )
 
 @Entity(tableName = "cached_schedule_slots")
@@ -86,7 +89,10 @@ data class HomeworkEntity(
     val colorHex: String,
     val mediaUrlsJson: String = "[]",
     val createdAt: Long,
-    val syncStatus: String = "SYNCED"
+    val syncStatus: String = "SYNCED",
+    val isOfficial: Boolean = false,
+    @ColumnInfo(defaultValue = "''")
+    val createdBy: String = ""
 )
 
 @Entity(tableName = "cached_homework_completions", primaryKeys = ["homeworkId", "userId"])
@@ -122,7 +128,10 @@ data class ExamEntity(
     val colorHex: String,
     val isCompleted: Boolean = false,
     val examType: String = "MONTHLY",
-    val syncStatus: String = "SYNCED"
+    val syncStatus: String = "SYNCED",
+    val isOfficial: Boolean = false,
+    @ColumnInfo(defaultValue = "''")
+    val createdBy: String = ""
 )
 
 @Entity(tableName = "cached_events")
@@ -136,7 +145,11 @@ data class EventEntity(
     val category: String,
     val location: String?,
     val createdAt: Long,
-    val syncStatus: String = "SYNCED"
+    @ColumnInfo(defaultValue = "''")
+    val createdBy: String = "",
+    val syncStatus: String = "SYNCED",
+    val sourceName: String? = null,
+    val isOfficial: Boolean = false
 )
 
 @Entity(tableName = "cached_issues")
@@ -155,7 +168,9 @@ data class IssueEntity(
     val subjectIcon: String?,
     val commentsCount: Int,
     val createdAt: Long,
-    val syncStatus: String = "SYNCED"
+    val syncStatus: String = "SYNCED",
+    @ColumnInfo(defaultValue = "''")
+    val createdByUserId: String = ""
 )
 
 @Entity(tableName = "cached_issue_comments")
@@ -166,6 +181,7 @@ data class IssueCommentEntity(
     val authorName: String,
     val comment: String,
     val isBestAnswer: Boolean = false,
+    val isTeacherAnswer: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val syncStatus: String = "SYNCED"
 )
@@ -184,6 +200,13 @@ data class BookEntity(
     val subjectIcon: String
 )
 
+@Entity(tableName = "chat_drafts", primaryKeys = ["userId", "groupId"])
+data class ChatDraftEntity(
+    val userId: String,
+    val groupId: String,
+    val text: String,
+    val updatedAt: Long
+)
 @Entity(tableName = "cached_chat_messages")
 data class ChatMessageEntity(
     @PrimaryKey val id: String,
@@ -193,7 +216,26 @@ data class ChatMessageEntity(
     val senderGradeSection: String,
     val text: String,
     val timestamp: Long,
-    val status: String = "SENT" // "SENDING", "SENT", "FAILED"
+    val status: String = "SENT_TO_SERVER", // "SENDING", "SENT", "FAILED"
+    val replyToMessageId: String? = null,
+    val messageType: String = "USER",
+    val systemEventType: String? = null,
+    val systemEventPayload: String? = null,
+    val editedAt: Long? = null,
+    val deletedAt: Long? = null,
+    val recipientCount: Int? = null,
+    val deliveredCount: Int? = null,
+    val readCount: Int? = null,
+    val readReceiptEligibleCount: Int? = null,
+    val reactionsJson: String? = null,
+    val isPinned: Boolean = false,
+    val pinnedAt: Long? = null,
+    val attachmentId: String? = null,
+    val attachmentFileName: String? = null,
+    val attachmentMimeType: String? = null,
+    val attachmentFileSize: Long? = null,
+    val topicId: String? = null,
+    val attachmentDurationMs: Long? = null
 )
 
 @Entity(tableName = "book_reading_state")
@@ -304,7 +346,7 @@ sealed class HomeworkToggleResult(val isCompleted: Boolean) {
 
 sealed class ExamDeleteResult(val message: String) {
     class Synced(message: String = "✅ تم حذف الاختبار من السيرفر والجدول بنجاح") : ExamDeleteResult(message)
-    class QueuedOffline(message: String = "🟡 أزيل من جهازك وسيتم حذف نسخة السيرفر تلقائياً عند توفر الإنترنت") : ExamDeleteResult(message)
+    class QueuedOffline(message: String = "🟡 حُفظ طلب الحذف؛ سيبقى الاختبار ظاهراً حتى يؤكد السيرفر حذفه عند عودة الاتصال") : ExamDeleteResult(message)
     class Failed(message: String = "❌ تعذر حذف نسخة السيرفر، يرجى المحاولة لاحقاً") : ExamDeleteResult(message)
 }
 

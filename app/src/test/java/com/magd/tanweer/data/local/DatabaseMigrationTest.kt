@@ -6,6 +6,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,11 +35,17 @@ class DatabaseMigrationTest {
                     db.execSQL("CREATE TABLE `cached_schedule_slots` (`id` TEXT NOT NULL, `groupId` TEXT NOT NULL, `dayOfWeek` INTEGER NOT NULL, `slotOrder` INTEGER NOT NULL, `subjectId` TEXT NOT NULL, `subjectName` TEXT NOT NULL, `subjectIcon` TEXT NOT NULL, `colorHex` TEXT, `startTime` TEXT, `endTime` TEXT, PRIMARY KEY(`id`))")
                     db.execSQL("CREATE TABLE `cached_contents` (`id` TEXT NOT NULL, `groupId` TEXT NOT NULL, `studyDate` TEXT NOT NULL, `subjectId` TEXT NOT NULL, `type` TEXT NOT NULL, `title` TEXT NOT NULL, `description` TEXT, `authorName` TEXT NOT NULL, `authorGradeSection` TEXT NOT NULL, `viewsCount` INTEGER NOT NULL, `usefulCount` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `subjectName` TEXT NOT NULL, `subjectIcon` TEXT NOT NULL, `colorHex` TEXT NOT NULL, `mediaUrlsJson` TEXT NOT NULL, `syncStatus` TEXT NOT NULL, PRIMARY KEY(`id`))")
                     db.execSQL("CREATE TABLE `cached_homeworks` (`id` TEXT NOT NULL, `groupId` TEXT NOT NULL, `studyDate` TEXT NOT NULL, `dueDate` TEXT NOT NULL, `subjectId` TEXT NOT NULL, `title` TEXT NOT NULL, `details` TEXT, `pageNumbers` TEXT, `questionNumbers` TEXT, `taskType` TEXT NOT NULL, `subjectName` TEXT NOT NULL, `subjectIcon` TEXT NOT NULL, `colorHex` TEXT NOT NULL, `mediaUrlsJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, PRIMARY KEY(`id`))")
+                    db.execSQL("CREATE TABLE `cached_exams` (`id` TEXT NOT NULL, `groupId` TEXT NOT NULL, `examDate` TEXT NOT NULL, `subjectId` TEXT NOT NULL, `title` TEXT NOT NULL, `requiredChapters` TEXT, `notes` TEXT, `subjectName` TEXT NOT NULL, `subjectIcon` TEXT NOT NULL, `colorHex` TEXT NOT NULL, `isCompleted` INTEGER NOT NULL, `examType` TEXT NOT NULL, `syncStatus` TEXT NOT NULL, PRIMARY KEY(`id`))")
+                    db.execSQL("INSERT INTO `cached_exams` VALUES ('legacy_exam_1', 'class_10_A', '2026-10-25', 'math', 'اختبار محفوظ قبل التحديث', NULL, NULL, 'الرياضيات', '📐', '#00E5FF', 0, 'QUIZ', 'SYNCED')")
+                    db.execSQL("INSERT INTO `cached_homeworks` VALUES ('legacy_hw_1', 'class_10_A', '2026-10-20', '2026-10-22', 'math', 'واجب محفوظ قبل التحديث', NULL, '10', '1-2', 'HOMEWORK', 'الرياضيات', '📐', '#00E5FF', '[]', 1700000000000, 'SYNCED')")
                     db.execSQL("CREATE TABLE `cached_homework_completions` (`homeworkId` TEXT NOT NULL, `userId` TEXT NOT NULL, `completedAt` INTEGER NOT NULL, PRIMARY KEY(`homeworkId`, `userId`))")
-                    db.execSQL("CREATE TABLE `cached_exams` (`id` TEXT NOT NULL, `groupId` TEXT NOT NULL, `examDate` TEXT NOT NULL, `subjectId` TEXT NOT NULL, `title` TEXT NOT NULL, `requiredChapters` TEXT, `notes` TEXT, `subjectName` TEXT NOT NULL, `subjectIcon` TEXT NOT NULL, `colorHex` TEXT NOT NULL, `syncStatus` TEXT NOT NULL, PRIMARY KEY(`id`))")
+                    // The legacy cached_exams table is created above with the full pre-upgrade schema.
                     db.execSQL("CREATE TABLE `cached_events` (`id` TEXT NOT NULL, `groupId` TEXT NOT NULL, `eventDate` TEXT NOT NULL, `timeStr` TEXT, `title` TEXT NOT NULL, `description` TEXT, `category` TEXT NOT NULL, `location` TEXT, `createdAt` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, PRIMARY KEY(`id`))")
+                    db.execSQL("INSERT INTO `cached_events` VALUES ('legacy_event_1', 'class_10_A', '2026-11-19', '09:00', 'فعالية قديمة محفوظة', NULL, 'ACTIVITY', NULL, 1700000000000, 'SYNCED')")
                     db.execSQL("CREATE TABLE `cached_issues` (`id` TEXT NOT NULL, `groupId` TEXT NOT NULL, `subjectId` TEXT, `homeworkId` TEXT, `examId` TEXT, `title` TEXT NOT NULL, `description` TEXT, `status` TEXT NOT NULL, `bestCommentId` TEXT, `authorName` TEXT NOT NULL, `subjectName` TEXT, `subjectIcon` TEXT, `commentsCount` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, PRIMARY KEY(`id`))")
+                    db.execSQL("INSERT INTO `cached_issues` (`id`, `groupId`, `title`, `status`, `authorName`, `commentsCount`, `createdAt`, `syncStatus`) VALUES ('legacy_issue_1', 'class_10_A', 'Legacy issue', 'OPEN', 'Student', 1, 1600000000, 'SYNCED')")
                     db.execSQL("CREATE TABLE `cached_issue_comments` (`id` TEXT NOT NULL, `issueId` TEXT NOT NULL, `userId` TEXT NOT NULL, `authorName` TEXT NOT NULL, `comment` TEXT NOT NULL, `isBestAnswer` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `syncStatus` TEXT NOT NULL, PRIMARY KEY(`id`))")
+                    db.execSQL("INSERT INTO cached_issue_comments VALUES ('legacy_comment_1', 'legacy_issue_1', 'user_1', 'معلم', 'إجابة محفوظة', 0, 1600000000, 'SYNCED')")
                     db.execSQL("CREATE TABLE `cached_books` (`id` TEXT NOT NULL, `gradeId` INTEGER NOT NULL, `subjectId` TEXT NOT NULL, `title` TEXT NOT NULL, `edition` TEXT, `fileSizeMb` REAL NOT NULL, `fileUrl` TEXT NOT NULL, `thumbnailUrl` TEXT, `subjectName` TEXT NOT NULL, `subjectIcon` TEXT NOT NULL, PRIMARY KEY(`id`))")
                     db.execSQL("CREATE TABLE `cached_chat_messages` (`id` TEXT NOT NULL, `groupId` TEXT NOT NULL, `senderId` TEXT NOT NULL, `senderName` TEXT NOT NULL, `senderGradeSection` TEXT NOT NULL, `text` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, `status` TEXT NOT NULL, PRIMARY KEY(`id`))")
                     db.execSQL("CREATE TABLE `book_reading_state` (`bookId` TEXT NOT NULL, `lastPage` INTEGER NOT NULL, `zoom` REAL NOT NULL, `theme` TEXT NOT NULL, `totalStudySeconds` INTEGER NOT NULL, `uniquePagesCount` INTEGER NOT NULL, `lastReadAt` INTEGER NOT NULL, PRIMARY KEY(`bookId`))")
@@ -71,7 +78,7 @@ class DatabaseMigrationTest {
         cursorOld.close()
         rawDb.close()
 
-        // 2. Open via Room at version 12 with universal migrations
+        // 2. Open via Room at the current schema with preserving migrations
         val roomDb = Room.databaseBuilder(context, TanweerDatabase::class.java, dbName)
             .addMigrations(
                 TanweerDatabase.MIGRATION_PRESERVE_ALL,
@@ -79,7 +86,24 @@ class DatabaseMigrationTest {
                 TanweerDatabase.MIGRATION_10_11,
                 TanweerDatabase.MIGRATION_10_12,
                 TanweerDatabase.MIGRATION_11_12,
-                TanweerDatabase.MIGRATION_12_13
+                TanweerDatabase.MIGRATION_12_13,
+                TanweerDatabase.MIGRATION_13_14,
+                TanweerDatabase.MIGRATION_14_15,
+                TanweerDatabase.MIGRATION_15_16,
+                TanweerDatabase.MIGRATION_16_17,
+                TanweerDatabase.MIGRATION_17_18,
+                TanweerDatabase.MIGRATION_18_19,
+                TanweerDatabase.MIGRATION_19_20,
+                TanweerDatabase.MIGRATION_20_21,
+                TanweerDatabase.MIGRATION_21_22,
+                TanweerDatabase.MIGRATION_22_23,
+                TanweerDatabase.MIGRATION_23_24,
+                TanweerDatabase.MIGRATION_24_25,
+                TanweerDatabase.MIGRATION_25_26,
+                TanweerDatabase.MIGRATION_26_27,
+                TanweerDatabase.MIGRATION_27_28,
+                TanweerDatabase.MIGRATION_28_29,
+                TanweerDatabase.MIGRATION_29_30
             )
             .build()
 
@@ -87,6 +111,34 @@ class DatabaseMigrationTest {
         val outboxDao = roomDb.outboxDao()
         val dailyPlanDao = roomDb.dailyPlanDao()
         val examDao = roomDb.examDao()
+        val legacyEventCursor = roomDb.openHelper.readableDatabase.query(
+            "SELECT title, createdBy, syncStatus FROM cached_events WHERE id = 'legacy_event_1'"
+        )
+        assertTrue(legacyEventCursor.moveToFirst())
+        assertEquals("فعالية قديمة محفوظة", legacyEventCursor.getString(0))
+        assertEquals("", legacyEventCursor.getString(1))
+        assertEquals("SYNCED", legacyEventCursor.getString(2))
+        legacyEventCursor.close()
+
+        // The new official flag must default to false while preserving pre-existing homework.
+        val legacyHomeworkCursor = roomDb.openHelper.readableDatabase.query(
+            "SELECT title, isOfficial, createdBy FROM cached_homeworks WHERE id = 'legacy_hw_1'"
+        )
+        assertTrue(legacyHomeworkCursor.moveToFirst())
+        assertEquals("واجب محفوظ قبل التحديث", legacyHomeworkCursor.getString(0))
+        assertEquals(0, legacyHomeworkCursor.getInt(1))
+        assertEquals("", legacyHomeworkCursor.getString(2))
+        legacyHomeworkCursor.close()
+
+        val legacyExamCursor = roomDb.openHelper.readableDatabase.query(
+            "SELECT title, isOfficial, examType, createdBy FROM cached_exams WHERE id = 'legacy_exam_1'"
+        )
+        assertTrue(legacyExamCursor.moveToFirst())
+        assertEquals("اختبار محفوظ قبل التحديث", legacyExamCursor.getString(0))
+        assertEquals(0, legacyExamCursor.getInt(1))
+        assertEquals("QUIZ", legacyExamCursor.getString(2))
+        assertEquals("", legacyExamCursor.getString(3))
+        legacyExamCursor.close()
 
         // 3. Verify that legacy outbox data was non-destructively migrated to OutboxEntity schema
         val pendingItems = outboxDao.getPendingItemsSync()
@@ -100,6 +152,115 @@ class DatabaseMigrationTest {
         assertEquals("Network timeout", migratedItem.error)
         assertEquals("CREATE", migratedItem.operation)
 
+        val migratedIssueOwnerCursor = roomDb.openHelper.readableDatabase.query(
+            "SELECT createdByUserId FROM cached_issues WHERE id = 'legacy_issue_1'"
+        )
+        assertTrue(migratedIssueOwnerCursor.moveToFirst())
+        assertEquals("", migratedIssueOwnerCursor.getString(0))
+        migratedIssueOwnerCursor.close()
+
+        val migratedIssueComment = roomDb.issueDao().getCommentById("legacy_comment_1")
+        assertNotNull(migratedIssueComment)
+        assertFalse(migratedIssueComment!!.isTeacherAnswer)
+
+        val privateConversationColumns = roomDb.openHelper.readableDatabase.query(
+            "PRAGMA table_info(cached_private_conversations)"
+        )
+        val privateConversationColumnNames = mutableSetOf<String>()
+        while (privateConversationColumns.moveToNext()) {
+            privateConversationColumnNames.add(privateConversationColumns.getString(1))
+        }
+        privateConversationColumns.close()
+        assertTrue(privateConversationColumnNames.containsAll(setOf("accountId", "id", "peerUserId", "unreadCount")))
+
+        val privateMessageColumns = roomDb.openHelper.readableDatabase.query(
+            "PRAGMA table_info(cached_private_messages)"
+        )
+        val privateMessageColumnNames = mutableSetOf<String>()
+        while (privateMessageColumns.moveToNext()) {
+            privateMessageColumnNames.add(privateMessageColumns.getString(1))
+        }
+        val pinnedAtColumn = roomDb.openHelper.readableDatabase.query(
+            "PRAGMA table_info(cached_chat_messages)"
+        )
+        val chatMessageColumnNames = mutableSetOf<String>()
+        while (pinnedAtColumn.moveToNext()) {
+            chatMessageColumnNames.add(pinnedAtColumn.getString(1))
+        }
+        pinnedAtColumn.close()
+        assertTrue(chatMessageColumnNames.contains("pinnedAt"))
+        privateMessageColumns.close()
+        assertTrue(privateMessageColumnNames.containsAll(setOf("accountId", "id", "conversationId", "clientNonce", "status")))
+
+        val cachedChatColumns = roomDb.openHelper.readableDatabase.query(
+            "PRAGMA table_info(cached_chat_messages)"
+        )
+        val cachedChatColumnNames = mutableSetOf<String>()
+        while (cachedChatColumns.moveToNext()) cachedChatColumnNames.add(cachedChatColumns.getString(1))
+        cachedChatColumns.close()
+        assertTrue(cachedChatColumnNames.containsAll(setOf(
+            "attachmentId", "attachmentFileName", "attachmentMimeType", "attachmentFileSize",
+            "topicId", "attachmentDurationMs"
+        )))
+
+        val topicTable = roomDb.openHelper.readableDatabase.query(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'cached_group_chat_topics'"
+        )
+        assertTrue(topicTable.moveToFirst())
+        topicTable.close()
+
+        val topicDao = roomDb.groupChatTopicDao()
+        topicDao.upsertTopic(
+            GroupChatTopicEntity(
+                id = "migrated-topic", groupId = "group-a", rootMessageId = "root-a",
+                title = "Legacy migration topic", createdBy = "member-a",
+                createdAt = 100L, lastActivityAt = 100L
+            )
+        )
+        topicDao.recordTopicMessage("group-a", "migrated-topic", 200L)
+        val migratedTopic = topicDao.getTopic("group-a", "migrated-topic")
+        assertNotNull(migratedTopic)
+        assertEquals(200L, migratedTopic?.lastActivityAt)
+        assertEquals(1, migratedTopic?.messageCount)
+        topicDao.markTopicClosed("group-a", "migrated-topic", 300L)
+        assertEquals(300L, topicDao.getTopic("group-a", "migrated-topic")?.closedAt)
+
+        val topicMessage = ChatMessageEntity(
+            id = "topic-ws-message", groupId = "group-a", senderId = "member-b",
+            senderName = "Member B", senderGradeSection = "10-A", text = "A topic reply",
+            timestamp = 250L, topicId = "migrated-topic"
+        )
+        assertNotEquals(-1L, roomDb.chatDao().insertMessageIfAbsent(topicMessage))
+        assertEquals(-1L, roomDb.chatDao().insertMessageIfAbsent(topicMessage))
+        assertEquals(1, roomDb.chatDao().getTopicMessages("group-a", "migrated-topic").first().size)
+
+        val groupAttachmentDao = roomDb.groupChatAttachmentDao()
+        val phase6BytesA = byteArrayOf(0x01, 0x02, 0x03)
+        val phase6BytesB = byteArrayOf(0x07, 0x08, 0x09)
+        groupAttachmentDao.upsertPendingAttachment(
+            CachedGroupAttachmentOutboxEntity(
+                accountId = "account-a", clientNonce = "migration-nonce-a",
+                groupId = "group-a", fileName = "first.pdf", mimeType = "application/pdf",
+                bytes = phase6BytesA, createdAt = 100L, status = "FAILED"
+            )
+        )
+        groupAttachmentDao.upsertPendingAttachment(
+            CachedGroupAttachmentOutboxEntity(
+                accountId = "account-b", clientNonce = "migration-nonce-a",
+                groupId = "group-a", fileName = "second.pdf", mimeType = "application/pdf",
+                bytes = phase6BytesB, createdAt = 101L, status = "PENDING", durationMs = 45_000L
+            )
+        )
+        val migratedPendingA = groupAttachmentDao.getPendingAttachments("account-a", "group-a").single()
+        val migratedPendingB = groupAttachmentDao.getPendingAttachments("account-b", "group-a").single()
+        assertTrue(migratedPendingA.bytes.contentEquals(phase6BytesA))
+        assertTrue(migratedPendingB.bytes.contentEquals(phase6BytesB))
+        assertEquals(45_000L, migratedPendingB.durationMs)
+        assertTrue(groupAttachmentDao.getPendingAttachments("account-c", "group-a").isEmpty())
+        groupAttachmentDao.updatePendingAttachmentStatus("account-a", "migration-nonce-a", "UPLOADING")
+        groupAttachmentDao.deletePendingAttachment("account-a", "migration-nonce-a")
+        assertTrue(groupAttachmentDao.getPendingAttachments("account-a", "group-a").isEmpty())
+        assertEquals("PENDING", groupAttachmentDao.getPendingAttachments("account-b", "group-a").single().status)
         // 4. Verify that legacy daily_plans data was migrated to cached_daily_plan
         val planItems = dailyPlanDao.getPlanForDateSync("user_1", "2026-10-19")
         assertEquals(1, planItems.size)

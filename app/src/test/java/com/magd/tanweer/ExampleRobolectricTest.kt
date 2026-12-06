@@ -16,6 +16,8 @@ class ExampleRobolectricTest {
   fun `read string from context`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val appName = context.getString(R.string.app_name)
-    assertEquals("تنوير", appName)
+    val isEnglish = context.resources.configuration.locales[0].language == "en"
+    val expectedAppName = if (isEnglish) "Tanweer" else "\u062a\u0646\u0648\u064a\u0631"
+    assertEquals(expectedAppName, appName)
   }
 }

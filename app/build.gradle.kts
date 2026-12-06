@@ -1,12 +1,40 @@
+import java.util.Properties
 plugins {
   alias(libs.plugins.android.application)
+  alias(libs.plugins.kotlin.android)
+  alias(libs.plugins.kotlin.kapt)
   alias(libs.plugins.kotlin.compose)
-  alias(libs.plugins.google.devtools.ksp)
+  alias(libs.plugins.moshix)
+}
+
+// Optional public-facing About details are supplied locally or by CI; never commit personal contacts.
+val tanweerAboutProperties = Properties().apply {
+    val localConfig = rootProject.file("local.properties")
+    if (localConfig.isFile) localConfig.inputStream().use { input -> this.load(input) }
+}
+fun tanweerAboutValue(environmentKey: String, propertyKey: String): String =
+    System.getenv(environmentKey)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: tanweerAboutProperties.getProperty(propertyKey)?.trim().orEmpty()
+fun tanweerBuildConfigString(value: String): String =
+    "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+
+moshi {
+  applyMoshiDependency.set(false)
+}
+
+kotlin {
+  compilerOptions {
+    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
+  }
+}
+
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KaptGenerateStubs>().configureEach {
+  compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
 }
 
 android {
   namespace = "com.magd.tanweer"
-  compileSdk { version = release(36) { minorApiLevel = 1 } }
+  compileSdk = 36
 
   defaultConfig {
     applicationId = "com.magd.tanweer"
@@ -14,6 +42,13 @@ android {
     targetSdk = 36
     versionCode = 120
     versionName = "1.2.0"
+    buildConfigField("String", "ABOUT_DEVELOPER_NAME", tanweerBuildConfigString(tanweerAboutValue("TANWEER_ABOUT_DEVELOPER_NAME", "tanweer.about.developerName")))
+    buildConfigField("String", "ABOUT_SUPPORT_EMAIL", tanweerBuildConfigString(tanweerAboutValue("TANWEER_ABOUT_SUPPORT_EMAIL", "tanweer.about.supportEmail")))
+    buildConfigField("String", "ABOUT_SUPPORT_PHONE", tanweerBuildConfigString(tanweerAboutValue("TANWEER_ABOUT_SUPPORT_PHONE", "tanweer.about.supportPhone")))
+
+    // Every build targets the single canonical API. Simulations remain a separate static service.
+    buildConfigField("String", "API_BASE_URL", "\"https://tanweer.magd.workers.dev/\"")
+    buildConfigField("String", "SIMULATIONS_BASE_URL", "\"https://tanweer-simulations.magd.workers.dev/\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -33,12 +68,6 @@ android {
         keyPassword = System.getenv("KEY_PASSWORD")
     }
 
-    create("debugConfig") {
-        storeFile = file("${rootDir}/debug.keystore")
-        storePassword = "android"
-        keyAlias = "androiddebugkey"
-        keyPassword = "android"
-    }
   }
 
   buildTypes {
@@ -48,17 +77,30 @@ android {
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
     }
-    debug { signingConfig = signingConfigs.getByName("debugConfig") }
+    // Use the Android Gradle Plugin's generated default debug keystore.
+    // Do not depend on a private/untracked keystore file in the repository.
+    debug {}
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
   }
+
   buildFeatures {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        // Robolectric downloads android-all directly via HttpURLConnection,
+        // so point it at Maven Central's canonical endpoint instead of repo1.
+        it.systemProperty("robolectric.dependency.repo.id", "mavenCentral")
+        it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -104,6 +146,5 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
   implementation("com.tom-roush:pdfbox-android:2.0.27.0")
-  "ksp"(libs.androidx.room.compiler)
-  "ksp"(libs.moshi.kotlin.codegen)
+  kapt(libs.androidx.room.compiler)
 }
