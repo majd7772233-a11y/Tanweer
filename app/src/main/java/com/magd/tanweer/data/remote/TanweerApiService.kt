@@ -1140,7 +1140,7 @@ object NetworkModule {
         get() = BASE_URL
 
     /**
-     * Resolves a server-returned relative URL against the selected build flavor.
+     * Resolves a server-returned relative URL against the app single canonical API base URL.
      * Absolute HTTP(S) URLs (for example, external media hosts) remain untouched.
      */
     fun resolveApiUrl(url: String): String {

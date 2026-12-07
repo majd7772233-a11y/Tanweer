@@ -45,6 +45,17 @@ function createInMemoryRegisterEnv() {
       return null;
     },
     async run() {
+      if (sql.includes('DELETE FROM auth_idempotency_keys') && sql.includes('WHERE expires_at <=')) {
+        const now = Number(params[0]);
+        let changes = 0;
+        for (const [k, row] of idempotency.entries()) {
+          if (row.expires_at <= now) {
+            idempotency.delete(k);
+            changes += 1;
+          }
+        }
+        return { success: true, meta: { changes } };
+      }
       if (sql.includes('DELETE FROM auth_idempotency_keys') && sql.includes('expires_at <=')) {
         const key = `${params[0]}::${params[1]}`;
         const now = Number(params[2]);
@@ -58,7 +69,8 @@ function createInMemoryRegisterEnv() {
       if (sql.includes('DELETE FROM auth_idempotency_keys') && sql.includes("status = 'PROCESSING'")) {
         const key = `${params[0]}::${params[1]}`;
         const row = idempotency.get(key);
-        if (row && row.status === 'PROCESSING') {
+        const matchesUpdated = params.length < 3 || row?.updated_at === Number(params[2]);
+        if (row && row.status === 'PROCESSING' && matchesUpdated) {
           idempotency.delete(key);
           return { success: true, meta: { changes: 1 } };
         }
@@ -83,7 +95,7 @@ function createInMemoryRegisterEnv() {
         return { success: true, meta: { changes: 1 } };
       }
       if (sql.includes('UPDATE auth_idempotency_keys') && sql.includes("status = 'COMPLETED'")) {
-        const key = `${params[2]}::${params[3]}`;
+        const key = `${params[3]}::${params[4]}`;
         const row = idempotency.get(key);
         if (!row || row.status !== 'PROCESSING') {
           return { success: true, meta: { changes: 0 } };
@@ -92,6 +104,17 @@ function createInMemoryRegisterEnv() {
         row.response_status = 200;
         row.encrypted_response_payload = String(params[0]);
         row.updated_at = Number(params[1]);
+        row.expires_at = Number(params[2]);
+        return { success: true, meta: { changes: 1 } };
+      }
+      if (sql.includes('UPDATE auth_idempotency_keys') && sql.includes('SET updated_at = ?, expires_at = ?')) {
+        const key = `${params[2]}::${params[3]}`;
+        const row = idempotency.get(key);
+        if (!row || row.status !== 'PROCESSING' || row.updated_at !== Number(params[4]) || row.request_hash !== String(params[5])) {
+          return { success: true, meta: { changes: 0 } };
+        }
+        row.updated_at = Number(params[0]);
+        row.expires_at = Number(params[1]);
         return { success: true, meta: { changes: 1 } };
       }
       if (sql.includes('INSERT INTO users')) {

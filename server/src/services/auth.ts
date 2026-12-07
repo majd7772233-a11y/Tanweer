@@ -10,15 +10,53 @@ import { buildRecoveryCodeRotationStatements } from './notifications';
 
 const REGISTER_IDEMPOTENCY_ROUTE = 'POST /api/v1/auth/register';
 const IDEMPOTENCY_KEY_TTL_MS = 24 * 60 * 60 * 1000;
+const IDEMPOTENCY_PROCESSING_LEASE_MS = 45 * 1000;
 
-async function releaseProcessingIdempotencyKey(env: Env, idempotencyKey: string): Promise<void> {
+interface IdempotencyLookupRow {
+  request_hash: string;
+  status: string;
+  response_status: number | null;
+  encrypted_response_payload: string | null;
+  updated_at: number;
+  expires_at: number;
+}
+
+async function releaseProcessingIdempotencyKey(
+  env: Env,
+  idempotencyKey: string,
+  expectedUpdatedAt?: number
+): Promise<void> {
   if (!idempotencyKey) return;
   try {
-    await env.DB.prepare(
-      `DELETE FROM auth_idempotency_keys WHERE route = ? AND idempotency_key = ? AND status = 'PROCESSING'`
-    ).bind(REGISTER_IDEMPOTENCY_ROUTE, idempotencyKey).run();
+    if (typeof expectedUpdatedAt === 'number') {
+      await env.DB.prepare(
+        `DELETE FROM auth_idempotency_keys WHERE route = ? AND idempotency_key = ? AND status = 'PROCESSING' AND updated_at = ?`
+      ).bind(REGISTER_IDEMPOTENCY_ROUTE, idempotencyKey, expectedUpdatedAt).run();
+    } else {
+      await env.DB.prepare(
+        `DELETE FROM auth_idempotency_keys WHERE route = ? AND idempotency_key = ? AND status = 'PROCESSING'`
+      ).bind(REGISTER_IDEMPOTENCY_ROUTE, idempotencyKey).run();
+    }
   } catch (cleanupError) {
     console.error('Failed to release processing idempotency key:', cleanupError);
+  }
+}
+
+async function replayCompletedIdempotencyRecord(
+  record: IdempotencyLookupRow,
+  pepper: string
+): Promise<Response> {
+  try {
+    const decrypted = await decryptSensitivePayload(record.encrypted_response_payload!, pepper);
+    const replayedBody = JSON.parse(decrypted);
+    return jsonResponse(replayedBody, record.response_status || 200);
+  } catch (replayError) {
+    console.error('Failed to decrypt idempotent registration response:', replayError);
+    return errorResponse(
+      'AUTHENTICATION_UNAVAILABLE',
+      'تعذر استعادة نتيجة التسجيل السابقة بأمان. حاول تسجيل الدخول برقم الهاتف أو أعد المحاولة لاحقاً.',
+      503
+    );
   }
 }
 
@@ -107,10 +145,12 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
 
   const now = Date.now();
   let idempotencyReserved = false;
+  let activeLeaseUpdatedAt = now;
+  let requestFingerprint = '';
 
   if (rawIdempotencyKey) {
     const passwordFingerprint = await hashString(body.password, pepper);
-    const requestFingerprint = await hashString(
+    requestFingerprint = await hashString(
       JSON.stringify({
         phone: normalizedPhone,
         fullName: normalizedFullName,
@@ -122,11 +162,12 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
       pepper
     );
 
+    // Purge expired idempotency rows (both abandoned expired leases and expired 24h replay records).
     await env.DB.prepare(
-      `DELETE FROM auth_idempotency_keys WHERE route = ? AND idempotency_key = ? AND expires_at <= ?`
-    ).bind(REGISTER_IDEMPOTENCY_ROUTE, rawIdempotencyKey, now).run();
+      `DELETE FROM auth_idempotency_keys WHERE expires_at <= ?`
+    ).bind(now).run();
 
-    const reserveRes = await env.DB.prepare(
+    const reserveLease = async () => env.DB.prepare(
       `INSERT OR IGNORE INTO auth_idempotency_keys
        (route, idempotency_key, request_hash, status, created_at, updated_at, expires_at)
        VALUES (?, ?, ?, 'PROCESSING', ?, ?, ?)`
@@ -136,67 +177,99 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
       requestFingerprint,
       now,
       now,
-      now + IDEMPOTENCY_KEY_TTL_MS
+      now + IDEMPOTENCY_PROCESSING_LEASE_MS
     ).run();
 
-    if (reserveRes.meta?.changes !== 1) {
-      const existingRecord = await env.DB.prepare(
-        `SELECT request_hash, status, response_status, encrypted_response_payload
-         FROM auth_idempotency_keys
-         WHERE route = ? AND idempotency_key = ?`
-      ).bind(REGISTER_IDEMPOTENCY_ROUTE, rawIdempotencyKey).first<{
-        request_hash: string;
-        status: string;
-        response_status: number | null;
-        encrypted_response_payload: string | null;
-      }>();
+    const loadRecord = async () => env.DB.prepare(
+      `SELECT request_hash, status, response_status, encrypted_response_payload, updated_at, expires_at
+       FROM auth_idempotency_keys
+       WHERE route = ? AND idempotency_key = ?`
+    ).bind(REGISTER_IDEMPOTENCY_ROUTE, rawIdempotencyKey).first<IdempotencyLookupRow>();
 
-      if (!existingRecord || existingRecord.status === 'PROCESSING') {
-        if (existingRecord && existingRecord.request_hash !== requestFingerprint) {
+    let reserveRes = await reserveLease();
+    if (reserveRes.meta?.changes !== 1) {
+      let existingRecord = await loadRecord();
+      if (!existingRecord) {
+        reserveRes = await reserveLease();
+        if (reserveRes.meta?.changes !== 1) {
+          existingRecord = await loadRecord();
+        }
+      }
+
+      if (reserveRes.meta?.changes !== 1) {
+        if (!existingRecord) {
+          return errorResponse(
+            'REGISTRATION_IN_PROGRESS',
+            'طلب إنشاء الحساب قيد المعالجة حالياً. يرجى الانتظار قليلاً ثم إعادة المحاولة.',
+            409
+          );
+        }
+
+        if (existingRecord.request_hash !== requestFingerprint) {
           return errorResponse(
             'IDEMPOTENCY_KEY_CONFLICT',
             'تم استخدام مفتاح عدم التكرار نفسه مع بيانات تسجيل مختلفة.',
             409
           );
         }
-        return errorResponse(
-          'REGISTRATION_IN_PROGRESS',
-          'طلب إنشاء الحساب قيد المعالجة حالياً. يرجى الانتظار قليلاً ثم إعادة المحاولة.',
-          409
-        );
-      }
 
-      if (existingRecord.request_hash !== requestFingerprint) {
-        return errorResponse(
-          'IDEMPOTENCY_KEY_CONFLICT',
-          'تم استخدام مفتاح عدم التكرار نفسه مع بيانات تسجيل مختلفة.',
-          409
-        );
-      }
+        if (existingRecord.status === 'COMPLETED' && existingRecord.encrypted_response_payload) {
+          return replayCompletedIdempotencyRecord(existingRecord, pepper);
+        }
 
-      if (existingRecord.status === 'COMPLETED' && existingRecord.encrypted_response_payload) {
-        try {
-          const decrypted = await decryptSensitivePayload(existingRecord.encrypted_response_payload, pepper);
-          const replayedBody = JSON.parse(decrypted);
-          return jsonResponse(replayedBody, existingRecord.response_status || 200);
-        } catch (replayError) {
-          console.error('Failed to decrypt idempotent registration response:', replayError);
+        if (existingRecord.status === 'PROCESSING') {
+          const isLeaseExpired =
+            existingRecord.expires_at <= now ||
+            (now - existingRecord.updated_at) >= IDEMPOTENCY_PROCESSING_LEASE_MS;
+
+          if (!isLeaseExpired) {
+            return errorResponse(
+              'REGISTRATION_IN_PROGRESS',
+              'طلب إنشاء الحساب قيد المعالجة حالياً. يرجى الانتظار قليلاً ثم إعادة المحاولة.',
+              409
+            );
+          }
+
+          // Atomic compare-and-swap lease recovery for a crashed Worker record only.
+          const takeoverRes = await env.DB.prepare(
+            `UPDATE auth_idempotency_keys
+             SET updated_at = ?, expires_at = ?
+             WHERE route = ? AND idempotency_key = ? AND status = 'PROCESSING' AND updated_at = ? AND request_hash = ?`
+          ).bind(
+            now,
+            now + IDEMPOTENCY_PROCESSING_LEASE_MS,
+            REGISTER_IDEMPOTENCY_ROUTE,
+            rawIdempotencyKey,
+            existingRecord.updated_at,
+            requestFingerprint
+          ).run();
+
+          if (takeoverRes.meta?.changes !== 1) {
+            const latestAfterRace = await loadRecord();
+            if (latestAfterRace?.status === 'COMPLETED' &&
+                latestAfterRace.request_hash === requestFingerprint &&
+                latestAfterRace.encrypted_response_payload) {
+              return replayCompletedIdempotencyRecord(latestAfterRace, pepper);
+            }
+            return errorResponse(
+              'REGISTRATION_IN_PROGRESS',
+              'طلب إنشاء الحساب قيد المعالجة حالياً. يرجى الانتظار قليلاً ثم إعادة المحاولة.',
+              409
+            );
+          }
+          activeLeaseUpdatedAt = now;
+        } else {
           return errorResponse(
-            'AUTHENTICATION_UNAVAILABLE',
-            'تعذر استعادة نتيجة التسجيل السابقة بأمان. حاول تسجيل الدخول برقم الهاتف أو أعد المحاولة لاحقاً.',
-            503
+            'REGISTRATION_IN_PROGRESS',
+            'طلب إنشاء الحساب قيد المعالجة حالياً. يرجى الانتظار قليلاً ثم إعادة المحاولة.',
+            409
           );
         }
       }
-
-      return errorResponse(
-        'REGISTRATION_IN_PROGRESS',
-        'طلب إنشاء الحساب قيد المعالجة حالياً. يرجى الانتظار قليلاً ثم إعادة المحاولة.',
-        409
-      );
     }
 
     idempotencyReserved = true;
+    activeLeaseUpdatedAt = now;
   }
 
   try {
@@ -205,7 +278,9 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
     ).bind(normalizedPhone).first<{ id: string; password_hash: string; grade_id: number; section_id: string; status?: string }>();
 
     if (existingUser) {
-      if (idempotencyReserved) await releaseProcessingIdempotencyKey(env, rawIdempotencyKey);
+      if (idempotencyReserved) {
+        await releaseProcessingIdempotencyKey(env, rawIdempotencyKey, activeLeaseUpdatedAt);
+      }
       if (existingUser.status === 'DISABLED') return errorResponse('ACCOUNT_DISABLED', 'هذا الحساب موقوف من قِبل إدارة المنظومة، يرجى التواصل مع الإدارة', 403);
       // Registration is creation-only. Missing/expired sessions are normal after logout.
       const storedClassGroupId = `class_${existingUser.grade_id}_${existingUser.section_id.toUpperCase()}`;
@@ -222,7 +297,9 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
     // Fail early for incomplete-registration repair when this account already uses
     // all three other device slots. The final insert also checks the limit atomically.
     if (await isDeviceLimitReached(env, userId, deviceIdentity.deviceId, now)) {
-      if (idempotencyReserved) await releaseProcessingIdempotencyKey(env, rawIdempotencyKey);
+      if (idempotencyReserved) {
+        await releaseProcessingIdempotencyKey(env, rawIdempotencyKey, activeLeaseUpdatedAt);
+      }
       return errorResponse(
         'DEVICE_LIMIT_REACHED',
         'وصلت إلى الحد الأقصى وهو 3 أجهزة نشطة للحساب. أزل جهازاً قديماً من الإعدادات ثم أعد المحاولة.',
@@ -315,13 +392,20 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
     batchStatements.push(...deviceSessionStatements);
 
     if (idempotencyReserved) {
+      const completedAt = Date.now();
       const encryptedResponsePayload = await encryptSensitivePayload(JSON.stringify(responseBody), pepper);
       batchStatements.push(
         env.DB.prepare(
           `UPDATE auth_idempotency_keys
-           SET status = 'COMPLETED', response_status = 200, encrypted_response_payload = ?, updated_at = ?
+           SET status = 'COMPLETED', response_status = 200, encrypted_response_payload = ?, updated_at = ?, expires_at = ?
            WHERE route = ? AND idempotency_key = ? AND status = 'PROCESSING'`
-        ).bind(encryptedResponsePayload, now, REGISTER_IDEMPOTENCY_ROUTE, rawIdempotencyKey)
+        ).bind(
+          encryptedResponsePayload,
+          completedAt,
+          completedAt + IDEMPOTENCY_KEY_TTL_MS,
+          REGISTER_IDEMPOTENCY_ROUTE,
+          rawIdempotencyKey
+        )
       );
     }
 
@@ -335,7 +419,9 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
     }
 
     if (registrationResults[sessionInsertResultIndex]?.meta?.changes !== 1) {
-      if (idempotencyReserved) await releaseProcessingIdempotencyKey(env, rawIdempotencyKey);
+      if (idempotencyReserved) {
+        await releaseProcessingIdempotencyKey(env, rawIdempotencyKey, activeLeaseUpdatedAt);
+      }
       return errorResponse(
         'DEVICE_LIMIT_REACHED',
         'وصلت إلى الحد الأقصى وهو 3 أجهزة نشطة للحساب. أزل جهازاً قديماً من أحد أجهزتك ثم أعد المحاولة.',
@@ -345,9 +431,23 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
 
     return jsonResponse(responseBody);
   } catch (error: any) {
-    if (idempotencyReserved) await releaseProcessingIdempotencyKey(env, rawIdempotencyKey);
+    if (idempotencyReserved) {
+      await releaseProcessingIdempotencyKey(env, rawIdempotencyKey, activeLeaseUpdatedAt);
+    }
     const msg = String(error?.message || '');
     if (msg.includes('UNIQUE constraint failed') && msg.includes('phone_number')) {
+      if (rawIdempotencyKey && requestFingerprint) {
+        const completedAfterRace = await env.DB.prepare(
+          `SELECT request_hash, status, response_status, encrypted_response_payload, updated_at, expires_at
+           FROM auth_idempotency_keys
+           WHERE route = ? AND idempotency_key = ?`
+        ).bind(REGISTER_IDEMPOTENCY_ROUTE, rawIdempotencyKey).first<IdempotencyLookupRow>();
+        if (completedAfterRace?.status === 'COMPLETED' &&
+            completedAfterRace.request_hash === requestFingerprint &&
+            completedAfterRace.encrypted_response_payload) {
+          return replayCompletedIdempotencyRecord(completedAfterRace, pepper);
+        }
+      }
       return errorResponse('PHONE_EXISTS', 'رقم الهاتف مسجل مسبقًا. سجّل الدخول أو استخدم رمز الاسترداد؛ لا يمكن تغيير الصف أو إعادة تنشيط عضوية عبر التسجيل.', 409);
     }
     throw error;

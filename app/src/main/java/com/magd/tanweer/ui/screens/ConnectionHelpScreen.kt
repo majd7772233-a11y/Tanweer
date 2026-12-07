@@ -61,6 +61,7 @@ fun ConnectionHelpScreen(
     val report by viewModel.latestDiagnosticReport.collectAsStateWithLifecycle()
     val isRunning by viewModel.isRunningDiagnostic.collectAsStateWithLifecycle()
     val recoveryReadyNotice by viewModel.recoveryReadyNotice.collectAsStateWithLifecycle()
+    val canRetryOperation by viewModel.canRetryConnectionOperation.collectAsStateWithLifecycle()
 
     Box(
         modifier = modifier
@@ -89,11 +90,13 @@ fun ConnectionHelpScreen(
                     onRunCheck = {
                         viewModel.runConnectionDiagnosis(
                             operationName = "connection_help_manual",
-                            includeRetryOperationAction = false
+                            includeRetryOperationAction = canRetryOperation
                         )
                     },
-                    onRetryOperation = {
-                        viewModel.navigateBack()
+                    onRetryOperation = if (canRetryOperation) {
+                        { viewModel.retryConnectionOperation() }
+                    } else {
+                        null
                     },
                     onDismissRecoveryNotice = { viewModel.dismissRecoveryReadyNotice() }
                 )
@@ -106,7 +109,7 @@ fun ConnectionHelpScreen(
 fun ConnectionHelpOverlay(
     viewModel: TanweerViewModel,
     retrySafeNoticeRes: Int?,
-    onRetryAuthOperation: () -> Unit,
+    onRetryAuthOperation: (() -> Unit)?,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -202,12 +205,14 @@ fun ConnectionHelpOverlay(
                     onRunCheck = {
                         viewModel.runConnectionDiagnosis(
                             operationName = "auth_connection_help_retest",
-                            includeRetryOperationAction = true
+                            includeRetryOperationAction = onRetryAuthOperation != null
                         )
                     },
-                    onRetryOperation = {
-                        onDismiss()
-                        onRetryAuthOperation()
+                    onRetryOperation = onRetryAuthOperation?.let { retry ->
+                        {
+                            onDismiss()
+                            retry()
+                        }
                     },
                     onDismissRecoveryNotice = { viewModel.dismissRecoveryReadyNotice() }
                 )

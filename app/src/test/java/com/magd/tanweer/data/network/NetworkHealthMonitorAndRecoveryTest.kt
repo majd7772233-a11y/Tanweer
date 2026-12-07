@@ -130,4 +130,133 @@ class NetworkHealthMonitorAndRecoveryTest {
         val fallback = NetworkSettingsNavigator.openVpnSettings(context)
         assertTrue(fallback is SettingsNavigationResult.OpenedFallback)
     }
+
+    @Test
+    fun `VPN comparison requires strict chronological causal sequence and rejects non-causal combinations`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var nowMs = 1_000_000L
+        var vpnEnabled = true
+        val monitor = NetworkHealthMonitor(
+            context = context,
+            snapshotOverride = {
+                NetworkEnvironmentSnapshot(
+                    isNetworkAvailable = true,
+                    hasInternetCapability = true,
+                    isValidated = true,
+                    transports = if (vpnEnabled) {
+                        setOf(NetworkTransportType.WIFI, NetworkTransportType.VPN)
+                    } else {
+                        setOf(NetworkTransportType.WIFI)
+                    },
+                    hasVpn = vpnEnabled
+                )
+            },
+            clockMs = { nowMs }
+        )
+
+        // 1. Inverse order: API succeeds with VPN first, then direct path fails later -> NEVER claim VPN helped
+        nowMs += 1_000L
+        monitor.recordPrimaryApiOutcome(succeeded = true, wasNetworkError = false, snapshot = monitor.readCurrentSnapshot())
+        nowMs += 1_000L
+        vpnEnabled = false
+        monitor.recordPrimaryApiOutcome(succeeded = false, wasNetworkError = true, snapshot = monitor.readCurrentSnapshot())
+        assertFalse(monitor.currentVpnComparisonEvidence().vpnHelpedPrimaryApi)
+
+        // 2. Direct failure followed by VPN turning ON, but NO primary API call succeeded on VPN -> false
+        nowMs += 1_000L
+        vpnEnabled = true
+        monitor.readCurrentSnapshot()
+        val onlyToggled = monitor.currentVpnComparisonEvidence()
+        assertTrue(onlyToggled.failedWithoutVpn)
+        assertTrue(onlyToggled.routeChangedToVpn)
+        assertFalse(onlyToggled.succeededWithVpn)
+        assertFalse(onlyToggled.vpnHelpedPrimaryApi)
+
+        // 3. Direct path succeeds later -> clears prior VPN sequence cleanly
+        nowMs += 1_000L
+        vpnEnabled = false
+        monitor.recordPrimaryApiOutcome(succeeded = true, wasNetworkError = false, snapshot = monitor.readCurrentSnapshot())
+        val afterDirectSuccess = monitor.currentVpnComparisonEvidence()
+        assertFalse(afterDirectSuccess.failedWithoutVpn)
+        assertFalse(afterDirectSuccess.vpnHelpedPrimaryApi)
+
+        // 4. Strict causal sequence: direct failure -> VPN activation -> primary API success on VPN -> true
+        nowMs += 1_000L
+        monitor.recordPrimaryApiOutcome(succeeded = false, wasNetworkError = true, snapshot = monitor.readCurrentSnapshot())
+        nowMs += 1_000L
+        vpnEnabled = true
+        monitor.readCurrentSnapshot()
+        nowMs += 1_000L
+        monitor.recordPrimaryApiOutcome(succeeded = true, wasNetworkError = false, snapshot = monitor.readCurrentSnapshot())
+        val causal = monitor.currentVpnComparisonEvidence()
+        assertTrue(causal.failedWithoutVpn)
+        assertTrue(causal.routeChangedToVpn)
+        assertTrue(causal.succeededWithVpn)
+        assertTrue(causal.vpnHelpedPrimaryApi)
+    }
+
+    @Test
+    fun `NetworkRecoveryCenter persists registration Idempotency-Key across process restarts without plaintext secrets and honors 24h TTL`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val monitor = NetworkHealthMonitor(context) {
+            NetworkEnvironmentSnapshot(isNetworkAvailable = true, hasInternetCapability = true, isValidated = true)
+        }
+        var nowMs = 5_000_000L
+        val firstCenter = NetworkRecoveryCenter(
+            context = context,
+            monitor = monitor,
+            diagnosticEngine = NetworkDiagnosticEngine(context, monitor),
+            clockMs = { nowMs }
+        )
+        firstCenter.clearRegisterIdempotencyKey()
+
+        val initialKey = firstCenter.getOrCreateRegisterIdempotencyKey(
+            fullName = "أحمد محمد علي",
+            phoneE164 = "+967777123456",
+            password = "MySecretPassword!99",
+            gradeId = 11,
+            sectionId = "B"
+        )
+        assertTrue(firstCenter.hasActivePendingRegistration())
+
+        // Verify SharedPreferences stores ZERO plaintext passwords or PII
+        val rawPrefs = context.getSharedPreferences("tanweer_network_recovery_prefs", Context.MODE_PRIVATE).all
+        val serializedPrefs = rawPrefs.entries.joinToString("\n") { "${it.key}=${it.value}" }
+        assertFalse(serializedPrefs.contains("MySecretPassword!99"))
+        assertFalse(serializedPrefs.contains("777123456"))
+        assertFalse(serializedPrefs.contains("أحمد"))
+
+        // Simulate app restart with a brand new NetworkRecoveryCenter instance reading disk
+        val restartedCenter = NetworkRecoveryCenter(
+            context = context,
+            monitor = monitor,
+            diagnosticEngine = NetworkDiagnosticEngine(context, monitor),
+            clockMs = { nowMs + 60_000L }
+        )
+        val restoredKey = restartedCenter.getOrCreateRegisterIdempotencyKey(
+            fullName = "  أحمد   محمد علي ",
+            phoneE164 = "+967777123456",
+            password = "MySecretPassword!99",
+            gradeId = 11,
+            sectionId = "b"
+        )
+        assertEquals(initialKey, restoredKey)
+
+        // Advance past 24h TTL: expired key must be purged and regenerated
+        val expiredCenter = NetworkRecoveryCenter(
+            context = context,
+            monitor = monitor,
+            diagnosticEngine = NetworkDiagnosticEngine(context, monitor),
+            clockMs = { nowMs + NetworkRecoveryCenter.PENDING_REGISTER_TTL_MS + 1_000L }
+        )
+        assertFalse(expiredCenter.hasActivePendingRegistration())
+        val freshKeyAfterTtl = expiredCenter.getOrCreateRegisterIdempotencyKey(
+            fullName = "أحمد محمد علي",
+            phoneE164 = "+967777123456",
+            password = "MySecretPassword!99",
+            gradeId = 11,
+            sectionId = "B"
+        )
+        assertNotEquals(initialKey, freshKeyAfterTtl)
+    }
 }

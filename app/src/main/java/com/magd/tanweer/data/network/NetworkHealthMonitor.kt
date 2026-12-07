@@ -29,6 +29,7 @@ data class NetworkChangeEvent(
  */
 class NetworkHealthMonitor(
     context: Context,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val snapshotOverride: (() -> NetworkEnvironmentSnapshot)? = null
 ) {
     private val appContext = context.applicationContext
@@ -43,9 +44,11 @@ class NetworkHealthMonitor(
     @Volatile
     private var lastApiFailureWithoutVpnAt: Long = 0L
     @Volatile
+    private var lastVpnActivatedAfterDirectFailureAt: Long = 0L
+    @Volatile
     private var lastApiFailureWithVpnAt: Long = 0L
     @Volatile
-    private var lastApiSuccessWithVpnAt: Long = 0L
+    private var lastApiSuccessWithVpnAfterTransitionAt: Long = 0L
 
     private val _environmentFlow = MutableStateFlow(readCurrentSnapshotInternal())
     val environmentFlow: StateFlow<NetworkEnvironmentSnapshot> = _environmentFlow.asStateFlow()
@@ -119,10 +122,27 @@ class NetworkHealthMonitor(
         val next = readCurrentSnapshotInternal()
         _environmentFlow.value = next
 
+        val now = clockMs()
         val transportChanged = previous.transports != next.transports
         val vpnToggled = previous.hasVpn != next.hasVpn
         val connectivityReturned = (!previous.isNetworkAvailable && next.isNetworkAvailable) ||
             (!previous.isValidated && next.isValidated)
+
+        if (vpnToggled) {
+            if (!previous.hasVpn && next.hasVpn) {
+                val withinWindow = lastApiFailureWithoutVpnAt > 0L &&
+                    now >= lastApiFailureWithoutVpnAt &&
+                    (now - lastApiFailureWithoutVpnAt) <= VPN_EVIDENCE_WINDOW_MS
+                if (withinWindow) {
+                    lastVpnActivatedAfterDirectFailureAt = now
+                    lastApiSuccessWithVpnAfterTransitionAt = 0L
+                }
+            } else if (lastApiSuccessWithVpnAfterTransitionAt < lastVpnActivatedAfterDirectFailureAt) {
+                // VPN deactivated before an API success on VPN was observed: clear incomplete transition mark.
+                lastVpnActivatedAfterDirectFailureAt = 0L
+                lastApiSuccessWithVpnAfterTransitionAt = 0L
+            }
+        }
 
         if (previous.isNetworkAvailable != next.isNetworkAvailable ||
             previous.isValidated != next.isValidated ||
@@ -159,33 +179,58 @@ class NetworkHealthMonitor(
         wasNetworkError: Boolean,
         snapshot: NetworkEnvironmentSnapshot = _environmentFlow.value
     ) {
-        val now = System.currentTimeMillis()
+        val now = clockMs()
         if (succeeded) {
             if (snapshot.hasVpn) {
-                lastApiSuccessWithVpnAt = now
+                val hasValidPriorSequence =
+                    lastApiFailureWithoutVpnAt > 0L &&
+                        lastVpnActivatedAfterDirectFailureAt >= lastApiFailureWithoutVpnAt &&
+                        (now - lastApiFailureWithoutVpnAt) <= VPN_EVIDENCE_WINDOW_MS &&
+                        now >= lastVpnActivatedAfterDirectFailureAt
+                if (hasValidPriorSequence) {
+                    lastApiSuccessWithVpnAfterTransitionAt = now
+                }
             } else {
-                // Direct path succeeded: clear stale failure clues.
+                // Direct path succeeded: clear any stale direct-failure / VPN comparison clues.
                 lastApiFailureWithoutVpnAt = 0L
+                lastVpnActivatedAfterDirectFailureAt = 0L
+                lastApiSuccessWithVpnAfterTransitionAt = 0L
             }
         } else if (wasNetworkError) {
             if (snapshot.hasVpn) {
                 lastApiFailureWithVpnAt = now
+                lastApiSuccessWithVpnAfterTransitionAt = 0L
             } else {
+                // Fresh direct failure starts a new chronological comparison sequence.
                 lastApiFailureWithoutVpnAt = now
+                lastVpnActivatedAfterDirectFailureAt = 0L
+                lastApiSuccessWithVpnAfterTransitionAt = 0L
             }
         }
     }
 
     fun currentVpnComparisonEvidence(): VpnComparisonEvidence {
-        val windowMs = 15 * 60 * 1000L
-        val now = System.currentTimeMillis()
-        val failedWithout = lastApiFailureWithoutVpnAt > 0L && (now - lastApiFailureWithoutVpnAt) <= windowMs
-        val succeededWith = lastApiSuccessWithVpnAt > 0L && (now - lastApiSuccessWithVpnAt) <= windowMs
-        val failedWith = lastApiFailureWithVpnAt > 0L && (now - lastApiFailureWithVpnAt) <= windowMs
+        val now = clockMs()
+        val failedWithout = lastApiFailureWithoutVpnAt > 0L &&
+            now >= lastApiFailureWithoutVpnAt &&
+            (now - lastApiFailureWithoutVpnAt) <= VPN_EVIDENCE_WINDOW_MS
+        val routeChanged = failedWithout &&
+            lastVpnActivatedAfterDirectFailureAt >= lastApiFailureWithoutVpnAt &&
+            (now - lastVpnActivatedAfterDirectFailureAt) <= VPN_EVIDENCE_WINDOW_MS
+        val succeededWith = routeChanged &&
+            lastApiSuccessWithVpnAfterTransitionAt >= lastVpnActivatedAfterDirectFailureAt &&
+            (now - lastApiSuccessWithVpnAfterTransitionAt) <= VPN_EVIDENCE_WINDOW_MS
+        val failedWith = lastApiFailureWithVpnAt > 0L &&
+            now >= lastApiFailureWithVpnAt &&
+            (now - lastApiFailureWithVpnAt) <= VPN_EVIDENCE_WINDOW_MS
         return VpnComparisonEvidence(
             failedWithoutVpn = failedWithout,
+            routeChangedToVpn = routeChanged,
             succeededWithVpn = succeededWith,
-            failedWithVpn = failedWith
+            failedWithVpn = failedWith,
+            directFailureTimestampMs = if (failedWithout) lastApiFailureWithoutVpnAt else 0L,
+            routeChangedTimestampMs = if (routeChanged) lastVpnActivatedAfterDirectFailureAt else 0L,
+            apiSuccessWithVpnTimestampMs = if (succeededWith) lastApiSuccessWithVpnAfterTransitionAt else 0L
         )
     }
 
@@ -249,7 +294,7 @@ class NetworkHealthMonitor(
             privateDnsServerName = privateDnsServer,
             hasProxy = hasProxy,
             proxySummary = proxySummary,
-            capturedAtMs = System.currentTimeMillis(),
+            capturedAtMs = clockMs(),
             changeGeneration = generationCounter.incrementAndGet()
         )
     }
@@ -266,6 +311,8 @@ class NetworkHealthMonitor(
     }
 
     companion object {
+        private const val VPN_EVIDENCE_WINDOW_MS = 15 * 60 * 1000L
+
         @Volatile
         private var instance: NetworkHealthMonitor? = null
 

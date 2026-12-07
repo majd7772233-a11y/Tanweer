@@ -38,7 +38,7 @@ data class NetworkEnvironmentSnapshot(
             else -> context.getString(R.string.network_transport_other)
         }
         return if (hasVpn && isNetworkAvailable) {
-            "$primary + VPN"
+            context.getString(R.string.network_transport_with_vpn, primary)
         } else {
             primary
         }
@@ -146,10 +146,20 @@ data class DiagnosticAction(
 
 data class VpnComparisonEvidence(
     val failedWithoutVpn: Boolean = false,
+    val routeChangedToVpn: Boolean = false,
     val succeededWithVpn: Boolean = false,
-    val failedWithVpn: Boolean = false
+    val failedWithVpn: Boolean = false,
+    val directFailureTimestampMs: Long = 0L,
+    val routeChangedTimestampMs: Long = 0L,
+    val apiSuccessWithVpnTimestampMs: Long = 0L
 ) {
-    val vpnHelpedPrimaryApi: Boolean get() = failedWithoutVpn && succeededWithVpn
+    val vpnHelpedPrimaryApi: Boolean
+        get() = failedWithoutVpn &&
+            routeChangedToVpn &&
+            succeededWithVpn &&
+            directFailureTimestampMs > 0L &&
+            routeChangedTimestampMs >= directFailureTimestampMs &&
+            apiSuccessWithVpnTimestampMs >= routeChangedTimestampMs
 }
 
 data class ClassifiedError(

@@ -113,7 +113,8 @@ data class AuthUiState(
     val isSubmitting: Boolean = false,
     val errorMessage: String? = null,
     val classifiedError: ClassifiedError? = null,
-    val isConnectionHelpOpen: Boolean = false
+    val isConnectionHelpOpen: Boolean = false,
+    val canRetryLastAttempt: Boolean = false
 )
 
 class TanweerViewModel(application: Application) : AndroidViewModel(application) {
@@ -131,8 +132,22 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     private val _authUiState = MutableStateFlow(AuthUiState())
     val authUiState: StateFlow<AuthUiState> = _authUiState.asStateFlow()
 
+    private data class ConnectionRetryContext(
+        val operationName: String,
+        val execute: () -> Unit
+    )
+
+    private data class PendingAuthRetry(
+        val fingerprint: String,
+        val mode: AuthMode,
+        val execute: () -> Unit
+    )
+
     private var connectionHelpReturnDestination: Pair<NavigationTab, SubScreen>? = null
-    private var lastAuthRetryOperation: (() -> Unit)? = null
+    private var connectionRetryContext: ConnectionRetryContext? = null
+    private val _canRetryConnectionOperation = MutableStateFlow(false)
+    val canRetryConnectionOperation: StateFlow<Boolean> = _canRetryConnectionOperation.asStateFlow()
+    private var pendingAuthRetry: PendingAuthRetry? = null
 
     // App Settings State (Persisted in SharedPreferences)
     // Supported base sizes are 12sp, 14sp and 16sp; normalize legacy values on restore.
@@ -1031,7 +1046,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         _bugReportsError.value = null
         _groupSyncScopeIds.value = emptyMap()
         connectionHelpReturnDestination = null
-        lastAuthRetryOperation = null
+        connectionRetryContext = null
+        _canRetryConnectionOperation.value = false
+        pendingAuthRetry = null
         networkRecoveryCenter.clearDiagnostics()
     }
 
@@ -1350,8 +1367,8 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             }
 
             SubScreen.CONNECTION_HELP -> runConnectionDiagnosis(
-                operationName = "connection_help_screen",
-                includeRetryOperationAction = false
+                operationName = connectionRetryContext?.operationName ?: "connection_help_screen",
+                includeRetryOperationAction = _canRetryConnectionOperation.value
             )
 
             SubScreen.PDF_VIEWER, SubScreen.SIMULATIONS -> Unit
@@ -1506,6 +1523,8 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     _subScreen.value = SubScreen.SETTINGS
                 }
                 SubScreen.CONNECTION_HELP -> {
+                    connectionRetryContext = null
+                    _canRetryConnectionOperation.value = false
                     val returnDest = connectionHelpReturnDestination
                     connectionHelpReturnDestination = null
                     if (returnDest != null) {
@@ -3707,12 +3726,30 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         networkRecoveryCenter.startWatchingRecoveryChanges(active)
     }
 
-    fun openConnectionHelp() {
+    fun openConnectionHelp(
+        operationName: String = "manual_connection_help",
+        retryAction: (() -> Unit)? = null
+    ) {
         val current = _subScreen.value
         if (current != SubScreen.CONNECTION_HELP) {
             connectionHelpReturnDestination = _currentTab.value to current
         }
+        if (retryAction != null) {
+            connectionRetryContext = ConnectionRetryContext(operationName, retryAction)
+            _canRetryConnectionOperation.value = true
+        } else {
+            connectionRetryContext = null
+            _canRetryConnectionOperation.value = false
+        }
         navigateToSubScreen(SubScreen.CONNECTION_HELP)
+    }
+
+    fun retryConnectionOperation() {
+        val retry = connectionRetryContext ?: return
+        connectionRetryContext = null
+        _canRetryConnectionOperation.value = false
+        navigateBack()
+        retry.execute()
     }
 
     fun runConnectionDiagnosis(
@@ -3734,25 +3771,51 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateAuthMode(mode: AuthMode) {
+        pendingAuthRetry = null
         _authUiState.update {
             it.copy(
                 authMode = mode,
                 errorMessage = null,
-                classifiedError = null
+                classifiedError = null,
+                canRetryLastAttempt = false
             )
         }
     }
 
     fun updateAuthFullName(value: String) {
-        _authUiState.update { it.copy(fullName = value, errorMessage = null, classifiedError = null) }
+        pendingAuthRetry = null
+        _authUiState.update {
+            it.copy(
+                fullName = value,
+                errorMessage = null,
+                classifiedError = null,
+                canRetryLastAttempt = false
+            )
+        }
     }
 
     fun updateAuthPhoneDigits(digits: String) {
-        _authUiState.update { it.copy(rawPhoneDigits = digits, errorMessage = null, classifiedError = null) }
+        pendingAuthRetry = null
+        _authUiState.update {
+            it.copy(
+                rawPhoneDigits = digits,
+                errorMessage = null,
+                classifiedError = null,
+                canRetryLastAttempt = false
+            )
+        }
     }
 
     fun updateAuthPassword(value: String) {
-        _authUiState.update { it.copy(password = value, errorMessage = null, classifiedError = null) }
+        pendingAuthRetry = null
+        _authUiState.update {
+            it.copy(
+                password = value,
+                errorMessage = null,
+                classifiedError = null,
+                canRetryLastAttempt = false
+            )
+        }
     }
 
     fun toggleAuthPasswordVisibility() {
@@ -3760,10 +3823,19 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateAuthRecoveryCode(value: String) {
-        _authUiState.update { it.copy(recoveryCodeInput = value, errorMessage = null, classifiedError = null) }
+        pendingAuthRetry = null
+        _authUiState.update {
+            it.copy(
+                recoveryCodeInput = value,
+                errorMessage = null,
+                classifiedError = null,
+                canRetryLastAttempt = false
+            )
+        }
     }
 
     fun updateAuthGrade(gradeId: Int) {
+        pendingAuthRetry = null
         val grade = SchoolHierarchy.grades.find { it.id == gradeId }
         _authUiState.update { current ->
             val nextSection = if (grade != null && !grade.allowedSections.contains(current.selectedSectionId)) {
@@ -3775,22 +3847,31 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 selectedGradeId = gradeId,
                 selectedSectionId = nextSection,
                 errorMessage = null,
-                classifiedError = null
+                classifiedError = null,
+                canRetryLastAttempt = false
             )
         }
     }
 
     fun updateAuthSection(sectionId: String) {
-        _authUiState.update { it.copy(selectedSectionId = sectionId, errorMessage = null, classifiedError = null) }
+        pendingAuthRetry = null
+        _authUiState.update {
+            it.copy(
+                selectedSectionId = sectionId,
+                errorMessage = null,
+                classifiedError = null,
+                canRetryLastAttempt = false
+            )
+        }
     }
 
     fun openAuthConnectionHelp() {
         _authUiState.update { it.copy(isConnectionHelpOpen = true) }
-        val err = _authUiState.value.classifiedError
+        val state = _authUiState.value
         runConnectionDiagnosis(
-            operationName = "auth_${_authUiState.value.authMode.name.lowercase()}",
-            classifiedError = err,
-            includeRetryOperationAction = lastAuthRetryOperation != null
+            operationName = "auth_${state.authMode.name.lowercase()}",
+            classifiedError = state.classifiedError,
+            includeRetryOperationAction = state.canRetryLastAttempt && pendingAuthRetry != null
         )
     }
 
@@ -3799,7 +3880,25 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun retryLastAuthAttempt() {
-        lastAuthRetryOperation?.invoke()
+        val pending = pendingAuthRetry ?: return
+        val state = _authUiState.value
+        if (!state.canRetryLastAttempt || state.isSubmitting) return
+        if (state.authMode != pending.mode) {
+            pendingAuthRetry = null
+            _authUiState.update { it.copy(canRetryLastAttempt = false) }
+            return
+        }
+        val stateHasInputs = when (pending.mode) {
+            AuthMode.REGISTER -> state.fullName.isNotBlank() || state.rawPhoneDigits.isNotBlank() || state.password.isNotBlank()
+            AuthMode.LOGIN_PHONE_PASS -> state.rawPhoneDigits.isNotBlank() || state.password.isNotBlank()
+            AuthMode.LOGIN_RECOVERY_CODE -> state.recoveryCodeInput.isNotBlank()
+        }
+        if (stateHasInputs && authStateFingerprint(pending.mode, state) != pending.fingerprint) {
+            pendingAuthRetry = null
+            _authUiState.update { it.copy(canRetryLastAttempt = false) }
+            return
+        }
+        pending.execute()
     }
 
     fun register(
@@ -3819,14 +3918,14 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             gradeId = gradeId,
             sectionId = sectionId
         )
-        lastAuthRetryOperation = {
-            register(fullName, phone, pass, gradeId, sectionId, onSuccess, onError)
-        }
+        val attemptFingerprint = buildRegisterFingerprint(fullName, phone, pass, gradeId, sectionId)
+        pendingAuthRetry = null
         _authUiState.update {
             it.copy(
                 isSubmitting = true,
                 errorMessage = null,
-                classifiedError = null
+                classifiedError = null,
+                canRetryLastAttempt = false
             )
         }
         viewModelScope.launch {
@@ -3845,7 +3944,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 }
                 networkRecoveryCenter.clearRegisterIdempotencyKey()
                 networkRecoveryCenter.clearDiagnostics()
-                lastAuthRetryOperation = null
+                pendingAuthRetry = null
                 _authUiState.update {
                     it.copy(
                         isSubmitting = false,
@@ -3853,7 +3952,8 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                         recoveryCodeInput = "",
                         errorMessage = null,
                         classifiedError = null,
-                        isConnectionHelpOpen = false
+                        isConnectionHelpOpen = false,
+                        canRetryLastAttempt = false
                     )
                 }
                 // The current-user startup coordinator performs the required server pull.
@@ -3861,18 +3961,34 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             }.onFailure { err ->
                 val classified = (err as? TanweerNetworkException)?.classifiedError
                 val message = err.message ?: "فشل إنشاء الحساب"
+                if (isPermanentRegisterRejection(classified)) {
+                    networkRecoveryCenter.clearRegisterIdempotencyKey()
+                }
+                val canRetry = classified == null || classified.isRetryable
+                pendingAuthRetry = if (canRetry) {
+                    PendingAuthRetry(
+                        fingerprint = attemptFingerprint,
+                        mode = AuthMode.REGISTER,
+                        execute = {
+                            register(fullName, phone, pass, gradeId, sectionId, onSuccess, onError)
+                        }
+                    )
+                } else {
+                    null
+                }
                 _authUiState.update {
                     it.copy(
                         isSubmitting = false,
                         errorMessage = message,
-                        classifiedError = classified
+                        classifiedError = classified,
+                        canRetryLastAttempt = canRetry
                     )
                 }
                 if (classified != null && shouldDiagnoseAuthFailure(classified)) {
                     runConnectionDiagnosis(
                         operationName = "auth_register",
                         classifiedError = classified,
-                        includeRetryOperationAction = true
+                        includeRetryOperationAction = canRetry
                     )
                 }
                 onError(message)
@@ -3887,22 +4003,23 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         onError: (String) -> Unit
     ) {
         if (_authUiState.value.isSubmitting) return
-        lastAuthRetryOperation = {
-            login(phone, pass, onSuccess, onError)
-        }
+        val attemptFingerprint = buildLoginFingerprint(phone, pass)
+        pendingAuthRetry = null
         _authUiState.update {
             it.copy(
                 isSubmitting = true,
                 errorMessage = null,
-                classifiedError = null
+                classifiedError = null,
+                canRetryLastAttempt = false
             )
         }
         viewModelScope.launch {
             val result = repository.login(phone, pass)
             result.onSuccess { user ->
                 restoreAcademicSelection(user)
+                networkRecoveryCenter.clearRegisterIdempotencyKey()
                 networkRecoveryCenter.clearDiagnostics()
-                lastAuthRetryOperation = null
+                pendingAuthRetry = null
                 _authUiState.update {
                     it.copy(
                         isSubmitting = false,
@@ -3910,7 +4027,8 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                         recoveryCodeInput = "",
                         errorMessage = null,
                         classifiedError = null,
-                        isConnectionHelpOpen = false
+                        isConnectionHelpOpen = false,
+                        canRetryLastAttempt = false
                     )
                 }
                 // The current-user startup coordinator performs the required server pull.
@@ -3918,18 +4036,31 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             }.onFailure { err ->
                 val classified = (err as? TanweerNetworkException)?.classifiedError
                 val message = err.message ?: "فشل تسجيل الدخول"
+                val canRetry = classified == null || classified.isRetryable
+                pendingAuthRetry = if (canRetry) {
+                    PendingAuthRetry(
+                        fingerprint = attemptFingerprint,
+                        mode = AuthMode.LOGIN_PHONE_PASS,
+                        execute = {
+                            login(phone, pass, onSuccess, onError)
+                        }
+                    )
+                } else {
+                    null
+                }
                 _authUiState.update {
                     it.copy(
                         isSubmitting = false,
                         errorMessage = message,
-                        classifiedError = classified
+                        classifiedError = classified,
+                        canRetryLastAttempt = canRetry
                     )
                 }
                 if (classified != null && shouldDiagnoseAuthFailure(classified)) {
                     runConnectionDiagnosis(
                         operationName = "auth_login",
                         classifiedError = classified,
-                        includeRetryOperationAction = true
+                        includeRetryOperationAction = canRetry
                     )
                 }
                 onError(message)
@@ -3943,22 +4074,23 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         onError: (String) -> Unit
     ) {
         if (_authUiState.value.isSubmitting) return
-        lastAuthRetryOperation = {
-            loginWithRecoveryCode(code, onSuccess, onError)
-        }
+        val attemptFingerprint = "RECOVERY|${code.trim()}"
+        pendingAuthRetry = null
         _authUiState.update {
             it.copy(
                 isSubmitting = true,
                 errorMessage = null,
-                classifiedError = null
+                classifiedError = null,
+                canRetryLastAttempt = false
             )
         }
         viewModelScope.launch {
             val result = repository.loginWithRecoveryCode(code)
             result.onSuccess { user ->
                 restoreAcademicSelection(user)
+                networkRecoveryCenter.clearRegisterIdempotencyKey()
                 networkRecoveryCenter.clearDiagnostics()
-                lastAuthRetryOperation = null
+                pendingAuthRetry = null
                 _authUiState.update {
                     it.copy(
                         isSubmitting = false,
@@ -3966,7 +4098,8 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                         recoveryCodeInput = "",
                         errorMessage = null,
                         classifiedError = null,
-                        isConnectionHelpOpen = false
+                        isConnectionHelpOpen = false,
+                        canRetryLastAttempt = false
                     )
                 }
                 // The current-user startup coordinator performs the required server pull.
@@ -3974,23 +4107,89 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             }.onFailure { err ->
                 val classified = (err as? TanweerNetworkException)?.classifiedError
                 val message = err.message ?: "فشل تسجيل الدخول بالرقم السري"
+                val canRetry = classified == null || classified.isRetryable
+                pendingAuthRetry = if (canRetry) {
+                    PendingAuthRetry(
+                        fingerprint = attemptFingerprint,
+                        mode = AuthMode.LOGIN_RECOVERY_CODE,
+                        execute = {
+                            loginWithRecoveryCode(code, onSuccess, onError)
+                        }
+                    )
+                } else {
+                    null
+                }
                 _authUiState.update {
                     it.copy(
                         isSubmitting = false,
                         errorMessage = message,
-                        classifiedError = classified
+                        classifiedError = classified,
+                        canRetryLastAttempt = canRetry
                     )
                 }
                 if (classified != null && shouldDiagnoseAuthFailure(classified)) {
                     runConnectionDiagnosis(
                         operationName = "auth_recovery_login",
                         classifiedError = classified,
-                        includeRetryOperationAction = true
+                        includeRetryOperationAction = canRetry
                     )
                 }
                 onError(message)
             }
         }
+    }
+
+    private fun normalizeDigitsForFingerprint(phoneOrDigits: String): String {
+        val digits = phoneOrDigits.filter { it.isDigit() }
+        return if (digits.startsWith("967") && digits.length >= 12) digits.removePrefix("967") else digits
+    }
+
+    private fun buildRegisterFingerprint(
+        fullName: String,
+        phoneOrDigits: String,
+        password: String,
+        gradeId: Int,
+        sectionId: String
+    ): String = listOf(
+        "REGISTER",
+        fullName.trim().replace(Regex("""\s+"""), " "),
+        normalizeDigitsForFingerprint(phoneOrDigits),
+        password.trim(),
+        gradeId.toString(),
+        sectionId.trim().uppercase(Locale.US)
+    ).joinToString("|")
+
+    private fun buildLoginFingerprint(phoneOrDigits: String, password: String): String = listOf(
+        "LOGIN",
+        normalizeDigitsForFingerprint(phoneOrDigits),
+        password.trim()
+    ).joinToString("|")
+
+    private fun authStateFingerprint(mode: AuthMode, state: AuthUiState): String = when (mode) {
+        AuthMode.REGISTER -> buildRegisterFingerprint(
+            fullName = state.fullName,
+            phoneOrDigits = state.rawPhoneDigits,
+            password = state.password,
+            gradeId = state.selectedGradeId,
+            sectionId = state.selectedSectionId
+        )
+        AuthMode.LOGIN_PHONE_PASS -> buildLoginFingerprint(
+            phoneOrDigits = state.rawPhoneDigits,
+            password = state.password
+        )
+        AuthMode.LOGIN_RECOVERY_CODE -> "RECOVERY|${state.recoveryCodeInput.trim()}"
+    }
+
+    private fun isPermanentRegisterRejection(classified: ClassifiedError?): Boolean {
+        if (classified == null) return false
+        if (classified.category == NetworkFailureCategory.HTTP_403_FORBIDDEN) return true
+        if (classified.apiErrorCode in PERMANENT_REGISTER_ERROR_CODES) return true
+        if (classified.category == NetworkFailureCategory.HTTP_400_CLIENT &&
+            classified.apiErrorCode != "REGISTRATION_IN_PROGRESS"
+        ) {
+            return true
+        }
+        return false
     }
 
     private fun shouldDiagnoseAuthFailure(classified: ClassifiedError): Boolean {
@@ -5102,6 +5301,14 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     companion object {
+        private val PERMANENT_REGISTER_ERROR_CODES = setOf(
+            "PHONE_EXISTS",
+            "PHONE_ALREADY_REGISTERED",
+            "IDEMPOTENCY_KEY_CONFLICT",
+            "INVALID_IDEMPOTENCY_KEY",
+            "VALIDATION_ERROR"
+        )
+
         fun getTodayDateString(): String {
             val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             return sdf.format(Date())

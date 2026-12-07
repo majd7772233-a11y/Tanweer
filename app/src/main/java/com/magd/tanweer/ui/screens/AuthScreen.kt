@@ -265,16 +265,18 @@ fun AuthScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
-                                GlassButton(
-                                    text = stringResource(R.string.conn_help_action_retry),
-                                    icon = Icons.Default.Refresh,
-                                    color = EmeraldGreen,
-                                    textColor = TextOnAccent,
-                                    enabled = !isLoading,
-                                    onClick = { viewModel.retryLastAuthAttempt() },
-                                    testTag = "auth_recovery_retry_btn",
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                if (authState.canRetryLastAttempt) {
+                                    GlassButton(
+                                        text = stringResource(R.string.conn_help_action_retry),
+                                        icon = Icons.Default.Refresh,
+                                        color = EmeraldGreen,
+                                        textColor = TextOnAccent,
+                                        enabled = !isLoading,
+                                        onClick = { viewModel.retryLastAuthAttempt() },
+                                        testTag = "auth_recovery_retry_btn",
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                             }
                         }
                     }
@@ -638,7 +640,11 @@ fun AuthScreen(
                 } else {
                     null
                 },
-                onRetryAuthOperation = { viewModel.retryLastAuthAttempt() },
+                onRetryAuthOperation = if (authState.canRetryLastAttempt) {
+                    { viewModel.retryLastAuthAttempt() }
+                } else {
+                    null
+                },
                 onDismiss = { viewModel.closeAuthConnectionHelp() }
             )
         }

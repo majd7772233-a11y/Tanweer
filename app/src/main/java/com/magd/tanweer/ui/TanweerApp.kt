@@ -194,7 +194,17 @@ fun TanweerApp(
                     SyncStatusBar(
                         syncState = state,
                         onRefresh = refreshCurrentSync,
-                        onOpenConnectionHelp = { viewModel.openConnectionHelp() },
+                        onOpenConnectionHelp = {
+                            val retryTarget = if (subScreen == SubScreen.NONE) {
+                                "sync_tab_${currentTab.name.lowercase()}"
+                            } else {
+                                "sync_subscreen_${subScreen.name.lowercase()}"
+                            }
+                            viewModel.openConnectionHelp(
+                                operationName = retryTarget,
+                                retryAction = refreshCurrentSync
+                            )
+                        },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }

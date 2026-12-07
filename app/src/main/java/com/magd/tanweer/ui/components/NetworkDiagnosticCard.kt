@@ -67,6 +67,7 @@ import com.magd.tanweer.data.network.DiagnosticStage
 import com.magd.tanweer.data.network.DnsProbeStatus
 import com.magd.tanweer.data.network.HostProbeOutcome
 import com.magd.tanweer.data.network.HttpsProbeStatus
+import com.magd.tanweer.data.network.NetworkDiagnosticEngine
 import com.magd.tanweer.data.network.NetworkDiagnosticReport
 import com.magd.tanweer.data.network.NetworkEnvironmentSnapshot
 import com.magd.tanweer.data.network.NetworkSettingsNavigator
@@ -263,7 +264,7 @@ fun NetworkDiagnosticCard(
                     val httpCode = report?.classifiedError?.httpCode
                     if (!isRunning && httpCode != null) {
                         GlassPill(
-                            text = "HTTP $httpCode",
+                            text = stringResource(R.string.conn_help_http_badge, httpCode),
                             color = statusColor,
                             bgColor = statusColor.copy(alpha = 0.14f)
                         )
@@ -475,14 +476,31 @@ fun NetworkDiagnosticCard(
                             val exName = report.classifiedError?.exceptionClassName
                             if (!exName.isNullOrBlank()) {
                                 TechnicalKeyValueRow(
-                                    label = "Exception",
+                                    label = stringResource(R.string.conn_help_tech_exception),
                                     value = exName
                                 )
                             }
-                            if (report.environment.privateDnsServerName != null) {
+                            val safePrivateDns = NetworkDiagnosticEngine.summarizePrivateDnsHost(report.environment.privateDnsServerName)
+                            if (safePrivateDns != null) {
                                 TechnicalKeyValueRow(
-                                    label = "Private DNS",
-                                    value = report.environment.privateDnsServerName
+                                    label = stringResource(R.string.conn_help_tech_private_dns),
+                                    value = if (safePrivateDns == NetworkDiagnosticEngine.REDACTED_CUSTOM_PRIVATE_DNS) {
+                                        stringResource(R.string.conn_help_custom_private_dns)
+                                    } else {
+                                        safePrivateDns
+                                    }
+                                )
+                            }
+                            if (report.environment.hasProxy) {
+                                val safeProxy = NetworkDiagnosticEngine.summarizeProxySafely(report.environment.proxySummary)
+                                val port = safeProxy?.substringAfter(':', "")?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+                                TechnicalKeyValueRow(
+                                    label = stringResource(R.string.conn_help_tech_proxy),
+                                    value = if (port != null) {
+                                        stringResource(R.string.conn_help_configured_proxy_port, port)
+                                    } else {
+                                        stringResource(R.string.conn_help_configured_proxy)
+                                    }
                                 )
                             }
                             if (report.vpnComparison?.vpnHelpedPrimaryApi == true) {
@@ -683,23 +701,28 @@ private fun HostProbeRow(probe: HostProbeOutcome) {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            val dnsSummary = buildString {
-                append("DNS: ")
-                append(if (dnsOk) "OK" else probe.dnsStatus.name)
-                probe.dnsLatencyMs?.let { append(" (${it}ms)") }
+            val dnsStatusLabel = when (probe.dnsStatus) {
+                DnsProbeStatus.SUCCESS -> stringResource(R.string.conn_help_dns_ok)
+                DnsProbeStatus.FAILED_UNKNOWN_HOST -> stringResource(R.string.conn_help_dns_unknown_host)
+                DnsProbeStatus.TIMEOUT -> stringResource(R.string.conn_help_status_timeout)
+                DnsProbeStatus.UNAVAILABLE -> stringResource(R.string.conn_help_status_unavailable)
+                DnsProbeStatus.SKIPPED -> stringResource(R.string.conn_help_status_skipped)
             }
-            val httpsSummary = buildString {
-                append("HTTPS: ")
-                append(
-                    when (probe.httpsStatus) {
-                        HttpsProbeStatus.SUCCESS_2XX -> "HTTP ${probe.httpCode ?: 200}"
-                        HttpsProbeStatus.AUTH_REQUIRED_401 -> "HTTP 401"
-                        HttpsProbeStatus.HTTP_ERROR -> "HTTP ${probe.httpCode ?: "-"}"
-                        else -> probe.httpsStatus.name
-                    }
-                )
-                probe.httpsLatencyMs?.let { append(" (${it}ms)") }
+            val dnsLatencySuffix = probe.dnsLatencyMs?.let { " " + stringResource(R.string.conn_help_latency_ms, it) }.orEmpty()
+            val dnsSummary = stringResource(R.string.conn_help_probe_dns_line, dnsStatusLabel) + dnsLatencySuffix
+
+            val httpsStatusLabel = when (probe.httpsStatus) {
+                HttpsProbeStatus.SUCCESS_2XX -> stringResource(R.string.conn_help_https_http_code, (probe.httpCode ?: 200).toString())
+                HttpsProbeStatus.AUTH_REQUIRED_401 -> stringResource(R.string.conn_help_https_http_code, "401")
+                HttpsProbeStatus.HTTP_ERROR -> stringResource(R.string.conn_help_https_http_code, probe.httpCode?.toString() ?: "-")
+                HttpsProbeStatus.TLS_ERROR -> stringResource(R.string.conn_help_https_tls_error)
+                HttpsProbeStatus.TIMEOUT -> stringResource(R.string.conn_help_status_timeout)
+                HttpsProbeStatus.CONNECT_FAILED -> stringResource(R.string.conn_help_https_connect_failed)
+                HttpsProbeStatus.IO_FAILED -> stringResource(R.string.conn_help_https_io_failed)
+                HttpsProbeStatus.SKIPPED -> stringResource(R.string.conn_help_status_skipped)
             }
+            val httpsLatencySuffix = probe.httpsLatencyMs?.let { " " + stringResource(R.string.conn_help_latency_ms, it) }.orEmpty()
+            val httpsSummary = stringResource(R.string.conn_help_probe_https_line, httpsStatusLabel) + httpsLatencySuffix
             Text(
                 text = dnsSummary,
                 color = if (dnsOk) EmeraldGreen else RubyRed,
@@ -764,22 +787,24 @@ private fun actionIcon(type: DiagnosticActionType): ImageVector = when (type) {
     DiagnosticActionType.COPY_DIAGNOSTIC_REPORT -> Icons.Default.ContentCopy
 }
 
+@Composable
 private fun formatStageLabel(stage: DiagnosticStage): String = when (stage) {
-    DiagnosticStage.LOCAL_NETWORK -> "Local Network"
-    DiagnosticStage.CAPTIVE_PORTAL -> "Captive Portal"
-    DiagnosticStage.DNS_RESOLUTION -> "DNS Resolution"
-    DiagnosticStage.TCP_OR_PROXY -> "TCP / Proxy / Path"
-    DiagnosticStage.TLS_HANDSHAKE -> "TLS / HTTPS Handshake"
-    DiagnosticStage.HTTP_RESPONSE -> "HTTP Response"
-    DiagnosticStage.SERVER_APP -> "Server Application"
-    DiagnosticStage.NONE -> "Healthy / None"
+    DiagnosticStage.LOCAL_NETWORK -> stringResource(R.string.conn_help_stage_local_network)
+    DiagnosticStage.CAPTIVE_PORTAL -> stringResource(R.string.conn_help_stage_captive_portal)
+    DiagnosticStage.DNS_RESOLUTION -> stringResource(R.string.conn_help_stage_dns_resolution)
+    DiagnosticStage.TCP_OR_PROXY -> stringResource(R.string.conn_help_stage_tcp_or_proxy)
+    DiagnosticStage.TLS_HANDSHAKE -> stringResource(R.string.conn_help_stage_tls_handshake)
+    DiagnosticStage.HTTP_RESPONSE -> stringResource(R.string.conn_help_stage_http_response)
+    DiagnosticStage.SERVER_APP -> stringResource(R.string.conn_help_stage_server_app)
+    DiagnosticStage.NONE -> stringResource(R.string.conn_help_stage_none)
 }
 
+@Composable
 private fun formatConfidenceLabel(confidence: DiagnosticConfidence): String = when (confidence) {
-    DiagnosticConfidence.CONFIRMED -> "Confirmed"
-    DiagnosticConfidence.HIGH -> "High"
-    DiagnosticConfidence.MEDIUM -> "Medium"
-    DiagnosticConfidence.LOW -> "Low"
+    DiagnosticConfidence.CONFIRMED -> stringResource(R.string.conn_help_confidence_confirmed)
+    DiagnosticConfidence.HIGH -> stringResource(R.string.conn_help_confidence_high)
+    DiagnosticConfidence.MEDIUM -> stringResource(R.string.conn_help_confidence_medium)
+    DiagnosticConfidence.LOW -> stringResource(R.string.conn_help_confidence_low)
 }
 
 private fun copyReportToClipboard(
@@ -797,7 +822,7 @@ private fun copyReportToClipboard(
             Toast.makeText(context, context.getString(R.string.conn_help_report_copy_failed), Toast.LENGTH_SHORT).show()
             return
         }
-        clipboard.setPrimaryClip(ClipData.newPlainText("Tanweer Network Diagnostic Report", text))
+        clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.conn_help_clipboard_label), text))
         Toast.makeText(context, context.getString(R.string.conn_help_report_copied), Toast.LENGTH_SHORT).show()
     } catch (_: Exception) {
         Toast.makeText(context, context.getString(R.string.conn_help_report_copy_failed), Toast.LENGTH_SHORT).show()

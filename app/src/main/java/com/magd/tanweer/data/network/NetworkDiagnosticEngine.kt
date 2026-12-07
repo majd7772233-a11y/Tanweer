@@ -6,8 +6,13 @@ import com.magd.tanweer.R
 import com.magd.tanweer.data.model.ApiError
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -25,10 +30,15 @@ import java.security.cert.CertificateException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 interface NetworkProbeExecutor {
     suspend fun resolveDns(host: String): DnsProbeResult
@@ -55,23 +65,52 @@ class RealNetworkProbeExecutor(
         .readTimeout(5, TimeUnit.SECONDS)
         .callTimeout(7, TimeUnit.SECONDS)
         .followRedirects(false)
-        .build()
+        .build(),
+    private val dnsTimeoutMs: Long = 3_500L,
+    private val dnsResolver: (String) -> Array<InetAddress> = { InetAddress.getAllByName(it) }
 ) : NetworkProbeExecutor {
 
-    override suspend fun resolveDns(host: String): DnsProbeResult = withContext(Dispatchers.IO) {
+    override suspend fun resolveDns(host: String): DnsProbeResult {
         val start = System.currentTimeMillis()
-        try {
-            val addresses = InetAddress.getAllByName(host)
-            val latency = System.currentTimeMillis() - start
-            if (addresses.isNotEmpty()) {
-                DnsProbeResult(DnsProbeStatus.SUCCESS, addresses.size, latency)
-            } else {
-                DnsProbeResult(DnsProbeStatus.FAILED_UNKNOWN_HOST, 0, latency, UnknownHostException::class.java.simpleName)
+        return try {
+            val addresses = withTimeoutOrNull(dnsTimeoutMs) {
+                suspendCancellableCoroutine<Array<InetAddress>> { cont ->
+                    val future = DNS_EXECUTOR.submit {
+                        try {
+                            val resolved = dnsResolver(host)
+                            if (cont.isActive) {
+                                cont.resume(resolved)
+                            }
+                        } catch (e: Exception) {
+                            if (cont.isActive) {
+                                cont.resumeWithException(e)
+                            }
+                        }
+                    }
+                    cont.invokeOnCancellation {
+                        future.cancel(true)
+                    }
+                }
             }
+            val latency = System.currentTimeMillis() - start
+            when {
+                addresses == null -> DnsProbeResult(
+                    status = DnsProbeStatus.TIMEOUT,
+                    addressCount = 0,
+                    latencyMs = latency,
+                    errorClassName = SocketTimeoutException::class.java.simpleName
+                )
+                addresses.isNotEmpty() -> DnsProbeResult(DnsProbeStatus.SUCCESS, addresses.size, latency)
+                else -> DnsProbeResult(DnsProbeStatus.FAILED_UNKNOWN_HOST, 0, latency, UnknownHostException::class.java.simpleName)
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: UnknownHostException) {
             DnsProbeResult(DnsProbeStatus.FAILED_UNKNOWN_HOST, 0, System.currentTimeMillis() - start, e::class.java.simpleName)
         } catch (e: SecurityException) {
             DnsProbeResult(DnsProbeStatus.UNAVAILABLE, 0, System.currentTimeMillis() - start, e::class.java.simpleName)
+        } catch (e: InterruptedIOException) {
+            DnsProbeResult(DnsProbeStatus.TIMEOUT, 0, System.currentTimeMillis() - start, e::class.java.simpleName)
         } catch (e: Exception) {
             val status = if (e is SocketTimeoutException || e.message?.contains("timeout", ignoreCase = true) == true) {
                 DnsProbeStatus.TIMEOUT
@@ -82,33 +121,74 @@ class RealNetworkProbeExecutor(
         }
     }
 
-    override suspend fun probeHttps(url: String): HttpsProbeResult = withContext(Dispatchers.IO) {
+    override suspend fun probeHttps(url: String): HttpsProbeResult {
         val start = System.currentTimeMillis()
-        try {
-            val req = Request.Builder()
+        val req = try {
+            Request.Builder()
                 .url(url)
                 .get()
                 .header("User-Agent", "Tanweer-Android-Diagnostic/${BuildConfig.VERSION_NAME}")
                 .header("Cache-Control", "no-store")
                 .build()
-            client.newCall(req).execute().use { response ->
-                val latency = System.currentTimeMillis() - start
-                val code = response.code
-                val status = when {
-                    code in 200..299 -> HttpsProbeStatus.SUCCESS_2XX
-                    code == 401 -> HttpsProbeStatus.AUTH_REQUIRED_401
-                    else -> HttpsProbeStatus.HTTP_ERROR
+        } catch (e: IllegalArgumentException) {
+            return HttpsProbeResult(
+                status = HttpsProbeStatus.CONNECT_FAILED,
+                httpCode = null,
+                latencyMs = System.currentTimeMillis() - start,
+                errorClassName = e::class.java.simpleName
+            )
+        }
+
+        return try {
+            suspendCancellableCoroutine { cont ->
+                val call = client.newCall(req)
+                cont.invokeOnCancellation {
+                    call.cancel()
                 }
-                HttpsProbeResult(status = status, httpCode = code, latencyMs = latency)
+                call.enqueue(object : Callback {
+                    override fun onResponse(call: Call, response: okhttp3.Response) {
+                        response.use { res ->
+                            val latency = System.currentTimeMillis() - start
+                            val code = res.code
+                            val status = when {
+                                code in 200..299 -> HttpsProbeStatus.SUCCESS_2XX
+                                code == 401 -> HttpsProbeStatus.AUTH_REQUIRED_401
+                                else -> HttpsProbeStatus.HTTP_ERROR
+                            }
+                            if (cont.isActive) {
+                                cont.resume(HttpsProbeResult(status = status, httpCode = code, latencyMs = latency))
+                            }
+                        }
+                    }
+
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (!cont.isActive) return
+                        val latency = System.currentTimeMillis() - start
+                        cont.resume(
+                            HttpsProbeResult(
+                                status = classifyProbeException(e),
+                                httpCode = null,
+                                latencyMs = latency,
+                                errorClassName = e::class.java.simpleName
+                            )
+                        )
+                    }
+                })
             }
-        } catch (e: Throwable) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             val latency = System.currentTimeMillis() - start
-            val status = classifyProbeThrowable(e)
-            HttpsProbeResult(status = status, httpCode = null, latencyMs = latency, errorClassName = e::class.java.simpleName)
+            HttpsProbeResult(
+                status = classifyProbeException(e),
+                httpCode = null,
+                latencyMs = latency,
+                errorClassName = e::class.java.simpleName
+            )
         }
     }
 
-    private fun classifyProbeThrowable(throwable: Throwable): HttpsProbeStatus {
+    private fun classifyProbeException(throwable: Throwable): HttpsProbeStatus {
         val chain = NetworkExceptionClassifier.causeChain(throwable)
         return when {
             chain.any { it is SSLHandshakeException || it is SSLPeerUnverifiedException || it is SSLException || it is CertificateException } ->
@@ -119,6 +199,15 @@ class RealNetworkProbeExecutor(
                 HttpsProbeStatus.CONNECT_FAILED
             else -> HttpsProbeStatus.IO_FAILED
         }
+    }
+
+    companion object {
+        private val dnsThreadCounter = AtomicInteger(0)
+        private val DNS_EXECUTOR = Executors.newCachedThreadPool(ThreadFactory { runnable ->
+            Thread(runnable, "tanweer-dns-probe-${dnsThreadCounter.incrementAndGet()}").apply {
+                isDaemon = true
+            }
+        })
     }
 }
 
@@ -356,7 +445,8 @@ class NetworkDiagnosticEngine(
     private val externalHost: String = "api.github.com",
     private val primaryHealthUrl: String = "${BuildConfig.API_BASE_URL.trimEnd('/')}/api/v1/health",
     private val secondaryProbeUrl: String = "${BuildConfig.SIMULATIONS_BASE_URL.trimEnd('/')}/catalog.json",
-    private val externalProbeUrl: String = "https://api.github.com/"
+    private val externalProbeUrl: String = "https://api.github.com/",
+    private val overallTimeoutMs: Long = 18_000L
 ) {
 
     suspend fun runSequentialDiagnosis(
@@ -406,27 +496,51 @@ class NetworkDiagnosticEngine(
             Triple(externalHost, ProbeTargetRole.EXTERNAL_INDEPENDENT, externalProbeUrl)
         )
 
-        val probes = targets.map { (host, role, url) ->
-            val dnsResult = probeExecutor.resolveDns(host)
-            val httpsResult = if (dnsResult.status == DnsProbeStatus.SUCCESS) {
-                probeExecutor.probeHttps(url)
-            } else {
-                HttpsProbeResult(status = HttpsProbeStatus.SKIPPED)
+        val collectedProbes = mutableListOf<HostProbeOutcome>()
+        val completedAll = withTimeoutOrNull(overallTimeoutMs) {
+            targets.forEach { (host, role, url) ->
+                val dnsResult = probeExecutor.resolveDns(host)
+                val httpsResult = if (dnsResult.status == DnsProbeStatus.SUCCESS) {
+                    probeExecutor.probeHttps(url)
+                } else {
+                    HttpsProbeResult(status = HttpsProbeStatus.SKIPPED)
+                }
+                collectedProbes += HostProbeOutcome(
+                    host = host,
+                    role = role,
+                    url = url,
+                    dnsStatus = dnsResult.status,
+                    resolvedAddressCount = dnsResult.addressCount,
+                    dnsLatencyMs = dnsResult.latencyMs,
+                    httpsStatus = httpsResult.status,
+                    httpCode = httpsResult.httpCode,
+                    httpsLatencyMs = if (httpsResult.status != HttpsProbeStatus.SKIPPED) httpsResult.latencyMs else null,
+                    errorClassName = httpsResult.errorClassName ?: dnsResult.errorClassName
+                )
             }
-            HostProbeOutcome(
-                host = host,
-                role = role,
-                url = url,
-                dnsStatus = dnsResult.status,
-                resolvedAddressCount = dnsResult.addressCount,
-                dnsLatencyMs = dnsResult.latencyMs,
-                httpsStatus = httpsResult.status,
-                httpCode = httpsResult.httpCode,
-                httpsLatencyMs = if (httpsResult.status != HttpsProbeStatus.SKIPPED) httpsResult.latencyMs else null,
-                errorClassName = httpsResult.errorClassName ?: dnsResult.errorClassName
-            )
+            true
+        } ?: false
+
+        if (!completedAll) {
+            // Fill any remaining targets with SKIPPED/TIMEOUT outcomes so report remains consistent and diagnostic never hangs.
+            targets.drop(collectedProbes.size).forEachIndexed { offset, (host, role, url) ->
+                val isTimedOutCurrent = offset == 0
+                collectedProbes += HostProbeOutcome(
+                    host = host,
+                    role = role,
+                    url = url,
+                    dnsStatus = if (isTimedOutCurrent) DnsProbeStatus.TIMEOUT else DnsProbeStatus.SKIPPED,
+                    resolvedAddressCount = 0,
+                    dnsLatencyMs = if (isTimedOutCurrent) overallTimeoutMs else null,
+                    httpsStatus = if (isTimedOutCurrent) HttpsProbeStatus.TIMEOUT else HttpsProbeStatus.SKIPPED,
+                    httpCode = null,
+                    httpsLatencyMs = null,
+                    errorClassName = if (isTimedOutCurrent) SocketTimeoutException::class.java.simpleName else null
+                )
+            }
         }
 
+        val probes = collectedProbes.toList()
         val primary = probes[0]
         val secondary = probes[1]
         val external = probes[2]
@@ -794,15 +908,17 @@ class NetworkDiagnosticEngine(
         sb.appendLine(
             "Network: available=${snapshot.isNetworkAvailable} internetCap=${snapshot.hasInternetCapability} validated=${snapshot.isValidated} captivePortal=${snapshot.isCaptivePortal} transports=${snapshot.transports.joinToString(",")} vpn=${snapshot.hasVpn}"
         )
+        val safePrivateDnsServer = summarizePrivateDnsHost(snapshot.privateDnsServerName) ?: "-"
+        val safeProxySummary = summarizeProxySafely(snapshot.proxySummary) ?: "-"
         sb.appendLine(
-            "PrivateDNS: active=${snapshot.isPrivateDnsActive?.toString() ?: "UNSUPPORTED_API"} server=${sanitizeForDiagnostics(snapshot.privateDnsServerName ?: "-")}"
+            "PrivateDNS: active=${snapshot.isPrivateDnsActive?.toString() ?: "UNSUPPORTED_API"} server=${sanitizeForDiagnostics(safePrivateDnsServer)}"
         )
         sb.appendLine(
-            "Proxy: active=${snapshot.hasProxy} host=${sanitizeForDiagnostics(snapshot.proxySummary ?: "-")}"
+            "Proxy: active=${snapshot.hasProxy} host=${sanitizeForDiagnostics(safeProxySummary)}"
         )
         if (vpnComparison != null && (vpnComparison.failedWithoutVpn || vpnComparison.succeededWithVpn || vpnComparison.failedWithVpn)) {
             sb.appendLine(
-                "VPNComparison: failedWithoutVpn=${vpnComparison.failedWithoutVpn} succeededWithVpn=${vpnComparison.succeededWithVpn} failedWithVpn=${vpnComparison.failedWithVpn}"
+                "VPNComparison: failedWithoutVpn=${vpnComparison.failedWithoutVpn} routeChangedToVpn=${vpnComparison.routeChangedToVpn} succeededWithVpn=${vpnComparison.succeededWithVpn} failedWithVpn=${vpnComparison.failedWithVpn}"
             )
         }
         if (probes.isNotEmpty()) {
@@ -817,17 +933,80 @@ class NetworkDiagnosticEngine(
     }
 
     companion object {
+        const val REDACTED_CUSTOM_PRIVATE_DNS = "[CUSTOM_PRIVATE_DNS]"
+        const val REDACTED_CONFIGURED_PROXY = "[CONFIGURED_PROXY]"
+
+        private val PUBLIC_PRIVATE_DNS_HOSTS = setOf(
+            "dns.google",
+            "dns.google.com",
+            "8888.google",
+            "one.one.one.one",
+            "1dot1dot1dot1.cloudflare-dns.com",
+            "security.cloudflare-dns.com",
+            "family.cloudflare-dns.com",
+            "dns.quad9.net",
+            "dns9.quad9.net",
+            "dns10.quad9.net",
+            "dns11.quad9.net",
+            "dns.adguard.com",
+            "dns.adguard-dns.com",
+            "unfiltered.adguard-dns.com",
+            "family.adguard-dns.com",
+            "dns.nextdns.io",
+            "doh.opendns.com",
+            "dns.opendns.com",
+            "dns.mullvad.net",
+            "adblock.dns.mullvad.net"
+        )
+
         private val PHONE_PATTERN = Regex("""(?<!\d)(?:\+?967[\s-]?)?7\d{8}(?!\d)""")
+        private val IPV6_PATTERN = Regex(
+            """(?<![0-9A-Fa-f:])(?:\[(?=(?:[0-9A-Fa-f:]*::|[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){7}))[0-9A-Fa-f:.]+(?:%[0-9A-Za-z._~-]+)?\]|(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,7}:|(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,5}(?::[0-9A-Fa-f]{1,4}){1,2}|(?:[0-9A-Fa-f]{1,4}:){1,4}(?::[0-9A-Fa-f]{1,4}){1,3}|(?:[0-9A-Fa-f]{1,4}:){1,3}(?::[0-9A-Fa-f]{1,4}){1,4}|(?:[0-9A-Fa-f]{1,4}:){1,2}(?::[0-9A-Fa-f]{1,4}){1,5}|[0-9A-Fa-f]{1,4}:(?::[0-9A-Fa-f]{1,4}){1,6}|:(?::[0-9A-Fa-f]{1,4}){1,7}|::(?:[Ff]{4}:)?(?:\d{1,3}\.){3}\d{1,3}|(?:[0-9A-Fa-f]{1,4}:){1,4}:(?:\d{1,3}\.){3}\d{1,3})(?:%[0-9A-Za-z._~-]+)?)(?![0-9A-Fa-f:])"""
+        )
         private val IPV4_PATTERN = Regex("""\b\d{1,3}(?:\.\d{1,3}){3}\b""")
         private val LONG_HEX_OR_TOKEN_PATTERN = Regex("""\b[A-Fa-f0-9]{24,}\b""")
         private val RECOVERY_CODE_PATTERN = Regex("""\b[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}(?:-[A-Z0-9]{4})?\b""")
         private val BEARER_PATTERN = Regex("""(?i)Bearer\s+\S+""")
+
+        fun summarizePrivateDnsHost(serverName: String?): String? {
+            val normalized = serverName
+                ?.trim()
+                ?.lowercase(Locale.US)
+                ?.substringBefore(':')
+                ?.substringBefore('/')
+                ?.takeIf { it.isNotEmpty() }
+                ?: return null
+            return if (normalized in PUBLIC_PRIVATE_DNS_HOSTS) {
+                normalized
+            } else {
+                REDACTED_CUSTOM_PRIVATE_DNS
+            }
+        }
+
+        fun summarizeProxySafely(proxySummary: String?): String? {
+            val trimmed = proxySummary?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val portSuffix = when {
+                trimmed.startsWith("[") -> {
+                    val closingIdx = trimmed.indexOf(']')
+                    val after = if (closingIdx >= 0) trimmed.substring(closingIdx + 1) else ""
+                    val port = after.removePrefix(":").takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+                    port?.let { ":$it" }.orEmpty()
+                }
+                trimmed.count { it == ':' } == 1 -> {
+                    val port = trimmed.substringAfter(':').takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+                    port?.let { ":$it" }.orEmpty()
+                }
+                else -> ""
+            }
+            return "$REDACTED_CONFIGURED_PROXY$portSuffix"
+        }
 
         fun sanitizeForDiagnostics(raw: String): String {
             var sanitized = raw
             sanitized = BEARER_PATTERN.replace(sanitized, "Bearer [REDACTED]")
             sanitized = RECOVERY_CODE_PATTERN.replace(sanitized, "[REDACTED_CODE]")
             sanitized = PHONE_PATTERN.replace(sanitized, "[REDACTED_PHONE]")
+            sanitized = IPV6_PATTERN.replace(sanitized, "[REDACTED_IP]")
             sanitized = IPV4_PATTERN.replace(sanitized, "[REDACTED_IP]")
             sanitized = LONG_HEX_OR_TOKEN_PATTERN.replace(sanitized, "[REDACTED_TOKEN]")
             return sanitized
