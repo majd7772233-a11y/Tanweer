@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.room.withTransaction
 import com.magd.tanweer.data.local.*
 import com.magd.tanweer.data.model.*
+import com.magd.tanweer.data.network.*
 import com.magd.tanweer.data.remote.*
 import com.magd.tanweer.data.sync.IssueDataSyncCoordinator
 import com.magd.tanweer.data.sync.IssueDetailsRefreshResult
@@ -122,7 +123,8 @@ class TanweerRepository(
     private val db: TanweerDatabase,
     private val api: TanweerApiService = NetworkModule.apiService,
     private val gitHubApi: GitHubApiService = NetworkModule.gitHubApiService,
-    val chatManager: RealtimeChatManager = RealtimeChatManager()
+    val chatManager: RealtimeChatManager = RealtimeChatManager(),
+    private val networkMonitor: NetworkHealthMonitor? = null
 ) {
     val mutationQueue = UnifiedMutationQueue.getInstance(db, api)
     val privateChat = PrivateChatRepository(db, api)
@@ -162,17 +164,54 @@ class TanweerRepository(
     // AUTHENTICATION & USER MANAGEMENT (REAL SERVER FIRST, NO MOCK FALLBACKS)
     // =========================================================================
 
+    private fun currentSnapshotOrOnlineAssumed(): NetworkEnvironmentSnapshot {
+        return networkMonitor?.readCurrentSnapshot()
+            ?: NetworkEnvironmentSnapshot(
+                isNetworkAvailable = true,
+                hasInternetCapability = true,
+                isValidated = true
+            )
+    }
+
+    private fun buildClassifiedFailureMessage(classified: ClassifiedError): String {
+        if (!classified.isNetworkOrTransportIssue && !classified.serverMessage.isNullOrBlank()) {
+            return classified.serverMessage
+        }
+        return when (classified.category) {
+            NetworkFailureCategory.NO_NETWORK -> "لا يوجد اتصال بالشبكة حالياً، فعّل Wi-Fi أو بيانات الهاتف ثم أعد المحاولة."
+            NetworkFailureCategory.WIFI_NO_INTERNET -> "شبكة Wi-Fi متصلة لكن لا يتوفر وصول فعلي للإنترنت عبرها."
+            NetworkFailureCategory.CAPTIVE_PORTAL -> "الشبكة الحالية تتطلب تسجيل الدخول عبر المتصفح أولاً."
+            NetworkFailureCategory.DNS_TANWEER_ONLY,
+            NetworkFailureCategory.DNS_CLOUDFLARE_WORKERS,
+            NetworkFailureCategory.DNS_GENERAL -> "تعذر ترجمة اسم خادم تنوير عبر DNS. استخدم «مساعدة الاتصال» لفحص الشبكة."
+            NetworkFailureCategory.ISP_OR_PATH_RESTRICTION -> "تعذر الوصول إلى خادم تنوير عبر المسار الحالي رغم اتصال الشبكة."
+            NetworkFailureCategory.VPN_INTERFERENCE -> "انقطع الاتصال عبر مسار VPN الحالي. جرّب فحص الاتصال أو تبديل الشبكة."
+            NetworkFailureCategory.TIMEOUT -> "انتهت مهلة انتظار الخادم. تأكد من استقرار الشبكة وأعد المحاولة."
+            NetworkFailureCategory.CONNECTION_REFUSED_OR_RESET -> "انقطع الاتصال قبل إتمام الرد من الخادم. يمكنك إعادة المحاولة أو فحص الاتصال."
+            NetworkFailureCategory.TLS_CERTIFICATE_ERROR -> "تعذر التحقق من شهادة الأمان (HTTPS). راجع تاريخ ووقت الهاتف أو الشبكة."
+            NetworkFailureCategory.HTTP_400_CLIENT,
+            NetworkFailureCategory.HTTP_401_UNAUTHORIZED,
+            NetworkFailureCategory.HTTP_403_FORBIDDEN,
+            NetworkFailureCategory.HTTP_404_NOT_FOUND,
+            NetworkFailureCategory.HTTP_429_RATE_LIMITED,
+            NetworkFailureCategory.HTTP_5XX_SERVER -> classified.serverMessage ?: "تعذر إتمام الطلب (${classified.httpCode ?: "-"})"
+            NetworkFailureCategory.UNKNOWN -> classified.serverMessage ?: "تعذر إتمام الطلب بسبب خطأ غير متوقع."
+        }
+    }
+
     suspend fun register(
         fullName: String,
         phone: String,
         pass: String,
         gradeId: Int,
-        sectionId: String
+        sectionId: String,
+        idempotencyKey: String? = null
     ): Result<Pair<User, String>> = withContext(Dispatchers.IO) {
         val classGroupId = "class_${gradeId}_${sectionId.uppercase()}"
         val gradeName = SchoolHierarchy.getGradeName(gradeId)
         val secAr = SchoolHierarchy.getSectionArabicName(sectionId)
         val groupName = "$gradeName — شعبة $secAr"
+        val snapshotBefore = currentSnapshotOrOnlineAssumed()
 
         try {
             val req = RegisterRequest(
@@ -185,9 +224,10 @@ class TanweerRepository(
                 platform = "Android",
                 appVersion = com.magd.tanweer.BuildConfig.VERSION_NAME
             )
-            val res = api.register(req)
+            val res = api.register(req, idempotencyKey = idempotencyKey)
             val body = res.body()
             if (res.isSuccessful && body?.success == true && body.user != null && body.token != null) {
+                networkMonitor?.recordPrimaryApiOutcome(succeeded = true, wasNetworkError = false, snapshot = snapshotBefore)
                 NetworkModule.setAuthToken(body.token)
                 db.userDao().insertUser(
                     UserEntity(
@@ -218,16 +258,43 @@ class TanweerRepository(
                 mutationQueue.start()
                 Result.success(Pair(body.user, body.recoveryCode ?: ""))
             } else {
-                val errorMsg = body?.error?.message ?: res.errorBody()?.string()?.takeIf { it.isNotBlank() } ?: "تعذر إنشاء الحساب، يرجى المحاولة لاحقاً"
-                Result.failure(Exception(errorMsg))
+                val apiError = NetworkExceptionClassifier.extractServerError(res, body?.error)
+                val classified = NetworkExceptionClassifier.classifyHttpFailure(
+                    statusCode = res.code(),
+                    apiError = apiError,
+                    defaultClientMessage = "تعذر إنشاء الحساب، يرجى مراجعة البيانات والمحاولة لاحقاً"
+                )
+                networkMonitor?.recordPrimaryApiOutcome(succeeded = false, wasNetworkError = false, snapshot = snapshotBefore)
+                Result.failure(
+                    TanweerNetworkException(
+                        classifiedError = classified,
+                        message = buildClassifiedFailureMessage(classified)
+                    )
+                )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e("TanweerRepository", "Registration network error", e)
-            Result.failure(Exception("تعذر الاتصال بالسيرفر. يرجى التحقق من اتصال الإنترنت"))
+            Log.e("TanweerRepository", "Registration network error: ${e::class.java.simpleName}", e)
+            val snapshotAfter = currentSnapshotOrOnlineAssumed()
+            val classified = NetworkExceptionClassifier.classifyThrowable(e, snapshotAfter)
+            networkMonitor?.recordPrimaryApiOutcome(
+                succeeded = false,
+                wasNetworkError = classified.isNetworkOrTransportIssue,
+                snapshot = snapshotAfter
+            )
+            Result.failure(
+                TanweerNetworkException(
+                    classifiedError = classified,
+                    message = buildClassifiedFailureMessage(classified),
+                    cause = e
+                )
+            )
         }
     }
 
     suspend fun login(phone: String, pass: String): Result<User> = withContext(Dispatchers.IO) {
+        val snapshotBefore = currentSnapshotOrOnlineAssumed()
         try {
             val res = api.login(
                 LoginRequest(
@@ -240,6 +307,7 @@ class TanweerRepository(
             )
             val body = res.body()
             if (res.isSuccessful && body?.success == true && body.user != null && body.token != null) {
+                networkMonitor?.recordPrimaryApiOutcome(succeeded = true, wasNetworkError = false, snapshot = snapshotBefore)
                 NetworkModule.setAuthToken(body.token)
                 db.userDao().insertUser(
                     UserEntity(
@@ -257,16 +325,43 @@ class TanweerRepository(
                 mutationQueue.start()
                 Result.success(body.user)
             } else {
-                val errorMsg = body?.error?.message ?: "بيانات الدخول غير صحيحة"
-                Result.failure(Exception(errorMsg))
+                val apiError = NetworkExceptionClassifier.extractServerError(res, body?.error)
+                val classified = NetworkExceptionClassifier.classifyHttpFailure(
+                    statusCode = res.code(),
+                    apiError = apiError,
+                    defaultClientMessage = "تعذر إتمام تسجيل الدخول (${res.code()})"
+                )
+                networkMonitor?.recordPrimaryApiOutcome(succeeded = false, wasNetworkError = false, snapshot = snapshotBefore)
+                Result.failure(
+                    TanweerNetworkException(
+                        classifiedError = classified,
+                        message = buildClassifiedFailureMessage(classified)
+                    )
+                )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e("TanweerRepository", "Login network error", e)
-            Result.failure(Exception("تعذر الاتصال بالسيرفر للتحقق من كلمة المرور والحساب بأمان. يلزم الاتصال بالإنترنت لتسجيل الدخول."))
+            Log.e("TanweerRepository", "Login network error: ${e::class.java.simpleName}", e)
+            val snapshotAfter = currentSnapshotOrOnlineAssumed()
+            val classified = NetworkExceptionClassifier.classifyThrowable(e, snapshotAfter)
+            networkMonitor?.recordPrimaryApiOutcome(
+                succeeded = false,
+                wasNetworkError = classified.isNetworkOrTransportIssue,
+                snapshot = snapshotAfter
+            )
+            Result.failure(
+                TanweerNetworkException(
+                    classifiedError = classified,
+                    message = buildClassifiedFailureMessage(classified),
+                    cause = e
+                )
+            )
         }
     }
 
     suspend fun loginWithRecoveryCode(code: String): Result<User> = withContext(Dispatchers.IO) {
+        val snapshotBefore = currentSnapshotOrOnlineAssumed()
         try {
             val res = api.loginWithRecoveryCode(
                 RecoveryLoginRequest(
@@ -278,6 +373,7 @@ class TanweerRepository(
             )
             val body = res.body()
             if (res.isSuccessful && body?.success == true && body.user != null && body.token != null) {
+                networkMonitor?.recordPrimaryApiOutcome(succeeded = true, wasNetworkError = false, snapshot = snapshotBefore)
                 NetworkModule.setAuthToken(body.token)
                 db.userDao().insertUser(
                     UserEntity(
@@ -295,12 +391,42 @@ class TanweerRepository(
                 mutationQueue.start()
                 Result.success(body.user)
             } else {
-                val errorMsg = body?.error?.message ?: "رمز الاسترداد غير صحيح أو منتهي الصلاحية"
-                Result.failure(Exception(errorMsg))
+                val apiError = NetworkExceptionClassifier.extractServerError(res, body?.error)
+                val classified = NetworkExceptionClassifier.classifyHttpFailure(
+                    statusCode = res.code(),
+                    apiError = apiError,
+                    defaultClientMessage = if (res.code() == 401) {
+                        "رمز الاسترداد غير صحيح أو منتهي الصلاحية"
+                    } else {
+                        "تعذر التحقق من رمز الاسترداد (${res.code()})"
+                    }
+                )
+                networkMonitor?.recordPrimaryApiOutcome(succeeded = false, wasNetworkError = false, snapshot = snapshotBefore)
+                Result.failure(
+                    TanweerNetworkException(
+                        classifiedError = classified,
+                        message = buildClassifiedFailureMessage(classified)
+                    )
+                )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e("TanweerRepository", "Recovery login error", e)
-            Result.failure(Exception("تعذر الاتصال بالسيرفر للتحقق من رمز الاسترداد بأمان. يلزم الاتصال بالإنترنت."))
+            Log.e("TanweerRepository", "Recovery login error: ${e::class.java.simpleName}", e)
+            val snapshotAfter = currentSnapshotOrOnlineAssumed()
+            val classified = NetworkExceptionClassifier.classifyThrowable(e, snapshotAfter)
+            networkMonitor?.recordPrimaryApiOutcome(
+                succeeded = false,
+                wasNetworkError = classified.isNetworkOrTransportIssue,
+                snapshot = snapshotAfter
+            )
+            Result.failure(
+                TanweerNetworkException(
+                    classifiedError = classified,
+                    message = buildClassifiedFailureMessage(classified),
+                    cause = e
+                )
+            )
         }
     }
 
@@ -681,16 +807,31 @@ class TanweerRepository(
 
     private fun <T> resolveHttpError(res: retrofit2.Response<T>, defaultOfflineMsg: String): SyncResult {
         val code = res.code()
+        val apiError = NetworkExceptionClassifier.extractServerError(res)
+        val classified = NetworkExceptionClassifier.classifyHttpFailure(code, apiError, defaultOfflineMsg)
+        networkMonitor?.recordPrimaryApiOutcome(succeeded = false, wasNetworkError = false, snapshot = currentSnapshotOrOnlineAssumed())
         return when (code) {
-            401 -> SyncResult.Error("انتهت الجلسة، يرجى تسجيل الدخول مجددًا (401)")
-            403 -> SyncResult.Error("ليس لديك الصلاحية للوصول إلى هذه البيانات (403)")
-            404 -> SyncResult.Error("المورد المطلوب غير موجود (404)")
-            in 500..599 -> SyncResult.Error("خطأ في خادم تنوير (${code})، يجري المتابعة")
-            else -> SyncResult.Error(res.message()?.ifBlank { null } ?: "خطأ في الاتصال ($code)")
+            401 -> SyncResult.Error(apiError?.message?.takeIf { it.isNotBlank() } ?: "انتهت الجلسة، يرجى تسجيل الدخول مجددًا (401)")
+            403 -> SyncResult.Error(apiError?.message?.takeIf { it.isNotBlank() } ?: "ليس لديك الصلاحية للوصول إلى هذه البيانات (403)")
+            404 -> SyncResult.Error(apiError?.message?.takeIf { it.isNotBlank() } ?: "المورد المطلوب غير موجود (404)")
+            429 -> SyncResult.Error(classified.serverMessage ?: "طلبات كثيرة جداً، يرجى الانتظار قليلاً (429)", isNetworkError = false)
+            in 500..599 -> SyncResult.Error(classified.serverMessage ?: "خطأ في خادم تنوير (${code})، يجري المتابعة", isNetworkError = false)
+            else -> SyncResult.Error(
+                classified.serverMessage ?: res.message()?.ifBlank { null } ?: "خطأ في الاتصال ($code)",
+                isNetworkError = false
+            )
         }
     }
 
     private fun resolveException(e: Exception, offlineReason: String): SyncResult {
+        if (e is CancellationException) throw e
+        val snapshot = currentSnapshotOrOnlineAssumed()
+        val classified = NetworkExceptionClassifier.classifyThrowable(e, snapshot)
+        networkMonitor?.recordPrimaryApiOutcome(
+            succeeded = false,
+            wasNetworkError = classified.isNetworkOrTransportIssue,
+            snapshot = snapshot
+        )
         return if (e is java.io.IOException || e is java.net.SocketTimeoutException || e is java.net.UnknownHostException) {
             SyncResult.Offline(offlineReason)
         } else {
@@ -712,6 +853,7 @@ class TanweerRepository(
             if (!res.isSuccessful) {
                 return@withContext resolveHttpError(res, "أوفلاين: الملف الشخصي")
             }
+            networkMonitor?.recordPrimaryApiOutcome(succeeded = true, wasNetworkError = false, snapshot = currentSnapshotOrOnlineAssumed())
 
             val body = res.body()
             val user = body?.user

@@ -1,4 +1,4 @@
-﻿import { readChatRequestBody, recordGroupSystemEvent } from './chat';
+import { readChatRequestBody, recordGroupSystemEvent } from './chat';
 import { Env, UserContext } from '../env';
 import { generateId } from '../lib/ids';
 import { mapGroup } from '../lib/mappers';

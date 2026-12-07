@@ -1,4 +1,4 @@
-﻿import { Env } from './env';
+import { Env } from './env';
 import { handleApiRoute } from './router';
 import { checkRateLimit } from './middleware/rateLimit';
 import { errorResponse, jsonResponse } from './lib/response';
@@ -66,7 +66,7 @@ export default {
         headers: {
           'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, PATCH, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Device-Id, X-App-Version',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Device-Id, X-App-Version, Idempotency-Key',
         },
       });
     }

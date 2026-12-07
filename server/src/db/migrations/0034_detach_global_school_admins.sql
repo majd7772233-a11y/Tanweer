@@ -1,4 +1,4 @@
-﻿-- 0034_detach_global_school_admins.sql
+-- 0034_detach_global_school_admins.sql
 -- A global school ADMIN has no academic class assignment or active CLASS membership.
 -- Preserve the previous assignment and memberships privately so a later role change
 -- can restore the account without silently losing its former class context.

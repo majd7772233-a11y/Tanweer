@@ -12,7 +12,7 @@
 - Durable Object class: GroupChatDO
 - Worker binding: CHAT
 - SQL migrations: src/db/migrations/
-- يوجد 48 ملف migration حتى 0050_group_chat_voice_notes.sql في نقطة توثيق 6 ديسمبر 2026. اقرأ حالة D1 الحية قبل أي migration.
+- يوجد 49 ملف migration حتى `0051_auth_idempotency.sql` (تشمل `auth_idempotency_keys` لدعم ترويسة `Idempotency-Key` الاختيارية في `POST /api/v1/auth/register`). اقرأ حالة D1 الحية قبل أي migration.
 
 اسم tanweer-staging-db يحتوي على كلمة staging لأسباب تاريخية فقط؛ هذه قاعدة البيانات النشطة الوحيدة للـAPI الموحد. لا توجد بيئة Worker staging نشطة.
 
@@ -112,7 +112,7 @@
 
 هذا المسار يغيّر قاعدة البيانات وينشر Worker؛ لذلك لا تطلقه إلا بعد طلب وموافقة صريحة، وقراءة كل migration معلقة ومراجعة النسخة الاحتياطية والـdiff. نجاح CI أو dry-run لا يمنح إذن نشر.
 
-GitHub branch metadata أعاد protected=false للفرعين main وwork/release-readiness في نقطة التحقق بتاريخ 6 ديسمبر 2026. حارس Workflow ليس GitHub Branch Protection ولا يمنع بالضرورة direct pushes. لا تدّعِ وجود Required Status Checks ما لم تتحقق من Rulesets الحية.
+نموذج التطوير المعتمد يستخدم main وحده؛ فرع work/release-readiness مرجع تاريخي مدمج بالكامل ولا يُستخدم للعمل. حراس Workflows ليست بديلاً عن GitHub Rulesets أو Required Status Checks، ولا تثبت وحدها وجود حماية من الدفع المباشر.
 
 ### أسرار GitHub التي يستهلكها Workflow
 

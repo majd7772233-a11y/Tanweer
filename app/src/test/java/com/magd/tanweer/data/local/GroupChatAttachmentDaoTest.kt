@@ -1,4 +1,4 @@
-﻿package com.magd.tanweer.data.local
+package com.magd.tanweer.data.local
 
 import android.content.Context
 import androidx.room.Room

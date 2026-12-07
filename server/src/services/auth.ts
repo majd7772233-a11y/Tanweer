@@ -1,5 +1,5 @@
 import { Env } from '../env';
-import { hashPassword, verifyPassword, verifyPasswordWithDetails, hashString, generateRecoveryCode, generateRandomToken, LEGACY_DEFAULT_PEPPER, encryptSensitivePayload } from '../lib/crypto';
+import { hashPassword, verifyPassword, verifyPasswordWithDetails, hashString, generateRecoveryCode, generateRandomToken, LEGACY_DEFAULT_PEPPER, encryptSensitivePayload, decryptSensitivePayload } from '../lib/crypto';
 import { generateId } from '../lib/ids';
 import { validateArabicFullName, validateYemenPhoneNumber, evaluatePasswordStrength, isValidGradeSection } from '../lib/validation';
 import { errorResponse, jsonResponse } from '../lib/response';
@@ -7,6 +7,20 @@ import { getCurrentAcademicYearId } from '../lib/school';
 import { Role, normalizeRole, sanitizePublicRole } from '../lib/roles';
 import { buildNewDeviceSessionStatements, createDeviceSession, revokeCreatedDeviceSession } from './devices';
 import { buildRecoveryCodeRotationStatements } from './notifications';
+
+const REGISTER_IDEMPOTENCY_ROUTE = 'POST /api/v1/auth/register';
+const IDEMPOTENCY_KEY_TTL_MS = 24 * 60 * 60 * 1000;
+
+async function releaseProcessingIdempotencyKey(env: Env, idempotencyKey: string): Promise<void> {
+  if (!idempotencyKey) return;
+  try {
+    await env.DB.prepare(
+      `DELETE FROM auth_idempotency_keys WHERE route = ? AND idempotency_key = ? AND status = 'PROCESSING'`
+    ).bind(REGISTER_IDEMPOTENCY_ROUTE, idempotencyKey).run();
+  } catch (cleanupError) {
+    console.error('Failed to release processing idempotency key:', cleanupError);
+  }
+}
 
 function resolveDeviceIdentity(request: Request, requestedId?: string, requestedPlatform?: string, requestedVersion?: string) {
   const rawDeviceId = (requestedId || request.headers.get('X-Device-Id') || generateId('dev')).trim();
@@ -77,143 +91,267 @@ export async function handleRegister(request: Request, env: Env): Promise<Respon
   }
 
   const classGroupId = `class_${body.gradeId}_${body.sectionId.toUpperCase()}`;
+  const normalizedFullName = body.fullName.trim().replace(/\s+/g, ' ');
+  const normalizedSectionId = body.sectionId.toUpperCase();
+  const normalizedEmail = body.email?.trim() || null;
+
   const deviceIdentity = resolveDeviceIdentity(request, body.deviceId, body.platform, body.appVersion);
   if (!deviceIdentity) {
     return errorResponse('INVALID_DEVICE_ID', 'معرّف الجهاز غير صالح. حدّث التطبيق وحاول مجدداً.', 400);
   }
 
-  const existingUser = await env.DB.prepare(
-    `SELECT id, password_hash, grade_id, section_id, status FROM users WHERE phone_number = ?`
-  ).bind(normalizedPhone).first<{ id: string; password_hash: string; grade_id: number; section_id: string; status?: string }>();
-
-  let userId: string;
-
-  if (existingUser) {
-    if (existingUser.status === 'DISABLED') return errorResponse('ACCOUNT_DISABLED', 'هذا الحساب موقوف من قِبل إدارة المنظومة، يرجى التواصل مع الإدارة', 403);
-    // Registration is creation-only. Missing/expired sessions are normal after logout.
-    const storedClassGroupId = `class_${existingUser.grade_id}_${existingUser.section_id.toUpperCase()}`;
-    const storedClassMembership = await env.DB.prepare(`SELECT status FROM group_members WHERE group_id = ? AND user_id = ?`)
-      .bind(storedClassGroupId, existingUser.id).first<{ status: string }>();
-    if (storedClassMembership?.status === 'BANNED') {
-      return errorResponse('GROUP_BANNED', 'تم حظرك من هذه المجموعة، ولا يمكن استعادة عضويتك عبر إعادة التسجيل', 403);
-    }
-    return errorResponse('PHONE_EXISTS', 'رقم الهاتف مسجل مسبقًا. سجّل الدخول أو استخدم رمز الاسترداد؛ لا يمكن تغيير الصف أو إعادة تنشيط عضوية عبر التسجيل.', 409);
+  const rawIdempotencyKey = request.headers.get('Idempotency-Key')?.trim() || '';
+  if (rawIdempotencyKey && !/^[A-Za-z0-9._:-]{8,128}$/.test(rawIdempotencyKey)) {
+    return errorResponse('INVALID_IDEMPOTENCY_KEY', 'مفتاح عدم التكرار غير صالح.', 400);
   }
-
-  userId = generateId('user');
 
   const now = Date.now();
-  // Fail early for incomplete-registration repair when this account already uses
-  // all three other device slots. The final insert also checks the limit atomically.
-  if (await isDeviceLimitReached(env, userId, deviceIdentity.deviceId, now)) {
-    return errorResponse(
-      'DEVICE_LIMIT_REACHED',
-      'وصلت إلى الحد الأقصى وهو 3 أجهزة نشطة للحساب. أزل جهازاً قديماً من الإعدادات ثم أعد المحاولة.',
-      403
+  let idempotencyReserved = false;
+
+  if (rawIdempotencyKey) {
+    const passwordFingerprint = await hashString(body.password, pepper);
+    const requestFingerprint = await hashString(
+      JSON.stringify({
+        phone: normalizedPhone,
+        fullName: normalizedFullName,
+        gradeId: body.gradeId,
+        sectionId: normalizedSectionId,
+        email: normalizedEmail || '',
+        passwordFingerprint,
+      }),
+      pepper
     );
-  }
 
-  const { hash: passwordHash } = await hashPassword(body.password, pepper);
-  const recoveryCode = generateRecoveryCode();
-  const recoveryCodeHash = await hashString(recoveryCode.replace(/[\s\-]/g, '').toUpperCase(), pepper);
+    await env.DB.prepare(
+      `DELETE FROM auth_idempotency_keys WHERE route = ? AND idempotency_key = ? AND expires_at <= ?`
+    ).bind(REGISTER_IDEMPOTENCY_ROUTE, rawIdempotencyKey, now).run();
 
-  const gradeNameMap: Record<number, string> = {
-    7: 'الصف السابع',
-    8: 'الصف الثامن',
-    9: 'الصف التاسع',
-    10: 'الأول الثانوي',
-    11: 'الثاني الثانوي',
-    12: 'الثالث الثانوي'
-  };
-  const groupName = `${gradeNameMap[body.gradeId]} — شعبة (${body.sectionId.toUpperCase()})`;
-  const academicYear = await getCurrentAcademicYearId(env.DB);
+    const reserveRes = await env.DB.prepare(
+      `INSERT OR IGNORE INTO auth_idempotency_keys
+       (route, idempotency_key, request_hash, status, created_at, updated_at, expires_at)
+       VALUES (?, ?, ?, 'PROCESSING', ?, ?, ?)`
+    ).bind(
+      REGISTER_IDEMPOTENCY_ROUTE,
+      rawIdempotencyKey,
+      requestFingerprint,
+      now,
+      now,
+      now + IDEMPOTENCY_KEY_TTL_MS
+    ).run();
 
-  const token = generateRandomToken();
-  const tokenHash = await hashString(token, pepper);
-  const sessionId = generateId('sess');
-  const deviceId = body.deviceId || generateId('dev');
-  const expiresAt = now + 90 * 24 * 3600 * 1000;
+    if (reserveRes.meta?.changes !== 1) {
+      const existingRecord = await env.DB.prepare(
+        `SELECT request_hash, status, response_status, encrypted_response_payload
+         FROM auth_idempotency_keys
+         WHERE route = ? AND idempotency_key = ?`
+      ).bind(REGISTER_IDEMPOTENCY_ROUTE, rawIdempotencyKey).first<{
+        request_hash: string;
+        status: string;
+        response_status: number | null;
+        encrypted_response_payload: string | null;
+      }>();
 
-  // Registration also stores a durable credential record and encrypted private notification.
-  const recoveryTokenId = generateId('rec_tok');
-  const recoveryPayload = await encryptSensitivePayload(JSON.stringify({ recoveryCode }), pepper);
+      if (!existingRecord || existingRecord.status === 'PROCESSING') {
+        if (existingRecord && existingRecord.request_hash !== requestFingerprint) {
+          return errorResponse(
+            'IDEMPOTENCY_KEY_CONFLICT',
+            'تم استخدام مفتاح عدم التكرار نفسه مع بيانات تسجيل مختلفة.',
+            409
+          );
+        }
+        return errorResponse(
+          'REGISTRATION_IN_PROGRESS',
+          'طلب إنشاء الحساب قيد المعالجة حالياً. يرجى الانتظار قليلاً ثم إعادة المحاولة.',
+          409
+        );
+      }
 
-  // Single atomic batch execution for all registration entities
-  const batchStatements = [];
+      if (existingRecord.request_hash !== requestFingerprint) {
+        return errorResponse(
+          'IDEMPOTENCY_KEY_CONFLICT',
+          'تم استخدام مفتاح عدم التكرار نفسه مع بيانات تسجيل مختلفة.',
+          409
+        );
+      }
 
-  batchStatements.push(
-    env.DB.prepare(
-      `INSERT INTO users (id, phone_number, password_hash, full_name, grade_id, section_id, email, recovery_code_hash, role, last_seen, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(userId, normalizedPhone, passwordHash, body.fullName.trim().replace(/\s+/g, ' '),
-      body.gradeId, body.sectionId.toUpperCase(), body.email?.trim() || null, recoveryCodeHash, Role.STUDENT, now, now, now)
-  );
+      if (existingRecord.status === 'COMPLETED' && existingRecord.encrypted_response_payload) {
+        try {
+          const decrypted = await decryptSensitivePayload(existingRecord.encrypted_response_payload, pepper);
+          const replayedBody = JSON.parse(decrypted);
+          return jsonResponse(replayedBody, existingRecord.response_status || 200);
+        } catch (replayError) {
+          console.error('Failed to decrypt idempotent registration response:', replayError);
+          return errorResponse(
+            'AUTHENTICATION_UNAVAILABLE',
+            'تعذر استعادة نتيجة التسجيل السابقة بأمان. حاول تسجيل الدخول برقم الهاتف أو أعد المحاولة لاحقاً.',
+            503
+          );
+        }
+      }
 
-  batchStatements.push(...buildRecoveryCodeRotationStatements(
-    env.DB, userId, recoveryTokenId, recoveryCodeHash, recoveryPayload, userId, now
-  ));
-
-  batchStatements.push(
-    env.DB.prepare(
-      `INSERT OR IGNORE INTO groups (id, name, type, description, academic_year_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).bind(classGroupId, groupName, 'CLASS', `المجموعة الدراسية الرسمية لـ ${groupName}`, academicYear, now)
-  );
-
-  batchStatements.push(
-    env.DB.prepare(
-      `INSERT OR IGNORE INTO group_sections (group_id, grade_id, section_id)
-       VALUES (?, ?, ?)`
-    ).bind(classGroupId, body.gradeId, body.sectionId.toUpperCase())
-  );
-
-  // Registration only creates the first class membership; it never reactivates an existing one.
-  batchStatements.push(env.DB.prepare(`INSERT OR IGNORE INTO group_members (group_id, user_id, role, status, joined_at) VALUES (?, ?, ?, 'ACTIVE', ?)`).bind(classGroupId, userId, Role.STUDENT, now));
-
-  const deviceSessionStatements = buildNewDeviceSessionStatements(env, {
-    userId,
-    deviceId: deviceIdentity.deviceId,
-    sessionId,
-    tokenHash,
-    expiresAt,
-    platform: deviceIdentity.platform,
-    appVersion: deviceIdentity.appVersion,
-    now,
-  });
-  const sessionInsertResultIndex = batchStatements.length + 1;
-  batchStatements.push(...deviceSessionStatements);
-
-  let registrationResults: any[] = [];
-  if (typeof env.DB.batch === 'function') {
-    registrationResults = await env.DB.batch(batchStatements);
-  } else {
-    for (const stmt of batchStatements) {
-      registrationResults.push(await stmt.run());
+      return errorResponse(
+        'REGISTRATION_IN_PROGRESS',
+        'طلب إنشاء الحساب قيد المعالجة حالياً. يرجى الانتظار قليلاً ثم إعادة المحاولة.',
+        409
+      );
     }
+
+    idempotencyReserved = true;
   }
 
-  if (registrationResults[sessionInsertResultIndex]?.meta?.changes !== 1) {
-    return errorResponse(
-      'DEVICE_LIMIT_REACHED',
-      'وصلت إلى الحد الأقصى وهو 3 أجهزة نشطة للحساب. أزل جهازاً قديماً من أحد أجهزتك ثم أعد المحاولة.',
-      403
+  try {
+    const existingUser = await env.DB.prepare(
+      `SELECT id, password_hash, grade_id, section_id, status FROM users WHERE phone_number = ?`
+    ).bind(normalizedPhone).first<{ id: string; password_hash: string; grade_id: number; section_id: string; status?: string }>();
+
+    if (existingUser) {
+      if (idempotencyReserved) await releaseProcessingIdempotencyKey(env, rawIdempotencyKey);
+      if (existingUser.status === 'DISABLED') return errorResponse('ACCOUNT_DISABLED', 'هذا الحساب موقوف من قِبل إدارة المنظومة، يرجى التواصل مع الإدارة', 403);
+      // Registration is creation-only. Missing/expired sessions are normal after logout.
+      const storedClassGroupId = `class_${existingUser.grade_id}_${existingUser.section_id.toUpperCase()}`;
+      const storedClassMembership = await env.DB.prepare(`SELECT status FROM group_members WHERE group_id = ? AND user_id = ?`)
+        .bind(storedClassGroupId, existingUser.id).first<{ status: string }>();
+      if (storedClassMembership?.status === 'BANNED') {
+        return errorResponse('GROUP_BANNED', 'تم حظرك من هذه المجموعة، ولا يمكن استعادة عضويتك عبر إعادة التسجيل', 403);
+      }
+      return errorResponse('PHONE_EXISTS', 'رقم الهاتف مسجل مسبقًا. سجّل الدخول أو استخدم رمز الاسترداد؛ لا يمكن تغيير الصف أو إعادة تنشيط عضوية عبر التسجيل.', 409);
+    }
+
+    const userId = generateId('user');
+
+    // Fail early for incomplete-registration repair when this account already uses
+    // all three other device slots. The final insert also checks the limit atomically.
+    if (await isDeviceLimitReached(env, userId, deviceIdentity.deviceId, now)) {
+      if (idempotencyReserved) await releaseProcessingIdempotencyKey(env, rawIdempotencyKey);
+      return errorResponse(
+        'DEVICE_LIMIT_REACHED',
+        'وصلت إلى الحد الأقصى وهو 3 أجهزة نشطة للحساب. أزل جهازاً قديماً من الإعدادات ثم أعد المحاولة.',
+        403
+      );
+    }
+
+    const { hash: passwordHash } = await hashPassword(body.password, pepper);
+    const recoveryCode = generateRecoveryCode();
+    const recoveryCodeHash = await hashString(recoveryCode.replace(/[\s\-]/g, '').toUpperCase(), pepper);
+
+    const gradeNameMap: Record<number, string> = {
+      7: 'الصف السابع',
+      8: 'الصف الثامن',
+      9: 'الصف التاسع',
+      10: 'الأول الثانوي',
+      11: 'الثاني الثانوي',
+      12: 'الثالث الثانوي'
+    };
+    const groupName = `${gradeNameMap[body.gradeId]} — شعبة (${normalizedSectionId})`;
+    const academicYear = await getCurrentAcademicYearId(env.DB);
+
+    const token = generateRandomToken();
+    const tokenHash = await hashString(token, pepper);
+    const sessionId = generateId('sess');
+    const expiresAt = now + 90 * 24 * 3600 * 1000;
+
+    // Registration also stores a durable credential record and encrypted private notification.
+    const recoveryTokenId = generateId('rec_tok');
+    const recoveryPayload = await encryptSensitivePayload(JSON.stringify({ recoveryCode }), pepper);
+
+    const responseBody = {
+      success: true,
+      token,
+      recoveryCode,
+      user: {
+        id: userId,
+        fullName: normalizedFullName,
+        phoneNumber: normalizedPhone,
+        gradeId: body.gradeId,
+        sectionId: normalizedSectionId,
+        role: Role.STUDENT,
+        defaultGroupId: classGroupId,
+      },
+    };
+
+    // Single atomic batch execution for all registration entities
+    const batchStatements = [];
+
+    batchStatements.push(
+      env.DB.prepare(
+        `INSERT INTO users (id, phone_number, password_hash, full_name, grade_id, section_id, email, recovery_code_hash, role, last_seen, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(userId, normalizedPhone, passwordHash, normalizedFullName,
+        body.gradeId, normalizedSectionId, normalizedEmail, recoveryCodeHash, Role.STUDENT, now, now, now)
     );
-  }
 
-  return jsonResponse({
-    success: true,
-    token,
-    recoveryCode,
-    user: {
-      id: userId,
-      fullName: body.fullName.trim().replace(/\s+/g, ' '),
-      phoneNumber: normalizedPhone,
-      gradeId: body.gradeId,
-      sectionId: body.sectionId.toUpperCase(),
-      role: Role.STUDENT,
-      defaultGroupId: classGroupId,
-    },
-  });
+    batchStatements.push(...buildRecoveryCodeRotationStatements(
+      env.DB, userId, recoveryTokenId, recoveryCodeHash, recoveryPayload, userId, now
+    ));
+
+    batchStatements.push(
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO groups (id, name, type, description, academic_year_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).bind(classGroupId, groupName, 'CLASS', `المجموعة الدراسية الرسمية لـ ${groupName}`, academicYear, now)
+    );
+
+    batchStatements.push(
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO group_sections (group_id, grade_id, section_id)
+         VALUES (?, ?, ?)`
+      ).bind(classGroupId, body.gradeId, normalizedSectionId)
+    );
+
+    // Registration only creates the first class membership; it never reactivates an existing one.
+    batchStatements.push(env.DB.prepare(`INSERT OR IGNORE INTO group_members (group_id, user_id, role, status, joined_at) VALUES (?, ?, ?, 'ACTIVE', ?)`).bind(classGroupId, userId, Role.STUDENT, now));
+
+    const deviceSessionStatements = buildNewDeviceSessionStatements(env, {
+      userId,
+      deviceId: deviceIdentity.deviceId,
+      sessionId,
+      tokenHash,
+      expiresAt,
+      platform: deviceIdentity.platform,
+      appVersion: deviceIdentity.appVersion,
+      now,
+    });
+    const sessionInsertResultIndex = batchStatements.length + 1;
+    batchStatements.push(...deviceSessionStatements);
+
+    if (idempotencyReserved) {
+      const encryptedResponsePayload = await encryptSensitivePayload(JSON.stringify(responseBody), pepper);
+      batchStatements.push(
+        env.DB.prepare(
+          `UPDATE auth_idempotency_keys
+           SET status = 'COMPLETED', response_status = 200, encrypted_response_payload = ?, updated_at = ?
+           WHERE route = ? AND idempotency_key = ? AND status = 'PROCESSING'`
+        ).bind(encryptedResponsePayload, now, REGISTER_IDEMPOTENCY_ROUTE, rawIdempotencyKey)
+      );
+    }
+
+    let registrationResults: any[] = [];
+    if (typeof env.DB.batch === 'function') {
+      registrationResults = await env.DB.batch(batchStatements);
+    } else {
+      for (const stmt of batchStatements) {
+        registrationResults.push(await stmt.run());
+      }
+    }
+
+    if (registrationResults[sessionInsertResultIndex]?.meta?.changes !== 1) {
+      if (idempotencyReserved) await releaseProcessingIdempotencyKey(env, rawIdempotencyKey);
+      return errorResponse(
+        'DEVICE_LIMIT_REACHED',
+        'وصلت إلى الحد الأقصى وهو 3 أجهزة نشطة للحساب. أزل جهازاً قديماً من أحد أجهزتك ثم أعد المحاولة.',
+        403
+      );
+    }
+
+    return jsonResponse(responseBody);
+  } catch (error: any) {
+    if (idempotencyReserved) await releaseProcessingIdempotencyKey(env, rawIdempotencyKey);
+    const msg = String(error?.message || '');
+    if (msg.includes('UNIQUE constraint failed') && msg.includes('phone_number')) {
+      return errorResponse('PHONE_EXISTS', 'رقم الهاتف مسجل مسبقًا. سجّل الدخول أو استخدم رمز الاسترداد؛ لا يمكن تغيير الصف أو إعادة تنشيط عضوية عبر التسجيل.', 409);
+    }
+    throw error;
+  }
 }
 
 export async function handleLogin(request: Request, env: Env): Promise<Response> {

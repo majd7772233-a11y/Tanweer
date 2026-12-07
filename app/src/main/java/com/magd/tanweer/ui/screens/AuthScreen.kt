@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -44,10 +45,13 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.SchoolHierarchy
 import com.magd.tanweer.ui.TanweerViewModel
 import com.magd.tanweer.ui.components.GlassButton
 import com.magd.tanweer.ui.components.GlassCard
+import com.magd.tanweer.ui.components.GlassOutlinedButton
 import com.magd.tanweer.ui.components.GlassTextField
 import com.magd.tanweer.ui.theme.*
 import com.magd.tanweer.util.ArabicNameValidator
@@ -69,18 +73,20 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
-    var authMode by remember { mutableStateOf(AuthMode.REGISTER) }
+    val authState by viewModel.authUiState.collectAsStateWithLifecycle()
+    val latestDiagnosticReport by viewModel.latestDiagnosticReport.collectAsStateWithLifecycle()
+    val recoveryReadyNotice by viewModel.recoveryReadyNotice.collectAsStateWithLifecycle()
 
-    var fullName by remember { mutableStateOf("") }
-    var rawPhoneDigits by remember { mutableStateOf("") } // strictly 9 digits e.g. "777123456"
-    var password by remember { mutableStateOf("") }
-    var isPasswordVisible by remember { mutableStateOf(false) }
-    var recoveryCodeInput by remember { mutableStateOf("") }
-
-    var selectedGradeId by remember { mutableIntStateOf(11) } // Default 2nd Secondary
-    var selectedSectionId by remember { mutableStateOf("B") } // Default Section B
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var isLoading by remember { mutableStateOf(false) }
+    val authMode = authState.authMode
+    val fullName = authState.fullName
+    val rawPhoneDigits = authState.rawPhoneDigits
+    val password = authState.password
+    val isPasswordVisible = authState.isPasswordVisible
+    val recoveryCodeInput = authState.recoveryCodeInput
+    val selectedGradeId = authState.selectedGradeId
+    val selectedSectionId = authState.selectedSectionId
+    val errorMessage = authState.errorMessage
+    val isLoading = authState.isSubmitting
 
     // Live Validation States
     val nameValidation = remember(fullName) {
@@ -97,19 +103,13 @@ fun AuthScreen(
 
     val currentGrade = SchoolHierarchy.grades.find { it.id == selectedGradeId } ?: SchoolHierarchy.grades[4]
 
-    // If grade changes, ensure section is valid
-    LaunchedEffect(selectedGradeId) {
-        if (!currentGrade.allowedSections.contains(selectedSectionId)) {
-            selectedSectionId = currentGrade.allowedSections.firstOrNull() ?: "A"
-        }
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MidnightBackground)
             .statusBarsPadding()
             .navigationBarsPadding()
+            .testTag("auth_screen")
     ) {
         Column(
             modifier = Modifier
@@ -161,13 +161,14 @@ fun AuthScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (authMode == AuthMode.REGISTER) CyanAccent else Color.Transparent)
-                        .clickable {
-                            authMode = AuthMode.REGISTER
-                            errorMessage = null
+                        .clickable(enabled = !isLoading) {
+                            viewModel.updateAuthMode(AuthMode.REGISTER)
                         }
-                        .padding(vertical = 10.dp),
+                        .padding(vertical = 10.dp)
+                        .testTag("auth_tab_register"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -182,13 +183,14 @@ fun AuthScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (authMode == AuthMode.LOGIN_PHONE_PASS) CyanAccent else Color.Transparent)
-                        .clickable {
-                            authMode = AuthMode.LOGIN_PHONE_PASS
-                            errorMessage = null
+                        .clickable(enabled = !isLoading) {
+                            viewModel.updateAuthMode(AuthMode.LOGIN_PHONE_PASS)
                         }
-                        .padding(vertical = 10.dp),
+                        .padding(vertical = 10.dp)
+                        .testTag("auth_tab_login"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -203,13 +205,14 @@ fun AuthScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (authMode == AuthMode.LOGIN_RECOVERY_CODE) CyanAccent else Color.Transparent)
-                        .clickable {
-                            authMode = AuthMode.LOGIN_RECOVERY_CODE
-                            errorMessage = null
+                        .clickable(enabled = !isLoading) {
+                            viewModel.updateAuthMode(AuthMode.LOGIN_RECOVERY_CODE)
                         }
-                        .padding(vertical = 10.dp),
+                        .padding(vertical = 10.dp)
+                        .testTag("auth_tab_recovery"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -223,32 +226,115 @@ fun AuthScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Error Banner
+            // Error & Diagnostic Banner
             AnimatedVisibility(
-                visible = errorMessage != null,
+                visible = errorMessage != null || recoveryReadyNotice != null,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
-                if (errorMessage != null) {
-                    GlassCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 16.dp),
-                        backgroundColor = Color(0x33FF3366),
-                        borderColor = RubyRed
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(12.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (recoveryReadyNotice != null) {
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_recovery_ready_banner"),
+                            backgroundColor = EmeraldGreen.copy(alpha = 0.14f),
+                            borderColor = EmeraldGreen
                         ) {
-                            Text(text = "⚠️", fontSize = tanweerTextSize(16f))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = errorMessage!!,
-                                color = Color.White,
-                                fontSize = tanweerTextSize(13f),
-                                fontWeight = FontWeight.Medium
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = EmeraldGreen,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(recoveryReadyNotice!!.messageRes),
+                                        color = TextPrimary,
+                                        fontSize = tanweerTextSize(12f),
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                GlassButton(
+                                    text = stringResource(R.string.conn_help_action_retry),
+                                    icon = Icons.Default.Refresh,
+                                    color = EmeraldGreen,
+                                    textColor = TextOnAccent,
+                                    enabled = !isLoading,
+                                    onClick = { viewModel.retryLastAuthAttempt() },
+                                    testTag = "auth_recovery_retry_btn",
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+
+                    if (errorMessage != null) {
+                        GlassCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_error_banner"),
+                            backgroundColor = Color(0x33FF3366),
+                            borderColor = RubyRed
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(text = "⚠️", fontSize = tanweerTextSize(16f))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = errorMessage,
+                                        color = Color.White,
+                                        fontSize = tanweerTextSize(13f),
+                                        lineHeight = tanweerLineHeight(19f),
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                if (latestDiagnosticReport != null && authState.classifiedError?.isNetworkOrTransportIssue == true) {
+                                    Text(
+                                        text = stringResource(latestDiagnosticReport!!.causeExplanationRes),
+                                        color = TextSecondary,
+                                        fontSize = tanweerTextSize(12f),
+                                        lineHeight = tanweerLineHeight(17f)
+                                    )
+                                }
+
+                                if (authMode == AuthMode.REGISTER) {
+                                    Text(
+                                        text = stringResource(R.string.conn_help_retry_auth_safe_notice),
+                                        color = CyanAccent,
+                                        fontSize = tanweerTextSize(11f),
+                                        lineHeight = tanweerLineHeight(16f)
+                                    )
+                                }
+
+                                GlassOutlinedButton(
+                                    text = stringResource(R.string.conn_help_open_action),
+                                    icon = Icons.Default.NetworkCheck,
+                                    borderColor = CyanAccent.copy(alpha = 0.65f),
+                                    textColor = CyanAccent,
+                                    onClick = { viewModel.openAuthConnectionHelp() },
+                                    testTag = "auth_connection_help_btn",
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 }
@@ -278,12 +364,14 @@ fun AuthScreen(
                                 )
                                 GlassTextField(
                                     value = fullName,
-                                    onValueChange = { fullName = it },
+                                    onValueChange = { viewModel.updateAuthFullName(it) },
                                     label = "",
                                     placeholder = "الاسم الثلاثي",
                                     leadingIcon = Icons.Default.Person,
                                     isError = nameValidation != null && !nameValidation.isValid,
-                                    errorMessage = nameValidation?.errorMessage
+                                    errorMessage = nameValidation?.errorMessage,
+                                    enabled = !isLoading,
+                                    testTag = "register_fullname_input"
                                 )
                                 if (nameValidation?.isValid == true) {
                                     Row(
@@ -306,7 +394,7 @@ fun AuthScreen(
                             YemenPhoneInputField(
                                 phoneDigits = rawPhoneDigits,
                                 onPhoneChange = { digits ->
-                                    rawPhoneDigits = digits
+                                    viewModel.updateAuthPhoneDigits(digits)
                                 },
                                 phoneValidation = phoneValidation
                             )
@@ -314,9 +402,9 @@ fun AuthScreen(
                             // 3. Password Field with Canvas Eye Icon & Animated Strength Meter
                             CanvasPasswordInputField(
                                 password = password,
-                                onPasswordChange = { password = it },
+                                onPasswordChange = { viewModel.updateAuthPassword(it) },
                                 isPasswordVisible = isPasswordVisible,
-                                onToggleVisibility = { isPasswordVisible = !isPasswordVisible },
+                                onToggleVisibility = { viewModel.toggleAuthPasswordVisibility() },
                                 analysis = passwordAnalysis
                             )
 
@@ -347,10 +435,11 @@ fun AuthScreen(
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .defaultMinSize(minHeight = 40.dp)
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(if (isSelected) CyanGlow else MidnightSurface)
                                                 .border(1.dp, if (isSelected) CyanAccent else GlassBorderSubtle, RoundedCornerShape(10.dp))
-                                                .clickable { selectedGradeId = gId }
+                                                .clickable(enabled = !isLoading) { viewModel.updateAuthGrade(gId) }
                                                 .padding(vertical = 8.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -386,7 +475,7 @@ fun AuthScreen(
                                                 .clip(CircleShape)
                                                 .background(if (isSelected) CyanAccent else GlassSurfaceLight)
                                                 .border(1.dp, if (isSelected) CyanAccent else GlassBorderSubtle, CircleShape)
-                                                .clickable { selectedSectionId = secCode },
+                                                .clickable(enabled = !isLoading) { viewModel.updateAuthSection(secCode) },
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
@@ -411,9 +500,8 @@ fun AuthScreen(
                                 text = if (isLoading) "جاري إنشاء الحساب..." else "إنشاء الحساب والدخول 🚀",
                                 enabled = isRegisterReady && !isLoading,
                                 onClick = {
+                                    if (isLoading) return@GlassButton
                                     focusManager.clearFocus()
-                                    isLoading = true
-                                    errorMessage = null
                                     viewModel.register(
                                         fullName = fullName.trim(),
                                         phone = phoneValidation!!.fullE164,
@@ -421,19 +509,15 @@ fun AuthScreen(
                                         gradeId = selectedGradeId,
                                         sectionId = selectedSectionId,
                                         onSuccess = {
-                                            isLoading = false
                                             Toast.makeText(context, "مرحباً بك في تنوير! تم إنشاء حسابك بنجاح ✨", Toast.LENGTH_SHORT).show()
                                         },
-                                        onError = { err ->
-                                            isLoading = false
-                                            errorMessage = err
-                                        }
+                                        onError = { /* Error rendered by authUiState banner */ }
                                     )
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("submit_register_btn")
+                                    .height(48.dp),
+                                testTag = "submit_register_btn"
                             )
                         }
 
@@ -441,16 +525,16 @@ fun AuthScreen(
                             // Phone login
                             YemenPhoneInputField(
                                 phoneDigits = rawPhoneDigits,
-                                onPhoneChange = { rawPhoneDigits = it },
+                                onPhoneChange = { viewModel.updateAuthPhoneDigits(it) },
                                 phoneValidation = phoneValidation
                             )
 
                             // Password login with Canvas eye
                             CanvasPasswordInputField(
                                 password = password,
-                                onPasswordChange = { password = it },
+                                onPasswordChange = { viewModel.updateAuthPassword(it) },
                                 isPasswordVisible = isPasswordVisible,
-                                onToggleVisibility = { isPasswordVisible = !isPasswordVisible },
+                                onToggleVisibility = { viewModel.toggleAuthPasswordVisibility() },
                                 analysis = null // No strength meter on login
                             )
 
@@ -460,27 +544,22 @@ fun AuthScreen(
                                 text = if (isLoading) "جاري تسجيل الدخول..." else "تسجيل الدخول 🔓",
                                 enabled = isLoginReady && !isLoading,
                                 onClick = {
+                                    if (isLoading) return@GlassButton
                                     focusManager.clearFocus()
-                                    isLoading = true
-                                    errorMessage = null
                                     val fullPhone = "+967$rawPhoneDigits"
                                     viewModel.login(
                                         phone = fullPhone,
                                         pass = password.trim(),
                                         onSuccess = {
-                                            isLoading = false
                                             Toast.makeText(context, "تم تسجيل الدخول بنجاح! مرحباً بعودتك 🌟", Toast.LENGTH_SHORT).show()
                                         },
-                                        onError = { err ->
-                                            isLoading = false
-                                            errorMessage = err
-                                        }
+                                        onError = { /* Error rendered by authUiState banner */ }
                                     )
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("submit_login_btn")
+                                    .height(48.dp),
+                                testTag = "submit_login_btn"
                             )
                         }
 
@@ -495,10 +574,12 @@ fun AuthScreen(
                                 )
                                 GlassTextField(
                                     value = recoveryCodeInput,
-                                    onValueChange = { recoveryCodeInput = it.uppercase() },
+                                    onValueChange = { viewModel.updateAuthRecoveryCode(it.uppercase()) },
                                     label = "",
                                     placeholder = "الرمز السري للاسترداد",
-                                    leadingIcon = Icons.Default.Key
+                                    leadingIcon = Icons.Default.Key,
+                                    enabled = !isLoading,
+                                    testTag = "recovery_code_input"
                                 )
                                 Text(
                                     text = "الرمز السري الذي حصلت عليه عند إنشاء حسابك أول مرة يمكنك من استعادة حسابك مباشرة دون كلمة مرور.",
@@ -516,30 +597,50 @@ fun AuthScreen(
                                 color = WarmAmber,
                                 textColor = TextOnAccent,
                                 onClick = {
+                                    if (isLoading) return@GlassButton
                                     focusManager.clearFocus()
-                                    isLoading = true
-                                    errorMessage = null
                                     viewModel.loginWithRecoveryCode(
                                         code = recoveryCodeInput.trim(),
                                         onSuccess = {
-                                            isLoading = false
                                             Toast.makeText(context, "تم استعادة وتسجيل الدخول بنجاح! ✨", Toast.LENGTH_SHORT).show()
                                         },
-                                        onError = { err ->
-                                            isLoading = false
-                                            errorMessage = err
-                                        }
+                                        onError = { /* Error rendered by authUiState banner */ }
                                     )
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("submit_recovery_btn")
+                                    .height(48.dp),
+                                testTag = "submit_recovery_btn"
                             )
                         }
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            GlassOutlinedButton(
+                text = stringResource(R.string.conn_help_open_action),
+                icon = Icons.Default.NetworkCheck,
+                borderColor = GlassBorder,
+                textColor = TextSecondary,
+                onClick = { viewModel.openAuthConnectionHelp() },
+                testTag = "auth_footer_connection_help_btn",
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        if (authState.isConnectionHelpOpen) {
+            ConnectionHelpOverlay(
+                viewModel = viewModel,
+                retrySafeNoticeRes = if (authMode == AuthMode.REGISTER) {
+                    R.string.conn_help_retry_auth_safe_notice
+                } else {
+                    null
+                },
+                onRetryAuthOperation = { viewModel.retryLastAuthAttempt() },
+                onDismiss = { viewModel.closeAuthConnectionHelp() }
+            )
         }
     }
 }

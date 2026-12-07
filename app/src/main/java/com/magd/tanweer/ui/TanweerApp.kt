@@ -194,6 +194,7 @@ fun TanweerApp(
                     SyncStatusBar(
                         syncState = state,
                         onRefresh = refreshCurrentSync,
+                        onOpenConnectionHelp = { viewModel.openConnectionHelp() },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
@@ -310,6 +311,7 @@ fun TanweerApp(
                                         SubScreen.EVENTS -> "الفعاليات والأنشطة المدرسية 🎪"
                                         SubScreen.VERSION_CHECK -> "فحص التحديثات والإصدار 🚀"
                                         SubScreen.STORAGE_MANAGER -> "إدارة تخزين ومساحة الكتب 💾"
+                                        SubScreen.CONNECTION_HELP -> context.getString(R.string.conn_help_title)
                                         else -> ""
                                     },
                                     fontSize = tanweerTextSize(17f),
@@ -345,6 +347,7 @@ fun TanweerApp(
                                 SubScreen.EVENTS -> EventsScreen(viewModel = viewModel)
                                 SubScreen.VERSION_CHECK -> VersionCheckScreen(viewModel = viewModel)
                                 SubScreen.SIMULATIONS -> SimulationsScreen()
+                                SubScreen.CONNECTION_HELP -> ConnectionHelpScreen(viewModel = viewModel)
                                 else -> HomeScreen(viewModel = viewModel)
                             }
                         }
@@ -472,6 +475,7 @@ fun GlassBottomNavigationBar(
         SubScreen.SUBJECT_KNOWLEDGE_BASE -> "المادة" to Icons.Default.MenuBook
         SubScreen.VERSION_CHECK -> "التحديثات" to Icons.Default.SystemUpdate
         SubScreen.STORAGE_MANAGER -> "التخزين" to Icons.Default.SdCard
+        SubScreen.CONNECTION_HELP -> stringResource(R.string.conn_help_nav_label) to Icons.Default.NetworkCheck
         SubScreen.EXTRA_SECTIONS_HUB, SubScreen.NONE, SubScreen.PDF_VIEWER -> "الأقسام" to Icons.Default.DashboardCustomize
         else -> "الأقسام" to Icons.Default.DashboardCustomize
     }

@@ -1,4 +1,4 @@
-﻿package com.magd.tanweer.util
+package com.magd.tanweer.util
 
 import android.util.AtomicFile
 import org.robolectric.annotation.Implementation

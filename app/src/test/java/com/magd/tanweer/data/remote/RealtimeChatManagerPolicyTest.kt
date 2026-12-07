@@ -1,4 +1,4 @@
-﻿package com.magd.tanweer.data.remote
+package com.magd.tanweer.data.remote
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

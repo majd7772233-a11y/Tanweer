@@ -1,4 +1,4 @@
-﻿package com.magd.tanweer.ui.screens
+package com.magd.tanweer.ui.screens
 
 import android.widget.Toast
 import androidx.compose.animation.*

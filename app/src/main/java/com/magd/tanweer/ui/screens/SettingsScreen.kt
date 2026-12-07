@@ -66,6 +66,7 @@ fun SettingsScreen(
     val notifySchedule by viewModel.notifySchedule.collectAsStateWithLifecycle()
     val notifyExams by viewModel.notifyExams.collectAsStateWithLifecycle()
     val hapticsEnabled by viewModel.hapticsEnabled.collectAsStateWithLifecycle()
+    val networkEnvironment by viewModel.networkEnvironment.collectAsStateWithLifecycle()
     val pendingOnlyCount by viewModel.repository.getPendingOnlyOutboxCount().collectAsStateWithLifecycle(initialValue = 0)
     val syncingCount by viewModel.repository.getSyncingOutboxCount().collectAsStateWithLifecycle(initialValue = 0)
     val failedCount by viewModel.repository.getFailedOutboxCount().collectAsStateWithLifecycle(initialValue = 0)
@@ -819,6 +820,44 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+
+                    HorizontalDivider(color = GlassBorderSubtle)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.conn_help_settings_entry_title),
+                                    fontSize = tanweerTextSize(13f),
+                                    fontWeight = FontWeight.Bold,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = stringResource(R.string.conn_help_settings_entry_subtitle),
+                                    fontSize = tanweerTextSize(11f),
+                                    color = TextSecondary
+                                )
+                            }
+                            GlassPill(
+                                text = networkEnvironment.transportLabel(context),
+                                color = if (networkEnvironment.isValidated) EmeraldGreen else WarmAmber,
+                                bgColor = if (networkEnvironment.isValidated) EmeraldGreen.copy(alpha = 0.14f) else AmberGlow
+                            )
+                        }
+                        GlassOutlinedButton(
+                            text = stringResource(R.string.conn_help_settings_entry_cta),
+                            icon = Icons.Default.NetworkCheck,
+                            borderColor = CyanAccent.copy(alpha = 0.6f),
+                            textColor = CyanAccent,
+                            onClick = { viewModel.openConnectionHelp() },
+                            testTag = "settings_open_connection_help_btn",
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             }

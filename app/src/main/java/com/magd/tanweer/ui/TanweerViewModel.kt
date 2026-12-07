@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.magd.tanweer.data.local.TanweerDatabase
 import com.magd.tanweer.data.model.*
+import com.magd.tanweer.data.network.*
 import com.magd.tanweer.data.remote.ConnectionStatus
 import com.magd.tanweer.data.remote.NetworkModule
 import com.magd.tanweer.data.repository.SyncResult
@@ -18,6 +19,7 @@ import com.magd.tanweer.data.repository.GroupChatSearchPage
 import com.magd.tanweer.data.notifications.NotificationDestination
 import com.magd.tanweer.data.notifications.NotificationLaunchStore
 import com.magd.tanweer.data.notifications.NotificationNavigationPolicy
+import com.magd.tanweer.ui.screens.AuthMode
 import com.magd.tanweer.util.AcademicSessionSelection
 import com.magd.tanweer.util.GroupChatTypingPolicy
 import kotlinx.coroutines.CompletableDeferred
@@ -95,13 +97,42 @@ enum class SubScreen {
     ATTENDANCE,
     VERSION_CHECK,
     STORAGE_MANAGER,
-    SIMULATIONS
+    SIMULATIONS,
+    CONNECTION_HELP
 }
+
+data class AuthUiState(
+    val authMode: AuthMode = AuthMode.REGISTER,
+    val fullName: String = "",
+    val rawPhoneDigits: String = "",
+    val password: String = "",
+    val isPasswordVisible: Boolean = false,
+    val recoveryCodeInput: String = "",
+    val selectedGradeId: Int = 11,
+    val selectedSectionId: String = "B",
+    val isSubmitting: Boolean = false,
+    val errorMessage: String? = null,
+    val classifiedError: ClassifiedError? = null,
+    val isConnectionHelpOpen: Boolean = false
+)
 
 class TanweerViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("tanweer_prefs", Context.MODE_PRIVATE)
     private val db = TanweerDatabase.getInstance(application)
-    val repository = TanweerRepository(db)
+    private val networkHealthMonitor = NetworkHealthMonitor.getInstance(application)
+    val networkRecoveryCenter = NetworkRecoveryCenter.getInstance(application)
+    val repository = TanweerRepository(db, networkMonitor = networkHealthMonitor)
+
+    val networkEnvironment: StateFlow<NetworkEnvironmentSnapshot> = networkHealthMonitor.environmentFlow
+    val latestDiagnosticReport: StateFlow<NetworkDiagnosticReport?> = networkRecoveryCenter.latestDiagnosticReport
+    val isRunningDiagnostic: StateFlow<Boolean> = networkRecoveryCenter.isRunningDiagnostic
+    val recoveryReadyNotice: StateFlow<RecoveryReadyNotice?> = networkRecoveryCenter.recoveryReadyNotice
+
+    private val _authUiState = MutableStateFlow(AuthUiState())
+    val authUiState: StateFlow<AuthUiState> = _authUiState.asStateFlow()
+
+    private var connectionHelpReturnDestination: Pair<NavigationTab, SubScreen>? = null
+    private var lastAuthRetryOperation: (() -> Unit)? = null
 
     // App Settings State (Persisted in SharedPreferences)
     // Supported base sizes are 12sp, 14sp and 16sp; normalize legacy values on restore.
@@ -678,6 +709,31 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
         }
+
+        // Observe verified connectivity recoveries during foreground sessions to clear
+        // transient read-sync errors automatically without touching non-idempotent writes.
+        viewModelScope.launch {
+            recoveryReadyNotice
+                .filterNotNull()
+                .collect {
+                    if (currentUser.value != null && _autoSyncEnabled.value && dataGenerationVerified) {
+                        val hasStalledState = listOf(
+                            _homeSyncState.value,
+                            _scheduleSyncState.value,
+                            _homeworkSyncState.value,
+                            _examsSyncState.value,
+                            _calendarSyncState.value,
+                            _issuesSyncState.value,
+                            _eventsSyncState.value,
+                            _groupsSyncState.value,
+                            _librarySyncState.value
+                        ).any { it is SyncState.Error || it is SyncState.OfflineCached }
+                        if (hasStalledState) {
+                            syncCurrentDestinationOnEntry()
+                        }
+                    }
+                }
+        }
     }
 
     /**
@@ -974,6 +1030,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         _myBugReports.value = emptyList()
         _bugReportsError.value = null
         _groupSyncScopeIds.value = emptyMap()
+        connectionHelpReturnDestination = null
+        lastAuthRetryOperation = null
+        networkRecoveryCenter.clearDiagnostics()
     }
 
     private suspend fun refreshStartupAuxiliaryData(user: User, groupId: String, activeGroupIds: List<String>) = coroutineScope {
@@ -1290,6 +1349,11 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 repository.getSystemVersion()
             }
 
+            SubScreen.CONNECTION_HELP -> runConnectionDiagnosis(
+                operationName = "connection_help_screen",
+                includeRetryOperationAction = false
+            )
+
             SubScreen.PDF_VIEWER, SubScreen.SIMULATIONS -> Unit
         }
     }
@@ -1440,6 +1504,16 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 SubScreen.ABOUT,
                 SubScreen.PRIVACY -> {
                     _subScreen.value = SubScreen.SETTINGS
+                }
+                SubScreen.CONNECTION_HELP -> {
+                    val returnDest = connectionHelpReturnDestination
+                    connectionHelpReturnDestination = null
+                    if (returnDest != null) {
+                        _currentTab.value = returnDest.first
+                        _subScreen.value = returnDest.second
+                    } else {
+                        _subScreen.value = SubScreen.SETTINGS
+                    }
                 }
                 SubScreen.LIBRARY,
                 SubScreen.SCHEDULE,
@@ -3625,6 +3699,109 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         return list
     }
 
+    // =========================================================================
+    // AUTH UI STATE, CONNECTION DIAGNOSTICS & RECOVERY HELPERS
+    // =========================================================================
+
+    fun setForegroundRecoveryActive(active: Boolean) {
+        networkRecoveryCenter.startWatchingRecoveryChanges(active)
+    }
+
+    fun openConnectionHelp() {
+        val current = _subScreen.value
+        if (current != SubScreen.CONNECTION_HELP) {
+            connectionHelpReturnDestination = _currentTab.value to current
+        }
+        navigateToSubScreen(SubScreen.CONNECTION_HELP)
+    }
+
+    fun runConnectionDiagnosis(
+        operationName: String = "manual_check",
+        classifiedError: ClassifiedError? = latestDiagnosticReport.value?.classifiedError,
+        includeRetryOperationAction: Boolean = false
+    ) {
+        viewModelScope.launch {
+            networkRecoveryCenter.runDiagnostic(
+                operationName = operationName,
+                classifiedError = classifiedError,
+                includeRetryOperationAction = includeRetryOperationAction
+            )
+        }
+    }
+
+    fun dismissRecoveryReadyNotice() {
+        networkRecoveryCenter.clearRecoveryNotice()
+    }
+
+    fun updateAuthMode(mode: AuthMode) {
+        _authUiState.update {
+            it.copy(
+                authMode = mode,
+                errorMessage = null,
+                classifiedError = null
+            )
+        }
+    }
+
+    fun updateAuthFullName(value: String) {
+        _authUiState.update { it.copy(fullName = value, errorMessage = null, classifiedError = null) }
+    }
+
+    fun updateAuthPhoneDigits(digits: String) {
+        _authUiState.update { it.copy(rawPhoneDigits = digits, errorMessage = null, classifiedError = null) }
+    }
+
+    fun updateAuthPassword(value: String) {
+        _authUiState.update { it.copy(password = value, errorMessage = null, classifiedError = null) }
+    }
+
+    fun toggleAuthPasswordVisibility() {
+        _authUiState.update { it.copy(isPasswordVisible = !it.isPasswordVisible) }
+    }
+
+    fun updateAuthRecoveryCode(value: String) {
+        _authUiState.update { it.copy(recoveryCodeInput = value, errorMessage = null, classifiedError = null) }
+    }
+
+    fun updateAuthGrade(gradeId: Int) {
+        val grade = SchoolHierarchy.grades.find { it.id == gradeId }
+        _authUiState.update { current ->
+            val nextSection = if (grade != null && !grade.allowedSections.contains(current.selectedSectionId)) {
+                grade.allowedSections.firstOrNull() ?: "A"
+            } else {
+                current.selectedSectionId
+            }
+            current.copy(
+                selectedGradeId = gradeId,
+                selectedSectionId = nextSection,
+                errorMessage = null,
+                classifiedError = null
+            )
+        }
+    }
+
+    fun updateAuthSection(sectionId: String) {
+        _authUiState.update { it.copy(selectedSectionId = sectionId, errorMessage = null, classifiedError = null) }
+    }
+
+    fun openAuthConnectionHelp() {
+        _authUiState.update { it.copy(isConnectionHelpOpen = true) }
+        val err = _authUiState.value.classifiedError
+        runConnectionDiagnosis(
+            operationName = "auth_${_authUiState.value.authMode.name.lowercase()}",
+            classifiedError = err,
+            includeRetryOperationAction = lastAuthRetryOperation != null
+        )
+    }
+
+    fun closeAuthConnectionHelp() {
+        _authUiState.update { it.copy(isConnectionHelpOpen = false) }
+    }
+
+    fun retryLastAuthAttempt() {
+        lastAuthRetryOperation?.invoke()
+    }
+
     fun register(
         fullName: String,
         phone: String,
@@ -3634,19 +3811,71 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
-        _isCheckingAuth.value = true
+        if (_authUiState.value.isSubmitting) return
+        val idempotencyKey = networkRecoveryCenter.getOrCreateRegisterIdempotencyKey(
+            fullName = fullName,
+            phoneE164 = phone,
+            password = pass,
+            gradeId = gradeId,
+            sectionId = sectionId
+        )
+        lastAuthRetryOperation = {
+            register(fullName, phone, pass, gradeId, sectionId, onSuccess, onError)
+        }
+        _authUiState.update {
+            it.copy(
+                isSubmitting = true,
+                errorMessage = null,
+                classifiedError = null
+            )
+        }
         viewModelScope.launch {
-            val result = repository.register(fullName, phone, pass, gradeId, sectionId)
+            val result = repository.register(
+                fullName = fullName,
+                phone = phone,
+                pass = pass,
+                gradeId = gradeId,
+                sectionId = sectionId,
+                idempotencyKey = idempotencyKey
+            )
             result.onSuccess { pair ->
                 restoreAcademicSelection(pair.first)
                 if (pair.second.isNotEmpty()) {
                     _recoveryCodeDialog.value = pair.second
                 }
+                networkRecoveryCenter.clearRegisterIdempotencyKey()
+                networkRecoveryCenter.clearDiagnostics()
+                lastAuthRetryOperation = null
+                _authUiState.update {
+                    it.copy(
+                        isSubmitting = false,
+                        password = "",
+                        recoveryCodeInput = "",
+                        errorMessage = null,
+                        classifiedError = null,
+                        isConnectionHelpOpen = false
+                    )
+                }
                 // The current-user startup coordinator performs the required server pull.
                 onSuccess()
             }.onFailure { err ->
-                _isCheckingAuth.value = false
-                onError(err.message ?: "فشل إنشاء الحساب")
+                val classified = (err as? TanweerNetworkException)?.classifiedError
+                val message = err.message ?: "فشل إنشاء الحساب"
+                _authUiState.update {
+                    it.copy(
+                        isSubmitting = false,
+                        errorMessage = message,
+                        classifiedError = classified
+                    )
+                }
+                if (classified != null && shouldDiagnoseAuthFailure(classified)) {
+                    runConnectionDiagnosis(
+                        operationName = "auth_register",
+                        classifiedError = classified,
+                        includeRetryOperationAction = true
+                    )
+                }
+                onError(message)
             }
         }
     }
@@ -3657,16 +3886,53 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
-        _isCheckingAuth.value = true
+        if (_authUiState.value.isSubmitting) return
+        lastAuthRetryOperation = {
+            login(phone, pass, onSuccess, onError)
+        }
+        _authUiState.update {
+            it.copy(
+                isSubmitting = true,
+                errorMessage = null,
+                classifiedError = null
+            )
+        }
         viewModelScope.launch {
             val result = repository.login(phone, pass)
             result.onSuccess { user ->
                 restoreAcademicSelection(user)
+                networkRecoveryCenter.clearDiagnostics()
+                lastAuthRetryOperation = null
+                _authUiState.update {
+                    it.copy(
+                        isSubmitting = false,
+                        password = "",
+                        recoveryCodeInput = "",
+                        errorMessage = null,
+                        classifiedError = null,
+                        isConnectionHelpOpen = false
+                    )
+                }
                 // The current-user startup coordinator performs the required server pull.
                 onSuccess()
             }.onFailure { err ->
-                _isCheckingAuth.value = false
-                onError(err.message ?: "فشل تسجيل الدخول")
+                val classified = (err as? TanweerNetworkException)?.classifiedError
+                val message = err.message ?: "فشل تسجيل الدخول"
+                _authUiState.update {
+                    it.copy(
+                        isSubmitting = false,
+                        errorMessage = message,
+                        classifiedError = classified
+                    )
+                }
+                if (classified != null && shouldDiagnoseAuthFailure(classified)) {
+                    runConnectionDiagnosis(
+                        operationName = "auth_login",
+                        classifiedError = classified,
+                        includeRetryOperationAction = true
+                    )
+                }
+                onError(message)
             }
         }
     }
@@ -3676,18 +3942,62 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
-        _isCheckingAuth.value = true
+        if (_authUiState.value.isSubmitting) return
+        lastAuthRetryOperation = {
+            loginWithRecoveryCode(code, onSuccess, onError)
+        }
+        _authUiState.update {
+            it.copy(
+                isSubmitting = true,
+                errorMessage = null,
+                classifiedError = null
+            )
+        }
         viewModelScope.launch {
             val result = repository.loginWithRecoveryCode(code)
             result.onSuccess { user ->
                 restoreAcademicSelection(user)
+                networkRecoveryCenter.clearDiagnostics()
+                lastAuthRetryOperation = null
+                _authUiState.update {
+                    it.copy(
+                        isSubmitting = false,
+                        password = "",
+                        recoveryCodeInput = "",
+                        errorMessage = null,
+                        classifiedError = null,
+                        isConnectionHelpOpen = false
+                    )
+                }
                 // The current-user startup coordinator performs the required server pull.
                 onSuccess()
             }.onFailure { err ->
-                _isCheckingAuth.value = false
-                onError(err.message ?: "فشل تسجيل الدخول بالرقم السري")
+                val classified = (err as? TanweerNetworkException)?.classifiedError
+                val message = err.message ?: "فشل تسجيل الدخول بالرقم السري"
+                _authUiState.update {
+                    it.copy(
+                        isSubmitting = false,
+                        errorMessage = message,
+                        classifiedError = classified
+                    )
+                }
+                if (classified != null && shouldDiagnoseAuthFailure(classified)) {
+                    runConnectionDiagnosis(
+                        operationName = "auth_recovery_login",
+                        classifiedError = classified,
+                        includeRetryOperationAction = true
+                    )
+                }
+                onError(message)
             }
         }
+    }
+
+    private fun shouldDiagnoseAuthFailure(classified: ClassifiedError): Boolean {
+        return classified.isNetworkOrTransportIssue ||
+            classified.category == NetworkFailureCategory.HTTP_404_NOT_FOUND ||
+            classified.category == NetworkFailureCategory.HTTP_429_RATE_LIMITED ||
+            classified.category == NetworkFailureCategory.HTTP_5XX_SERVER
     }
 
     fun updateProfile(
@@ -3720,6 +4030,8 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             } finally {
                 dataGenerationVerified = false
                 resetUserScopedUiState()
+                networkRecoveryCenter.clearRegisterIdempotencyKey()
+                _authUiState.value = AuthUiState()
                 _isCheckingAuth.value = false
             }
         }

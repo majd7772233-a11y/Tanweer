@@ -499,7 +499,10 @@ data class RegisteredDevicesResponse(
 interface TanweerApiService {
 
     @POST("api/v1/auth/register")
-    suspend fun register(@Body req: RegisterRequest): Response<AuthResponse>
+    suspend fun register(
+        @Body req: RegisterRequest,
+        @Header("Idempotency-Key") idempotencyKey: String? = null
+    ): Response<AuthResponse>
 
     @POST("api/v1/auth/login")
     suspend fun login(@Body req: LoginRequest): Response<AuthResponse>

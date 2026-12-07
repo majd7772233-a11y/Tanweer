@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { Env, UserContext } from '../src/env';
 import { Role } from '../src/lib/roles';
 import { handleDeleteIssue } from '../src/services/issues';

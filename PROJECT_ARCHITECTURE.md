@@ -38,17 +38,18 @@
 
 خدمة المحاكاة أصل ثابت مستقل؛ لا تستخدم قاعدة D1 الخاصة بالـAPI ولا تعد جزءاً من Worker الخادم.
 
-## 3. فروع Git وإدارة المصدر
+## 3. Git وإدارة المصدر — main فقط
 
 - مستودع GitHub: majd7772233-a11y/Tanweer.
 - الفرع الافتراضي وطويل الأجل: main.
 - PR #6 الخاص بالتوحيد أُغلق بصفته Merged في 6 ديسمبر 2026.
 - Merge commit: 325c7aafaee33987d76b85ff2164c9e4d0d486e1.
 - الدمج احتفظ بتاريخ commits باستخدام Merge Commit؛ لم يحدث force push.
-- فرع work/release-readiness احتُفظ به بعد الدمج كمرجع رجوع. تحقق من حالته الحالية قبل استخدامه.
+- نموذج العمل الحالي يعتمد main فقط؛ لا تنشئ فروع تطوير أو إصدار أو PRs إلا بطلب صريح.
+- المرجع القديم work/release-readiness موجود محلياً وعلى origin كسلف مدمج بالكامل، ولا يحتوي commits فريدة؛ لا يُستخدم للعمل.
 - في نقطة التحقق وقت إعداد الوثائق كان main وorigin/main متطابقين محلياً على Merge Commit وكان working tree نظيفاً.
-- GitHub metadata أعاد protected=false لكل من main وwork/release-readiness. حراس Workflows لا تعادل GitHub Branch Protection أو Rulesets أو Required Status Checks.
-- لا تفترض أن push المباشر محظور. لا تحذف الفرع المرجعي أو تغير حماية الفروع دون قرار واضح.
+- حراس Workflows لا تعادل GitHub Branch Protection أو Rulesets أو Required Status Checks؛ لا تفترض وجود حماية فعلية للفرع دون تحقق مستقل.
+- نفّذ العمل المعتاد على main بعد الاختبارات والمراجعة؛ لا تعِد كتابة التاريخ المشترك ولا تتجاوز CI.
 
 ## 4. تطبيق Android
 
@@ -71,6 +72,7 @@
 - app/src/main/java/com/magd/tanweer/ui/: Compose UI والتنقل والشاشات والمكونات.
 - app/src/main/java/com/magd/tanweer/data/local/: Room entities وDAOs وقاعدة البيانات.
 - app/src/main/java/com/magd/tanweer/data/remote/: API models والاتصال وRealtime.
+- app/src/main/java/com/magd/tanweer/data/network/: مراقبة حالة الشبكة وتشخيص الاتصال التتابعي وتصنيف أخطاء النقل ومركز الاسترداد الآمن.
 - app/src/main/java/com/magd/tanweer/data/repository/: عمليات المجال وربط البيانات المحلية والبعيدة.
 - app/src/main/java/com/magd/tanweer/data/sync/: تنسيق Outbox والمزامنة.
 - app/src/main/java/com/magd/tanweer/data/simulations/: كتالوج المحاكاة وتنزيلها والتحقق منها.
@@ -112,7 +114,7 @@
 - Database UUID: 603edee6-c5f7-4158-8256-24b109110ec0.
 - كلمة staging في اسم المورد أثر تسمية قديم. القاعدة هي المصدر النشط المعتمد وليست قاعدة لبيئة Worker تجريبية.
 - مجلد migrations: server/src/db/migrations/.
-- يوجد 48 ملف SQL حتى 0050_group_chat_voice_notes.sql في لقطة 6 ديسمبر 2026.
+- يوجد 49 ملف SQL حتى 0051_auth_idempotency.sql (يتضمن جدول مفاتيح منع تكرار التسجيل اختيارياً عبر `Idempotency-Key` دون تعطيل التوافق مع العملاء الأقدم).
 - عدد ملفات migration لا يثبت بمفرده حالة قاعدة Cloudflare الحية. اقرأ migration list قبل كل remote apply.
 - قاعدة tanweer-db القديمة UUID c937c1d8-77dd-4292-a27c-43cf4bd78eae محفوظة كخيار رجوع مؤقت وغير مربوطة بالـWorker. لا تطبق عليها migrations ولا تحذفها أثناء فترة التحقق.
 
@@ -138,6 +140,7 @@
 مسارات تحقق معروفة:
 
 - GET /api/v1/health وGET /health: مؤشر الصحة.
+- POST /api/v1/auth/register: يدعم ترويسة `Idempotency-Key` الاختيارية لمنع الحسابات المكررة أو الأخطاء الزائفة عند إعادة المحاولة الآمنة.
 - GET /api/v1/system/version: بيانات إصدار النظام وdata_generation.
 - GET /dashboard/login: صفحة دخول لوحة المالك.
 - GET /api/v1/media/:id: وصول مصادق ومقيّد بالعضوية إلى الوسائط العامة المرتبطة بالمحتوى.

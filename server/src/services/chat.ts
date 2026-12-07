@@ -557,37 +557,38 @@ export async function markGroupMessageReceipts(
   return updates;
 }
 
+export const GROUP_CHAT_MESSAGES_TIMELINE_SQL = `
+WITH timeline AS (
+   SELECT m.id, m.group_id, m.sender_id, m.sender_name, m.sender_grade_section, m.text,
+          m.timestamp, m.reply_to_message_id, m.message_type, m.topic_id, m.edited_at, m.deleted_at,
+          NULL AS system_event_type, NULL AS system_event_payload,
+          a.id AS attachment_id, a.file_name AS attachment_file_name,
+          a.mime_type AS attachment_mime_type, a.file_size AS attachment_file_size,
+          p.id AS poll_id
+   FROM chat_messages m
+   LEFT JOIN group_chat_attachments a ON a.message_id = m.id AND a.group_id = m.group_id
+   LEFT JOIN group_chat_polls p ON p.message_id = m.id AND p.group_id = m.group_id
+   WHERE m.group_id = ? AND m.topic_id IS NULL
+   UNION ALL
+   SELECT e.id, e.group_id, NULL AS sender_id, NULL AS sender_name,
+          NULL AS sender_grade_section, NULL AS text, e.created_at AS timestamp,
+          NULL AS reply_to_message_id, 'SYSTEM' AS message_type, NULL AS topic_id, NULL AS edited_at,
+          NULL AS deleted_at, e.event_type AS system_event_type,
+          e.payload_json AS system_event_payload,
+          NULL AS attachment_id, NULL AS attachment_file_name,
+          NULL AS attachment_mime_type, NULL AS attachment_file_size, NULL AS poll_id
+   FROM chat_group_events e WHERE e.group_id = ?
+ ),
+ recent AS (
+   SELECT * FROM timeline ORDER BY timestamp DESC, id DESC LIMIT 100
+ )
+ SELECT * FROM recent ORDER BY timestamp ASC, id ASC
+`;
 export async function handleGetGroupMessages(groupId: string, user: UserContext, env: Env): Promise<Response> {
   const memberCheck = await requireGroupMember(user, groupId, env.DB);
   if (memberCheck) return memberCheck;
 
-  const result = await env.DB.prepare(
-    `WITH timeline AS (
-       SELECT m.id, m.group_id, m.sender_id, m.sender_name, m.sender_grade_section, m.text,
-              m.timestamp, m.reply_to_message_id, m.message_type, m.topic_id, m.edited_at, m.deleted_at,
-              NULL AS system_event_type, NULL AS system_event_payload,
-              a.id AS attachment_id, a.file_name AS attachment_file_name,
-              a.mime_type AS attachment_mime_type, a.file_size AS attachment_file_size,
-              p.id AS poll_id
-       FROM chat_messages m
-       LEFT JOIN group_chat_attachments a ON a.message_id = m.id AND a.group_id = m.group_id
-       LEFT JOIN group_chat_polls p ON p.message_id = m.id AND p.group_id = m.group_id
-       WHERE m.group_id = ? AND m.topic_id IS NULL
-       UNION ALL
-       SELECT e.id, e.group_id, NULL AS sender_id, NULL AS sender_name,
-              NULL AS sender_grade_section, NULL AS text, e.created_at AS timestamp,
-              NULL AS reply_to_message_id, 'SYSTEM' AS message_type, NULL AS edited_at,
-              NULL AS deleted_at, e.event_type AS system_event_type,
-              e.payload_json AS system_event_payload,
-              NULL AS attachment_id, NULL AS attachment_file_name,
-              NULL AS attachment_mime_type, NULL AS attachment_file_size, NULL AS poll_id
-       FROM chat_group_events e WHERE e.group_id = ?
-     ),
-     recent AS (
-       SELECT * FROM timeline ORDER BY timestamp DESC, id DESC LIMIT 100
-     )
-     SELECT * FROM recent ORDER BY timestamp ASC, id ASC`
-  ).bind(groupId, groupId).all<any>();
+  const result = await env.DB.prepare(GROUP_CHAT_MESSAGES_TIMELINE_SQL).bind(groupId, groupId).all<any>();
 
   const rows = result.results || [];
   const receiptByMessage = new Map<string, ChatReceiptStats>();

@@ -19,10 +19,10 @@
 - تم دمج PR #6 الخاص بتوحيد التطبيق والخادم في 6 ديسمبر 2026.
 - Merge Commit: 325c7aafaee33987d76b85ff2164c9e4d0d486e1.
 - تم الحفاظ على التاريخ باستخدام Merge Commit؛ لم يُستخدم force push.
-- تم الإبقاء على work/release-readiness بعد الدمج كفرع مرجعي/احتياطي. تحقق من refs الحية قبل افتراض أنه ما زال موجوداً أو حديثاً.
-- ابدأ العمل من main محدث، واستخدم سير العمل المتفق عليه للفرع العامل وPR. لا تفترض أن فرعاً أو SHA محفوظاً في الذاكرة ما زال هو الحالي.
-- لا تعِد كتابة التاريخ المشترك، ولا تحذف الفروع أو تتجاوز المراجعة وCI.
-- GitHub أعاد protected=false لكل من main وwork/release-readiness في نقطة التحقق بتاريخ 6 ديسمبر 2026. حراس الفروع داخل Workflows لا تعادل GitHub Rulesets أو Required Status Checks. لا تدّعِ أن الدفع المباشر محظور.
+- نموذج التطوير الحالي main فقط: لا تنشئ فروع عمل أو فروع إصدار أو PRs، ولا تنتقل إلى فرع آخر إلا بطلب صريح.
+- الفرع القديم work/release-readiness موجود كمرجع تاريخي محلياً وعلى origin، وهو سلف مدمج بالكامل في main ولا يحتوي commits فريدة. لا تستخدمه ولا تحدّثه.
+- نفّذ التغييرات على main بعد قراءة الحالة الحالية، وحافظ على commits الموجودة ونتائج CI. لا تعِد كتابة التاريخ المشترك أو تتجاوز CI.
+- وجود حراس داخل Workflows لا يثبت وجود GitHub Rulesets أو Required Status Checks. لا تفترض أن main محمي من الدفع المباشر دون تحقق مستقل.
 - نتائج CI وWrangler dry-run ونشر Worker واختبارات الجهاز أربع حالات مختلفة؛ لا تخلط بينها.
 
 ## 3. بنية التشغيل المعتمدة
@@ -34,8 +34,8 @@
 - Debug وRelease نوعا بناء اعتياديان.
 - إصدار مخطط Room الحالي: 30. راجع TanweerDatabase.kt وترحيلاته قبل أي تعديل قاعدة محلية.
 - المسارات الأساسية:
-  - app/src/main/java/com/magd/tanweer/data/ لتخزين Room والنماذج والاتصال البعيد والمستودعات والمحاكاة والمزامنة.
-  - app/src/main/java/com/magd/tanweer/ui/ للواجهات والتنقل والمكونات والشاشات.
+  - app/src/main/java/com/magd/tanweer/data/ لتخزين Room والنماذج والاتصال البعيد وتشخيص الشبكة (`data/network/`) والمستودعات والمحاكاة والمزامنة.
+  - app/src/main/java/com/magd/tanweer/ui/ للواجهات والتنقل والمكونات والشاشات (بما فيها `AuthUiState` ومركز «مساعدة الاتصال» `SubScreen.CONNECTION_HELP`).
   - app/src/main/java/com/magd/tanweer/util/ للمساعدات والمنطق المشترك.
   - app/src/test/ لاختبارات JVM وRobolectric والسياسات والواجهات.
   - app/src/androidTest/ لاختبارات instrumentation.
@@ -62,7 +62,7 @@
 - Runtime: Cloudflare Worker بـTypeScript.
 - قاعدة D1 المعتمدة: tanweer-staging-db، UUID: 603edee6-c5f7-4158-8256-24b109110ec0.
 - كلمة staging في اسم مورد D1 اسم داخلي قديم فقط؛ هذه قاعدة البيانات النشطة المعتمدة وليست بيئة Staging.
-- ترحيلات D1 في server/src/db/migrations/. توجد 48 ملفات SQL حتى 0050_group_chat_voice_notes.sql في نقطة التحقق بتاريخ 6 ديسمبر 2026. أعد قراءة حالة D1 الفعلية قبل تطبيق أي migration على قاعدة بعيدة.
+- ترحيلات D1 في server/src/db/migrations/. توجد 49 ملفات SQL حتى `0051_auth_idempotency.sql` (مع أرقام تاريخية محجوزة قبل 0023). أعد قراءة حالة D1 الفعلية قبل تطبيق أي migration على قاعدة بعيدة.
 - ربط Durable Object النشط: CHAT إلى GroupChatDO في Worker الرئيسي. راجع server/wrangler.jsonc والربط المنشور قبل أي تغيير.
 - Worker السابق tanweer-staging متقاعد؛ endpoint العام يعيد HTTP 410 ولا توجد له bindings نشطة إلى D1/DO. Namespace التجريبي لـDurable Objects تم إنهاؤه بعد حفظ نسخة صالحة.
 - قاعدة Production السابقة tanweer-db، UUID: c937c1d8-77dd-4292-a27c-43cf4bd78eae، محفوظة دون ربط كخيار رجوع مؤقت. لا تطبق عليها migrations ولا تحذفها أثناء التطوير الاعتيادي.
@@ -156,6 +156,7 @@ Release الموقّع عملية منفصلة تتطلب إعداد التوق�
 - docs/README.md: فهرس الوثائق الحية والمؤرشفة.
 - docs/SIMULATIONS_INTEGRATION.md: خدمة المحاكاة المستقلة وتكامل Android.
 - server/README.md: تشغيل الخادم وتخزين الوسائط وضوابط النشر.
+- docs/NETWORK_DIAGNOSTICS_REQUIREMENTS.md: متطلبات وحدود نظام تشخيص الشبكة والاسترداد الآمن.
 - server/vendor/picomatch/UPSTREAM_SECURITY_PATCH.md: سجل التصحيح الأمني المحدد.
 - Change Log/1.2.0.md: سجل تاريخي لتغييرات الإصدار.
 

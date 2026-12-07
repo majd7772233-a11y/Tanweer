@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magd.tanweer.data.notifications.NotificationLaunchStore
 import com.magd.tanweer.data.notifications.TanweerNotificationManager
+import com.magd.tanweer.data.network.NetworkHealthMonitor
 import com.magd.tanweer.data.remote.NetworkModule
 import com.magd.tanweer.util.DeviceIdentity
 import com.magd.tanweer.ui.TanweerApp
@@ -22,6 +23,9 @@ import com.magd.tanweer.ui.theme.TanweerTheme
 
 class MainActivity : ComponentActivity() {
     private val viewModel: TanweerViewModel by viewModels()
+    private val networkHealthMonitor: NetworkHealthMonitor by lazy {
+        NetworkHealthMonitor.getInstance(applicationContext)
+    }
 
     private val requestNotificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
@@ -87,6 +91,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        networkHealthMonitor.startForegroundMonitoring()
+        viewModel.setForegroundRecoveryActive(true)
+    }
+
+    override fun onStop() {
+        viewModel.setForegroundRecoveryActive(false)
+        networkHealthMonitor.stopForegroundMonitoring()
+        super.onStop()
     }
 
     override fun onResume() {

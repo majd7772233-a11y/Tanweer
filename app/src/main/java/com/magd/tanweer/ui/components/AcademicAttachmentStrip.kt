@@ -1,4 +1,4 @@
-﻿package com.magd.tanweer.ui.components
+package com.magd.tanweer.ui.components
 
 import android.content.Context
 import android.content.Intent

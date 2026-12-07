@@ -1,4 +1,4 @@
-﻿package com.magd.tanweer.util
+package com.magd.tanweer.util
 
 import android.content.Context
 import android.net.Uri

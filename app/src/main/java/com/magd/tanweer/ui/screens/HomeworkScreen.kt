@@ -1,4 +1,4 @@
-﻿package com.magd.tanweer.ui.screens
+package com.magd.tanweer.ui.screens
 
 import com.magd.tanweer.R
 

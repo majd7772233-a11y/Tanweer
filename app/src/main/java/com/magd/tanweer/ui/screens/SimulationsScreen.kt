@@ -1,8 +1,6 @@
-﻿package com.magd.tanweer.ui.screens
+package com.magd.tanweer.ui.screens
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -57,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.magd.tanweer.R
+import com.magd.tanweer.data.network.NetworkHealthMonitor
 import com.magd.tanweer.data.simulations.SimulationInfo
 import com.magd.tanweer.data.simulations.SimulationRepository
 import com.magd.tanweer.ui.components.GlassCard
@@ -400,11 +399,7 @@ private fun SimulationViewer(
 }
 
 private fun hasInternet(context: Context): Boolean {
-    val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-    val network = manager.activeNetwork ?: return false
-    val capabilities = manager.getNetworkCapabilities(network) ?: return false
-    return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    return NetworkHealthMonitor.getInstance(context).isProbablyOnline()
 }
 
 @Composable

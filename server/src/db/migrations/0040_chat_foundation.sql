@@ -1,4 +1,4 @@
-﻿-- 0040: Group chat foundation. Existing message rows are preserved.
+-- 0040: Group chat foundation. Existing message rows are preserved.
 ALTER TABLE chat_messages ADD COLUMN reply_to_message_id TEXT;
 ALTER TABLE chat_messages ADD COLUMN edited_at INTEGER;
 ALTER TABLE chat_messages ADD COLUMN deleted_at INTEGER;

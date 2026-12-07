@@ -1,4 +1,4 @@
-﻿-- Phase 6.1: authenticated group-chat attachments.
+-- Phase 6.1: authenticated group-chat attachments.
 ALTER TABLE chat_messages ADD COLUMN client_nonce TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_messages_group_sender_client_nonce
 ON chat_messages(group_id, sender_id, client_nonce)

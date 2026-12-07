@@ -1,4 +1,4 @@
-﻿package com.magd.tanweer.ui.components
+package com.magd.tanweer.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween

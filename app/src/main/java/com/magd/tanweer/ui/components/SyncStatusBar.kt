@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
@@ -21,10 +22,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.SyncState
 import com.magd.tanweer.ui.theme.*
 
@@ -45,7 +49,8 @@ fun shouldShowSyncStatusBar(syncState: SyncState): Boolean = when (syncState) {
 fun SyncStatusBar(
     syncState: SyncState,
     onRefresh: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenConnectionHelp: (() -> Unit)? = null
 ) {
     val isBusy = syncState.isBusy()
 
@@ -154,22 +159,57 @@ fun SyncStatusBar(
                     )
                 }
 
-                // Refresh Action Button
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(enabled = !isBusy) { onRefresh() }
-                        .padding(4.dp),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "تحديث الآن",
-                        tint = if (isBusy) textColor.copy(alpha = 0.4f) else textColor,
+                    if ((syncState is SyncState.Error || syncState is SyncState.OfflineCached) && onOpenConnectionHelp != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(CyanGlow)
+                                .border(1.dp, CyanAccent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                .clickable { onOpenConnectionHelp() }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .testTag("sync_status_connection_help_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.NetworkCheck,
+                                contentDescription = stringResource(R.string.conn_help_banner_chip),
+                                tint = CyanAccent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.conn_help_banner_chip),
+                                color = CyanAccent,
+                                fontSize = tanweerTextSize(10f),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    // Refresh Action Button
+                    Box(
                         modifier = Modifier
-                            .size(14.dp)
-                            .then(if (isBusy) Modifier.rotate(rotation) else Modifier)
-                    )
+                            .defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = !isBusy) { onRefresh() }
+                            .padding(6.dp)
+                            .testTag("sync_status_refresh_btn"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "تحديث الآن",
+                            tint = if (isBusy) textColor.copy(alpha = 0.4f) else textColor,
+                            modifier = Modifier
+                                .size(15.dp)
+                                .then(if (isBusy) Modifier.rotate(rotation) else Modifier)
+                        )
+                    }
                 }
             }
         }

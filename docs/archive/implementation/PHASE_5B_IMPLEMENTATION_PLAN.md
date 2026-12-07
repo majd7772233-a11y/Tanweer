@@ -1,4 +1,4 @@
-﻿# Phase 5B — Private messaging and lightweight messenger expansion
+# Phase 5B — Private messaging and lightweight messenger expansion
 
 ## Entry decision
 
