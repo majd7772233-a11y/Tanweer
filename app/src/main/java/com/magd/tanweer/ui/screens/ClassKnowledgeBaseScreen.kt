@@ -114,6 +114,9 @@ fun ClassKnowledgeBaseScreen(
     val subjectBook = remember(allBooks, currentSubject) {
         allBooks.find { it.subjectId == currentSubject.id }
     }
+    val contentProgressMap by viewModel.homeworkV2Repository
+        .observeContentProgress(currentUser?.id.orEmpty(), activeGroupId)
+        .collectAsStateWithLifecycle(initialValue = emptyMap())
 
     var activeTab by rememberSaveable { mutableIntStateOf(0) } // 0: الدروس, 1: الواجبات, 2: الاختبارات, 3: الأسئلة, 4: الكتاب
     var correctionDialogContent by remember { mutableStateOf<ContentItem?>(null) }
@@ -340,8 +343,20 @@ fun ClassKnowledgeBaseScreen(
                         }
                     } else {
                         items(subjectContents, key = { it.id }) { item ->
+                            val isDone = contentProgressMap[item.id]?.isCompleted == true
                             KnowledgeContentCard(
                                 item = item,
+                                isCompletedByStudent = isDone,
+                                onMarkCompleted = {
+                                    val totalPages = maxOf(1, item.media.size)
+                                    viewModel.recordLessonProgress(
+                                        contentId = item.id,
+                                        groupId = activeGroupId,
+                                        viewedPagesCount = totalPages,
+                                        totalPagesCount = totalPages,
+                                        markCompleted = true
+                                    )
+                                },
                                 onRequestCorrection = { correctionDialogContent = item }
                             )
                         }
@@ -486,6 +501,8 @@ fun KnowledgeStatItem(label: String, value: String, color: Color) {
 @Composable
 fun KnowledgeContentCard(
     item: ContentItem,
+    isCompletedByStudent: Boolean = false,
+    onMarkCompleted: (() -> Unit)? = null,
     onRequestCorrection: () -> Unit
 ) {
     GlassCard(
@@ -513,6 +530,15 @@ fun KnowledgeContentCard(
                         color = TextMuted,
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+                if (onMarkCompleted != null) {
+                    TextButton(onClick = onMarkCompleted) {
+                        Text(
+                            text = if (isCompletedByStudent) "✅ مكتمل" else "إتمام الدرس",
+                            fontSize = tanweerTextSize(11f),
+                            color = if (isCompletedByStudent) EmeraldGreen else CyanAccent
+                        )
+                    }
                 }
                 TextButton(onClick = onRequestCorrection) {
                     Text("❌ تصحيح", fontSize = tanweerTextSize(11f), color = RubyRed)

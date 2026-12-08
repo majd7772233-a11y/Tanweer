@@ -3,6 +3,7 @@ import { generateId } from '../lib/ids';
 import { errorResponse, jsonResponse } from '../lib/response';
 import { getUserFromToken } from '../middleware/auth';
 import { normalizeRole, Role } from '../lib/roles';
+import { authorizeTeacherForSubject, isLiveActiveUser } from './homeworkAuth';
 
 function detectImageMimeType(buffer: ArrayBuffer): string | null {
   if (buffer.byteLength < 12) return null;
@@ -139,6 +140,35 @@ async function getMediaLinkedGroupIds(mediaId: string, db: D1Database): Promise<
       typeof value === 'string' && extractInternalMediaId(value) === mediaId
     );
     if (exactMatch) linkedGroupIds.add(row.group_id);
+  }
+
+  try {
+    const qMedia = await db.prepare(
+      `SELECT h.group_id, hq.prompt_media_url
+       FROM homework_questions hq
+       JOIN homeworks h ON h.id = hq.homework_id
+       WHERE hq.prompt_media_url LIKE ?`
+    ).bind('%' + mediaId + '%').all<{ group_id: string; prompt_media_url: string | null }>();
+    for (const row of qMedia.results || []) {
+      if (row.group_id && row.prompt_media_url && extractInternalMediaId(row.prompt_media_url) === mediaId) {
+        linkedGroupIds.add(row.group_id);
+      }
+    }
+
+    const optMedia = await db.prepare(
+      `SELECT h.group_id, hqo.media_url
+       FROM homework_question_options hqo
+       JOIN homework_questions hq ON hq.id = hqo.question_id
+       JOIN homeworks h ON h.id = hq.homework_id
+       WHERE hqo.media_url LIKE ?`
+    ).bind('%' + mediaId + '%').all<{ group_id: string; media_url: string | null }>();
+    for (const row of optMedia.results || []) {
+      if (row.group_id && row.media_url && extractInternalMediaId(row.media_url) === mediaId) {
+        linkedGroupIds.add(row.group_id);
+      }
+    }
+  } catch {
+    // Table may not exist in older pre-v2 partial unit test DBs
   }
 
   return linkedGroupIds;
@@ -388,37 +418,96 @@ export async function handleGetMedia(mediaId: string, request: Request, env: Env
   }
 
   if (!isPrivileged && !canReadOwnBugAttachment) {
-    let linkedGroupIds: Set<string>;
+    // Student handwritten notebook submissions have strict owner + assigned-teacher-only ACL
+    // and MUST NOT be exposed to other peers in the same class group.
     try {
-      linkedGroupIds = await getMediaLinkedGroupIds(cleanId, env.DB);
-    } catch (error) {
-      console.error('Failed to verify exact media linkage:', error);
-      return errorResponse(
-        'MEDIA_ACCESS_CHECK_UNAVAILABLE',
-        'تعذر التحقق من صلاحية الوصول إلى الصورة حالياً. حاول مجدداً.',
-        503
-      );
-    }
+      const subRow = await env.DB.prepare(
+        `SELECT hsm.student_id, hsm.group_id, h.subject_id
+         FROM homework_submission_media hsm
+         JOIN homeworks h ON h.id = hsm.homework_id
+         WHERE hsm.media_id = ?
+         LIMIT 1`
+      ).bind(cleanId).first<{ student_id: string; group_id: string; subject_id: string }>();
 
-    // Reject unlinked media: media must be connected to an authenticated classroom context
-    if (linkedGroupIds.size === 0) {
-      return errorResponse('FORBIDDEN_UNLINKED_MEDIA', 'هذا الملف غير مرتبط بأي درس أو واجب معتمد ومتاح في مجموعتك', 403);
-    }
+      if (subRow) {
+        const liveUser = await isLiveActiveUser(user.userId, env.DB);
+        if (!liveUser.ok) {
+          return errorResponse('ACCOUNT_DISABLED', 'حسابك غير نشط حالياً.', 403);
+        }
+        if (subRow.student_id !== user.userId) {
+          if (liveUser.role === Role.TEACHER) {
+            const auth = await authorizeTeacherForSubject(user, subRow.group_id, subRow.subject_id, env.DB);
+            if (!auth.authorized) {
+              return errorResponse('FORBIDDEN_SUBMISSION_MEDIA', 'لا تملك صلاحية عرض صور تسليم هذا الطالب.', 403);
+            }
+          } else {
+            return errorResponse('FORBIDDEN_SUBMISSION_MEDIA', 'صور تسليمات الدفاتر خاصة بالطالب ومعلم المادة فقط.', 403);
+          }
+        }
+        // Explicitly authorized owner or assigned teacher -> skip general group fallback
+      } else {
+        let linkedGroupIds: Set<string>;
+        try {
+          linkedGroupIds = await getMediaLinkedGroupIds(cleanId, env.DB);
+        } catch (error) {
+          console.error('Failed to verify exact media linkage:', error);
+          return errorResponse(
+            'MEDIA_ACCESS_CHECK_UNAVAILABLE',
+            'تعذر التحقق من صلاحية الوصول إلى الصورة حالياً. حاول مجدداً.',
+            503
+          );
+        }
 
-    // Verify active membership in at least one of the linked groups
-    let isMemberOfAny = false;
-    for (const gid of linkedGroupIds) {
-      const member = await env.DB.prepare(
-        `SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ? AND status = 'ACTIVE' LIMIT 1`
-      ).bind(gid, user.userId).first();
-      if (member) {
-        isMemberOfAny = true;
-        break;
+        if (linkedGroupIds.size === 0) {
+          return errorResponse('FORBIDDEN_UNLINKED_MEDIA', 'هذا الملف غير مرتبط بأي درس أو واجب معتمد ومتاح في مجموعتك', 403);
+        }
+
+        let isMemberOfAny = false;
+        for (const gid of linkedGroupIds) {
+          const member = await env.DB.prepare(
+            `SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ? AND status = 'ACTIVE' LIMIT 1`
+          ).bind(gid, user.userId).first();
+          if (member) {
+            isMemberOfAny = true;
+            break;
+          }
+        }
+
+        if (!isMemberOfAny) {
+          return errorResponse('FORBIDDEN', 'لا تملك صلاحية الوصول إلى صور هذا المحتوى (مخصصة لأعضاء الشعبة فقط)', 403);
+        }
       }
-    }
+    } catch {
+      let linkedGroupIds: Set<string>;
+      try {
+        linkedGroupIds = await getMediaLinkedGroupIds(cleanId, env.DB);
+      } catch (error) {
+        console.error('Failed to verify exact media linkage:', error);
+        return errorResponse(
+          'MEDIA_ACCESS_CHECK_UNAVAILABLE',
+          'تعذر التحقق من صلاحية الوصول إلى الصورة حالياً. حاول مجدداً.',
+          503
+        );
+      }
 
-    if (!isMemberOfAny) {
-      return errorResponse('FORBIDDEN', 'لا تملك صلاحية الوصول إلى صور هذا المحتوى (مخصصة لأعضاء الشعبة فقط)', 403);
+      if (linkedGroupIds.size === 0) {
+        return errorResponse('FORBIDDEN_UNLINKED_MEDIA', 'هذا الملف غير مرتبط بأي درس أو واجب معتمد ومتاح في مجموعتك', 403);
+      }
+
+      let isMemberOfAny = false;
+      for (const gid of linkedGroupIds) {
+        const member = await env.DB.prepare(
+          `SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ? AND status = 'ACTIVE' LIMIT 1`
+        ).bind(gid, user.userId).first();
+        if (member) {
+          isMemberOfAny = true;
+          break;
+        }
+      }
+
+      if (!isMemberOfAny) {
+        return errorResponse('FORBIDDEN', 'لا تملك صلاحية الوصول إلى صور هذا المحتوى (مخصصة لأعضاء الشعبة فقط)', 403);
+      }
     }
   }
 
@@ -481,6 +570,22 @@ export async function cleanupOrphanMedia(db: D1Database, candidateMediaIds?: str
 
       if (inHwJson) continue;
 
+      // 4. Check v2 homework questions, options, and isolated student submission media
+      let inV2Media = false;
+      try {
+        const subRef = await db.prepare(
+          `SELECT 1 FROM homework_submission_media WHERE media_id = ? OR url LIKE ? LIMIT 1`
+        ).bind(cleanId, `%${cleanId}%`).first();
+        const qRef = !subRef && await db.prepare(
+          `SELECT 1 FROM homework_questions WHERE prompt_media_url LIKE ? LIMIT 1`
+        ).bind(`%${cleanId}%`).first();
+        const oRef = !subRef && !qRef && await db.prepare(
+          `SELECT 1 FROM homework_question_options WHERE media_url LIKE ? LIMIT 1`
+        ).bind(`%${cleanId}%`).first();
+        inV2Media = Boolean(subRef || qRef || oRef);
+      } catch {}
+      if (inV2Media) continue;
+
       // If no references in contents or homeworks, safely purge from media_blobs
       const res = await db.prepare(`DELETE FROM media_blobs WHERE id = ?`).bind(cleanId).run();
       if (res.meta?.changes && res.meta.changes > 0) {
@@ -509,6 +614,21 @@ export async function cleanupOrphanMedia(db: D1Database, candidateMediaIds?: str
         `SELECT 1 FROM homeworks WHERE media_urls LIKE ? LIMIT 1`
       ).bind(`%${bId}%`).first();
       if (inHwJson) continue;
+
+      let inV2Media = false;
+      try {
+        const subRef = await db.prepare(
+          `SELECT 1 FROM homework_submission_media WHERE media_id = ? OR url LIKE ? LIMIT 1`
+        ).bind(bId, `%${bId}%`).first();
+        const qRef = !subRef && await db.prepare(
+          `SELECT 1 FROM homework_questions WHERE prompt_media_url LIKE ? LIMIT 1`
+        ).bind(`%${bId}%`).first();
+        const oRef = !subRef && !qRef && await db.prepare(
+          `SELECT 1 FROM homework_question_options WHERE media_url LIKE ? LIMIT 1`
+        ).bind(`%${bId}%`).first();
+        inV2Media = Boolean(subRef || qRef || oRef);
+      } catch {}
+      if (inV2Media) continue;
 
       const res = await db.prepare(`DELETE FROM media_blobs WHERE id = ?`).bind(bId).run();
       if (res.meta?.changes && res.meta.changes > 0) {

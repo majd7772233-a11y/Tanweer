@@ -99,6 +99,22 @@ data class HomeworkScanPage(
 fun HomeworkScreen(
     viewModel: TanweerViewModel
 ) {
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val canCreateHomework = remember(currentUser) {
+        HomeworkOwnershipPolicy.canCreateHomework(currentUser)
+    }
+
+    if (canCreateHomework) {
+        com.magd.tanweer.ui.screens.homework.HomeworkTeacherScreen(viewModel = viewModel)
+    } else {
+        com.magd.tanweer.ui.screens.homework.HomeworkStudentScreen(viewModel = viewModel)
+    }
+}
+
+@Composable
+private fun LegacyHomeworkScreenArchive(
+    viewModel: TanweerViewModel
+) {
     val context = LocalContext.current
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
     val selectedGroupId by viewModel.selectedGroupId.collectAsStateWithLifecycle()
@@ -128,7 +144,7 @@ fun HomeworkScreen(
     val initialDueDateFromVm by viewModel.initialHomeworkDueDate.collectAsStateWithLifecycle()
     val selectedStudyDate by viewModel.selectedDate.collectAsStateWithLifecycle()
     var isLocalAddModalOpen by rememberSaveable { mutableStateOf(false) }
-    val isAddModalOpen = isLocalAddModalOpen || isAddModalOpenFromVm
+    val isAddModalOpen = (isLocalAddModalOpen || isAddModalOpenFromVm) && HomeworkOwnershipPolicy.canCreateHomework(currentUser)
     var pendingReminderHw by remember { mutableStateOf<com.magd.tanweer.data.model.HomeworkItem?>(null) }
     var homeworkToEdit by remember { mutableStateOf<HomeworkItem?>(null) }
     var homeworkToDelete by remember { mutableStateOf<HomeworkItem?>(null) }

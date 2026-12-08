@@ -825,3 +825,88 @@ interface DailyPlanDao {
     @Query("SELECT homeworkId FROM cached_daily_plan WHERE userId = :userId AND planDate = :date AND homeworkId IS NOT NULL")
     fun getPlannedHomeworkIds(userId: String, date: String): Flow<List<String>>
 }
+
+@Dao
+interface HomeworkV2Dao {
+    @Query("SELECT * FROM cached_homeworks_v2 WHERE groupId = :groupId ORDER BY dueDate ASC, updatedAt DESC")
+    fun observeStudentHomeworksV2(groupId: String): Flow<List<HomeworkV2CacheEntity>>
+
+    @Query("SELECT * FROM cached_homeworks_v2 WHERE groupId = :groupId")
+    suspend fun getStudentHomeworksV2Sync(groupId: String): List<HomeworkV2CacheEntity>
+
+    @Query("SELECT * FROM cached_homeworks_v2 WHERE id = :homeworkId LIMIT 1")
+    suspend fun getHomeworkV2ById(homeworkId: String): HomeworkV2CacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertHomeworksV2(items: List<HomeworkV2CacheEntity>)
+
+    @Query("DELETE FROM cached_homeworks_v2 WHERE groupId = :groupId AND id NOT IN (:validIds)")
+    suspend fun pruneHomeworksV2NotIn(groupId: String, validIds: List<String>)
+
+    @Query("DELETE FROM cached_homeworks_v2 WHERE groupId = :groupId")
+    suspend fun clearHomeworksV2ForGroup(groupId: String)
+
+    @Transaction
+    suspend fun reconcileStudentHomeworksV2(groupId: String, incoming: List<HomeworkV2CacheEntity>) {
+        // Monotonic guard: never regress an already-confirmed GRADED / SUBMITTED local record
+        // if an older/stale snapshot arrives with lower status.
+        val existingMap = getStudentHomeworksV2Sync(groupId).associateBy { it.id }
+        val merged = incoming.map { row ->
+            val prev = existingMap[row.id]
+            if (prev != null && prev.updatedAt > row.updatedAt && statusRank(prev.studentStatus) > statusRank(row.studentStatus)) {
+                prev
+            } else {
+                row
+            }
+        }
+        val validIds = merged.map { it.id }
+        if (validIds.isEmpty()) {
+            clearHomeworksV2ForGroup(groupId)
+        } else {
+            pruneHomeworksV2NotIn(groupId, validIds)
+            upsertHomeworksV2(merged)
+        }
+    }
+
+    @Query("SELECT * FROM homework_attempt_drafts WHERE attemptId = :attemptId AND homeworkId = :homeworkId LIMIT 1")
+    suspend fun getAttemptDraft(attemptId: String, homeworkId: String): HomeworkAttemptDraftEntity?
+
+    @Query("SELECT * FROM homework_attempt_drafts WHERE homeworkId = :homeworkId AND studentId = :studentId ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun getLatestAttemptDraftForHomework(homeworkId: String, studentId: String): HomeworkAttemptDraftEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveAttemptDraft(draft: HomeworkAttemptDraftEntity)
+
+    @Query("DELETE FROM homework_attempt_drafts WHERE attemptId = :attemptId AND homeworkId = :homeworkId")
+    suspend fun deleteAttemptDraft(attemptId: String, homeworkId: String)
+
+    @Query("SELECT * FROM homework_composer_drafts WHERE teacherId = :teacherId ORDER BY updatedAt DESC")
+    fun observeComposerDrafts(teacherId: String): Flow<List<HomeworkComposerDraftEntity>>
+
+    @Query("SELECT * FROM homework_composer_drafts WHERE draftId = :draftId LIMIT 1")
+    suspend fun getComposerDraft(draftId: String): HomeworkComposerDraftEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveComposerDraft(draft: HomeworkComposerDraftEntity)
+
+    @Query("DELETE FROM homework_composer_drafts WHERE draftId = :draftId")
+    suspend fun deleteComposerDraft(draftId: String)
+
+    @Query("SELECT * FROM student_content_progress WHERE studentId = :studentId AND groupId = :groupId")
+    fun observeStudentContentProgress(studentId: String, groupId: String): Flow<List<StudentContentProgressEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertContentProgressList(items: List<StudentContentProgressEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertContentProgress(item: StudentContentProgressEntity)
+
+    private fun statusRank(status: String): Int = when (status.uppercase()) {
+        "GRADED" -> 5
+        "NEEDS_REVIEW", "PENDING_REVIEW", "PENDING_GRADING" -> 4
+        "SUBMITTED", "RETURNED" -> 3
+        "IN_PROGRESS" -> 2
+        "OPENED", "NOT_STARTED", "NEW" -> 1
+        else -> 0
+    }
+}

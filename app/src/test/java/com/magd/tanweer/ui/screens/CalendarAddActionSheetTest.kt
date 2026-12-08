@@ -97,4 +97,33 @@ class CalendarAddActionSheetTest {
             .performScrollTo()
             .assertIsDisplayed()
     }
+
+    @Test
+    fun homeworkCreationActionIsHiddenWhenCanAddHomeworkIsFalse() {
+        composeRule.setContent {
+            TanweerTheme {
+                Box(Modifier.width(360.dp).height(340.dp)) {
+                    CalendarAddActionSheetContent(
+                        dateLabel = "25 نوفمبر 2026",
+                        canDeclareSchoolHoliday = false,
+                        canAddHomework = false,
+                        onAddLesson = {},
+                        onAddHomework = {},
+                        onAddExam = {},
+                        onAddEvent = {},
+                        onDeclareSchoolHoliday = {},
+                        modifier = Modifier.testTag("calendar_add_action_list")
+                    )
+                }
+            }
+        }
+
+        composeRule.runOnIdle {
+            assertTrue(
+                composeRule.onAllNodesWithTag("calendar_add_homework_action")
+                    .fetchSemanticsNodes()
+                    .isEmpty()
+            )
+        }
+    }
 }

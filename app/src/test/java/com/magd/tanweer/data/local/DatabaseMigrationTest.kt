@@ -103,7 +103,8 @@ class DatabaseMigrationTest {
                 TanweerDatabase.MIGRATION_26_27,
                 TanweerDatabase.MIGRATION_27_28,
                 TanweerDatabase.MIGRATION_28_29,
-                TanweerDatabase.MIGRATION_29_30
+                TanweerDatabase.MIGRATION_29_30,
+                TanweerDatabase.MIGRATION_30_31
             )
             .build()
 
@@ -269,6 +270,60 @@ class DatabaseMigrationTest {
         assertEquals("hw_123", planItems[0].homeworkId)
         assertEquals("حل واجب الرياضيات", planItems[0].title)
         assertTrue(planItems[0].isCompleted)
+
+        // 5. Verify MIGRATION_30_31 Homework v2 tables exist with zero answer-key columns and monotonic guard works
+        val hwV2Dao = roomDb.homeworkV2Dao()
+        val cachedHwV2Columns = mutableSetOf<String>()
+        val hwV2Pragma = roomDb.openHelper.readableDatabase.query("PRAGMA table_info(cached_homeworks_v2)")
+        while (hwV2Pragma.moveToNext()) cachedHwV2Columns.add(hwV2Pragma.getString(1))
+        hwV2Pragma.close()
+        assertTrue(cachedHwV2Columns.containsAll(setOf("id", "groupId", "subjectId", "kind", "studentStatus", "approvedScore")))
+        assertFalse(cachedHwV2Columns.any { it.contains("answerKey", ignoreCase = true) || it.contains("rubric", ignoreCase = true) })
+
+        val gradedRow = HomeworkV2CacheEntity(
+            id = "hw_v2_1",
+            groupId = "class_10_A",
+            subjectId = "sub_math",
+            subjectName = "الرياضيات",
+            subjectIcon = "📐",
+            colorHex = "#00E5FF",
+            title = "واجب تفاعلي 1",
+            details = null,
+            studyDate = "2026-12-10",
+            dueDate = "2026-12-20",
+            dueAt = null,
+            homeworkMode = "V2",
+            kind = "INTERACTIVE",
+            hwStatus = "PUBLISHED",
+            studentStatus = "GRADED",
+            isNew = false,
+            isLate = false,
+            questionCount = 3,
+            totalPoints = 10.0,
+            durationMinutes = null,
+            maxAttempts = 1,
+            attemptsUsed = 1,
+            allowRetry = false,
+            allowLateSubmission = true,
+            allowResubmission = false,
+            allowMultipleFiles = false,
+            resultVisibility = "AFTER_REVIEW",
+            publishedAt = 1_500L,
+            submittedAt = 1_800L,
+            approvedScore = 9.5,
+            approvedPercentage = 95.0,
+            gradeVisible = true,
+            mediaUrlsJson = "[]",
+            updatedAt = 2_000L
+        )
+        hwV2Dao.reconcileStudentHomeworksV2("class_10_A", listOf(gradedRow))
+        // Older stale snapshot attempting to regress status must be ignored by monotonic guard
+        val staleRow = gradedRow.copy(studentStatus = "IN_PROGRESS", approvedScore = null, gradeVisible = false, updatedAt = 1_000L)
+        hwV2Dao.reconcileStudentHomeworksV2("class_10_A", listOf(staleRow))
+        val persisted = hwV2Dao.getHomeworkV2ById("hw_v2_1")
+        assertNotNull(persisted)
+        assertEquals("GRADED", persisted?.studentStatus)
+        assertEquals(9.5, persisted?.approvedScore ?: 0.0, 0.001)
 
         roomDb.close()
         context.deleteDatabase(dbName)

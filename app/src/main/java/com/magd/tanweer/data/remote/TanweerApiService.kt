@@ -1026,6 +1026,163 @@ interface TanweerApiService {
         @Body req: ToggleCompletionRequest? = null
     ): Response<GenericResponse>
 
+    // ==================== HOMEWORK SYSTEM V2 ENDPOINTS ====================
+
+    @GET("api/v1/teacher/homeworks")
+    suspend fun getTeacherHomeworksV2(
+        @Query("groupId") groupId: String? = null,
+        @Query("subjectId") subjectId: String? = null,
+        @Query("status") status: String? = null
+    ): Response<com.magd.tanweer.data.model.TeacherHomeworksResponse>
+
+    @POST("api/v1/homeworks/v2")
+    suspend fun createHomeworkV2(
+        @Body req: com.magd.tanweer.data.model.HomeworkCreateV2Request
+    ): Response<com.magd.tanweer.data.model.HomeworkV2MutationResponse>
+
+    @GET("api/v1/homeworks/v2/{id}/teacher")
+    suspend fun getTeacherHomeworkDetailV2(
+        @Path("id") homeworkId: String
+    ): Response<com.magd.tanweer.data.model.TeacherHomeworkDetailResponse>
+
+    @PATCH("api/v1/homeworks/v2/{id}")
+    suspend fun updateHomeworkV2(
+        @Path("id") homeworkId: String,
+        @Body req: com.magd.tanweer.data.model.HomeworkUpdateV2Request
+    ): Response<com.magd.tanweer.data.model.HomeworkV2MutationResponse>
+
+    @DELETE("api/v1/homeworks/v2/{id}")
+    suspend fun deleteHomeworkV2(
+        @Path("id") homeworkId: String
+    ): Response<GenericResponse>
+
+    @POST("api/v1/homeworks/v2/{id}/publish")
+    suspend fun publishHomeworkV2(
+        @Path("id") homeworkId: String
+    ): Response<com.magd.tanweer.data.model.HomeworkV2MutationResponse>
+
+    @POST("api/v1/homeworks/v2/{id}/close")
+    suspend fun closeHomeworkV2(
+        @Path("id") homeworkId: String
+    ): Response<com.magd.tanweer.data.model.HomeworkV2MutationResponse>
+
+    @POST("api/v1/homeworks/v2/{id}/archive")
+    suspend fun archiveHomeworkV2(
+        @Path("id") homeworkId: String
+    ): Response<com.magd.tanweer.data.model.HomeworkV2MutationResponse>
+
+    @POST("api/v1/homeworks/v2/{id}/remind")
+    suspend fun remindHomeworkV2(
+        @Path("id") homeworkId: String
+    ): Response<com.magd.tanweer.data.model.HomeworkV2MutationResponse>
+
+    @GET("api/v1/homeworks/v2/{id}/submissions")
+    suspend fun getHomeworkSubmissionsRosterV2(
+        @Path("id") homeworkId: String,
+        @Query("status") status: String? = null,
+        @Query("q") query: String? = null,
+        @Query("page") page: Int = 1,
+        @Query("pageSize") pageSize: Int = 20
+    ): Response<com.magd.tanweer.data.model.HomeworkSubmissionsRosterResponse>
+
+    @GET("api/v1/homeworks/v2/{id}/submissions/{studentId}")
+    suspend fun getStudentSubmissionDetailV2(
+        @Path("id") homeworkId: String,
+        @Path("studentId") studentId: String
+    ): Response<com.magd.tanweer.data.model.StudentSubmissionDetailResponse>
+
+    @POST("api/v1/homeworks/v2/{id}/submissions/{studentId}/review")
+    suspend fun reviewStudentSubmissionV2(
+        @Path("id") homeworkId: String,
+        @Path("studentId") studentId: String,
+        @Body req: com.magd.tanweer.data.model.ReviewStudentSubmissionRequest
+    ): Response<com.magd.tanweer.data.model.ReviewStudentSubmissionResponse>
+
+    @GET("api/v1/homeworks/v2/student")
+    suspend fun getStudentHomeworksV2(
+        @Query("groupId") groupId: String? = null,
+        @Query("subjectId") subjectId: String? = null,
+        @Query("status") status: String? = null,
+        @Query("q") query: String? = null
+    ): Response<com.magd.tanweer.data.model.StudentHomeworksV2Response>
+
+    @GET("api/v1/homeworks/v2/{id}/student")
+    suspend fun getStudentHomeworkDetailV2(
+        @Path("id") homeworkId: String
+    ): Response<com.magd.tanweer.data.model.StudentHomeworkDetailV2Response>
+
+    @POST("api/v1/homeworks/v2/{id}/attempts/start")
+    suspend fun startOrResumeAttemptV2(
+        @Path("id") homeworkId: String
+    ): Response<com.magd.tanweer.data.model.AttemptStartV2Response>
+
+    @POST("api/v1/homeworks/v2/{id}/attempts/{attemptId}/draft")
+    suspend fun saveAttemptDraftV2(
+        @Path("id") homeworkId: String,
+        @Path("attemptId") attemptId: String,
+        @Body req: com.magd.tanweer.data.model.SaveAttemptDraftRequest
+    ): Response<GenericResponse>
+
+    @POST("api/v1/homeworks/v2/{id}/attempts/{attemptId}/submit")
+    suspend fun submitAttemptV2(
+        @Path("id") homeworkId: String,
+        @Path("attemptId") attemptId: String,
+        @Body req: com.magd.tanweer.data.model.SubmitAttemptV2Request,
+        @Header("Idempotency-Key") idempotencyKey: String? = null
+    ): Response<com.magd.tanweer.data.model.SubmitAttemptV2Response>
+
+    @POST("api/v1/homeworks/v2/{id}/submissions")
+    suspend fun submitHandwrittenNotebookV2(
+        @Path("id") homeworkId: String,
+        @Body req: com.magd.tanweer.data.model.SubmitHandwrittenNotebookRequest,
+        @Header("Idempotency-Key") idempotencyKey: String? = null
+    ): Response<com.magd.tanweer.data.model.SubmitHandwrittenNotebookResponse>
+
+    // ==================== ANALYTICS, LESSON PROGRESS & PUSH TOKEN ====================
+
+    @GET("api/v1/teacher/reports/overview")
+    suspend fun getTeacherReportsOverview(
+        @Query("groupId") groupId: String? = null,
+        @Query("subjectId") subjectId: String? = null,
+        @Query("homeworkId") homeworkId: String? = null,
+        @Query("from") fromDate: String? = null,
+        @Query("to") toDate: String? = null
+    ): Response<com.magd.tanweer.data.model.TeacherReportsOverviewResponse>
+
+    @GET("api/v1/teacher/reports/homeworks/{id}")
+    suspend fun getTeacherHomeworkAnalytics(
+        @Path("id") homeworkId: String
+    ): Response<com.magd.tanweer.data.model.HomeworkAnalyticsDetailResponse>
+
+    @GET("api/v1/teacher/reports/students-table")
+    suspend fun getTeacherStudentsTable(
+        @Query("groupId") groupId: String? = null,
+        @Query("subjectId") subjectId: String? = null,
+        @Query("status") status: String? = null,
+        @Query("gradeTier") gradeTier: String? = null,
+        @Query("q") query: String? = null,
+        @Query("sortBy") sortBy: String = "averagePercentage",
+        @Query("sortDir") sortDir: String = "desc",
+        @Query("page") page: Int = 1,
+        @Query("pageSize") pageSize: Int = 10
+    ): Response<com.magd.tanweer.data.model.TeacherStudentsTableResponse>
+
+    @POST("api/v1/contents/{id}/progress")
+    suspend fun recordStudentContentProgress(
+        @Path("id") contentId: String,
+        @Body req: com.magd.tanweer.data.model.LessonProgressRequest
+    ): Response<com.magd.tanweer.data.model.LessonProgressResponse>
+
+    @GET("api/v1/contents/progress")
+    suspend fun getMyContentProgress(
+        @Query("groupId") groupId: String? = null
+    ): Response<com.magd.tanweer.data.model.MyContentProgressResponse>
+
+    @POST("api/v1/devices/push-token")
+    suspend fun registerDevicePushToken(
+        @Body req: com.magd.tanweer.data.model.RegisterPushTokenRequest
+    ): Response<com.magd.tanweer.data.model.RegisterPushTokenResponse>
+
     @GET("api/v1/system/version")
     suspend fun getSystemVersion(): Response<SystemVersionResponse>
 
@@ -1140,7 +1297,7 @@ object NetworkModule {
         get() = BASE_URL
 
     /**
-     * Resolves a server-returned relative URL against the app single canonical API base URL.
+     * Resolves a server-returned relative URL against the selected build flavor.
      * Absolute HTTP(S) URLs (for example, external media hosts) remain untouched.
      */
     fun resolveApiUrl(url: String): String {
@@ -1169,7 +1326,7 @@ object NetworkModule {
         return "${websocketBaseUrl.trimEnd('/')}/${path.trimStart('/')}"
     }
 
-    private val moshi = Moshi.Builder()
+    val moshi: Moshi = Moshi.Builder()
         .add(KotlinJsonAdapterFactory())
         .build()
 

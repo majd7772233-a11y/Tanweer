@@ -70,11 +70,11 @@ object PermissionEvaluator {
         if (globalRole == Role.ADMIN) return true
 
         // 4. Universal Student & Member Contributions:
-        // Everyone (including STUDENT) can contribute to lessons, news, homework, exams, questions, and chat!
+        // Everyone (including STUDENT) can contribute to lessons, news, exams, questions, and chat!
+        // Note: Homework creation is strictly restricted to assigned TEACHERS and ADMINS.
         val universal = setOf(
             Permission.CONTRIBUTE_CONTENT,
             Permission.PROPOSE_SCHEDULE,
-            Permission.CREATE_HOMEWORK,
             Permission.CREATE_EXAM,
             Permission.CREATE_EVENT,
             Permission.ASK_QUESTION,
@@ -104,10 +104,12 @@ object PermissionEvaluator {
         return when (effectiveRole) {
             Role.STUDENT -> false
             Role.TEACHER -> permission in setOf(
+                Permission.CREATE_HOMEWORK,
                 Permission.MANAGE_SCHEDULE,
                 Permission.MODERATE_CONTENT,
                 Permission.PIN_CONTENT,
                 Permission.MODERATE_HOMEWORK,
+                Permission.DELETE_HOMEWORK,
                 Permission.MODERATE_EXAM,
                 Permission.MODERATE_EVENT,
                 Permission.MODERATE_ISSUES,

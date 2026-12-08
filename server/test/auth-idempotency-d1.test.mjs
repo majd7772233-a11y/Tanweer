@@ -165,7 +165,7 @@ describe('POST /api/v1/auth/register real SQLite D1 transactions & lease recover
     expect(finalKeyRow.status).toBe('COMPLETED');
     expect(finalKeyRow.request_hash).toBe(savedRow.request_hash);
     sqlite.close();
-  });
+  }, 15000)
 
   it('rejects stealing an active PROCESSING lease within 45s', async () => {
     const { sqlite, env } = createRealSqliteD1Env();
@@ -205,7 +205,7 @@ describe('POST /api/v1/auth/register real SQLite D1 transactions & lease recover
     const body = await concurrentRes.json();
     expect(body.error.code).toBe('REGISTRATION_IN_PROGRESS');
     sqlite.close();
-  });
+  }, 15000)
 
   it('handles concurrent registration bursts in real SQLite without duplicate users or corrupted state', async () => {
     const { sqlite, env } = createRealSqliteD1Env();

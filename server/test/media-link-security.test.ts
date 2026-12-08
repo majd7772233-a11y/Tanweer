@@ -16,6 +16,9 @@ class MediaAccessDb {
   memberships = new Set<string>();
   writes: string[] = [];
 
+  users = new Map<string, { role: string; status: string }>();
+  teacherAssignments = new Set<string>();
+
   prepare(sql: string) {
     const db = this;
     let params: unknown[] = [];
@@ -25,12 +28,19 @@ class MediaAccessDb {
         return statement;
       },
       async first<T = unknown>(): Promise<T | null> {
+        if (sql.includes('FROM users WHERE id = ?')) {
+          return (db.users.get(String(params[0])) as T | undefined) ?? null;
+        }
+        if (sql.includes('FROM teacher_assignments')) {
+          const key = `${String(params[0])}:${String(params[1])}:${String(params[2]).toLowerCase()}`;
+          return db.teacherAssignments.has(key) ? ({ id: 'ta_1' } as T) : null;
+        }
         if (sql.includes('FROM media_blobs WHERE id = ?')) {
           return (db.blobs.find(row => row.id === params[0]) as T | undefined) ?? null;
         }
         if (sql.includes('FROM group_members')) {
           const key = String(params[0]) + ':' + String(params[1]);
-          return db.memberships.has(key) ? ({ ok: 1 } as T) : null;
+          return db.memberships.has(key) ? ({ ok: 1, role: 'TEACHER', status: 'ACTIVE' } as T) : null;
         }
         if (sql.includes('FROM media_blobs WHERE checksum = ?')) {
           return null;
@@ -263,11 +273,14 @@ describe('Private media attachment authorization', () => {
 
   it('blocks homework from linking another group private image', async () => {
     const db = new MediaAccessDb();
+    const teacher: UserContext = { ...user, userId: 'teacher-b', role: Role.TEACHER };
+    db.users.set(teacher.userId, { role: 'TEACHER', status: 'ACTIVE' });
     db.blobs.push({ id: 'med_private_homework', uploaded_by: 'student-a' });
     db.homeworkLinks.push({ group_id: 'group-a', media_id: 'med_private_homework' });
-    db.memberships.add('group-b:' + user.userId);
+    db.memberships.add('group-b:' + teacher.userId);
+    db.teacherAssignments.add(`${teacher.userId}:group-b:math`);
 
-    const response = await handleCreateHomework(user, new Request('https://tanweer.test/api/v1/homeworks', {
+    const response = await handleCreateHomework(teacher, new Request('https://tanweer.test/api/v1/homeworks', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

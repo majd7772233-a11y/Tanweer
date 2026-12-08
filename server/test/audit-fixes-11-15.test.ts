@@ -88,7 +88,10 @@ describe('Audit Fixes 11-15 (TA-11 to TA-15)', () => {
             first: async () => ({
               id: 'hw_1',
               group_id: 'grp_1',
+              subject_id: 'sub_math',
               created_by: 'user_1',
+              role: 'ADMIN',
+              status: 'ACTIVE',
             }),
             all: async () => ({ results: [{ role: 'ADMIN' }] }),
             run: async () => ({ success: true }),

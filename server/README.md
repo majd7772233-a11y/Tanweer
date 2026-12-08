@@ -112,7 +112,7 @@
 
 هذا المسار يغيّر قاعدة البيانات وينشر Worker؛ لذلك لا تطلقه إلا بعد طلب وموافقة صريحة، وقراءة كل migration معلقة ومراجعة النسخة الاحتياطية والـdiff. نجاح CI أو dry-run لا يمنح إذن نشر.
 
-نموذج التطوير المعتمد يستخدم main وحده وفق قرار توحيد التطبيق والخادم؛ لا تنشئ فروع عمل أو بيئات Staging أو تطبيقاً/Worker تجريبياً دون قرار معماري صريح. فرع work/release-readiness تاريخي مدمج بالكامل ولا يُستخدم للتطوير أو النشر. حراس Workflows لا تعادل GitHub Rulesets أو Required Status Checks؛ وقد أعادت بيانات GitHub في 6 ديسمبر 2026 قيمة protected=false للفرعين، فلا تفترض وجود حماية من الدفع المباشر.
+GitHub branch metadata أعاد protected=false للفرعين main وwork/release-readiness في نقطة التحقق بتاريخ 6 ديسمبر 2026. حارس Workflow ليس GitHub Branch Protection ولا يمنع بالضرورة direct pushes. لا تدّعِ وجود Required Status Checks ما لم تتحقق من Rulesets الحية.
 
 ### أسرار GitHub التي يستهلكها Workflow
 

@@ -123,6 +123,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     private val networkHealthMonitor = NetworkHealthMonitor.getInstance(application)
     val networkRecoveryCenter = NetworkRecoveryCenter.getInstance(application)
     val repository = TanweerRepository(db, networkMonitor = networkHealthMonitor)
+    val homeworkV2Repository = com.magd.tanweer.data.repository.HomeworkV2Repository(db)
 
     val networkEnvironment: StateFlow<NetworkEnvironmentSnapshot> = networkHealthMonitor.environmentFlow
     val latestDiagnosticReport: StateFlow<NetworkDiagnosticReport?> = networkRecoveryCenter.latestDiagnosticReport
@@ -399,6 +400,22 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
 
     private val _initialHomeworkDueDate = MutableStateFlow<String?>(null)
     val initialHomeworkDueDate: StateFlow<String?> = _initialHomeworkDueDate.asStateFlow()
+
+    // Homework System v2 coordinator states
+    private val _isHomeworkComposerOpen = MutableStateFlow(false)
+    val isHomeworkComposerOpen: StateFlow<Boolean> = _isHomeworkComposerOpen.asStateFlow()
+
+    private val _composerEditingHomeworkId = MutableStateFlow<String?>(null)
+    val composerEditingHomeworkId: StateFlow<String?> = _composerEditingHomeworkId.asStateFlow()
+
+    private val _composerDraftId = MutableStateFlow<String?>(null)
+    val composerDraftId: StateFlow<String?> = _composerDraftId.asStateFlow()
+
+    private val _isTeacherReportsOpen = MutableStateFlow(false)
+    val isTeacherReportsOpen: StateFlow<Boolean> = _isTeacherReportsOpen.asStateFlow()
+
+    private val _pendingHomeworkDeepLinkId = MutableStateFlow<String?>(null)
+    val pendingHomeworkDeepLinkId: StateFlow<String?> = _pendingHomeworkDeepLinkId.asStateFlow()
 
     // Add Exam Dialog trigger & initial date
     private val _isAddExamModalOpen = MutableStateFlow(false)
@@ -1614,16 +1631,100 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openAddHomeworkDialog(initialDate: String? = null) {
+        if (!com.magd.tanweer.ui.screens.HomeworkOwnershipPolicy.canCreateHomework(currentUser.value)) {
+            return
+        }
         triggerHaptic(com.magd.tanweer.util.TanweerHapticManager.HapticType.CLICK)
         _initialHomeworkDueDate.value = initialDate ?: _selectedDate.value
-        _isAddHomeworkModalOpen.value = true
+        _composerEditingHomeworkId.value = null
+        _composerDraftId.value = null
+        _isHomeworkComposerOpen.value = true
         setTab(NavigationTab.HOMEWORK)
     }
 
     fun closeAddHomeworkDialog() {
         triggerHaptic(com.magd.tanweer.util.TanweerHapticManager.HapticType.CLICK)
         _isAddHomeworkModalOpen.value = false
+        _isHomeworkComposerOpen.value = false
+        _composerEditingHomeworkId.value = null
+        _composerDraftId.value = null
         _initialHomeworkDueDate.value = null
+    }
+
+    fun openHomeworkComposer(
+        editHomeworkId: String? = null,
+        draftId: String? = null,
+        initialDueDate: String? = null
+    ) {
+        if (!com.magd.tanweer.ui.screens.HomeworkOwnershipPolicy.canCreateHomework(currentUser.value)) {
+            return
+        }
+        triggerHaptic(com.magd.tanweer.util.TanweerHapticManager.HapticType.CLICK)
+        _composerEditingHomeworkId.value = editHomeworkId
+        _composerDraftId.value = draftId
+        _initialHomeworkDueDate.value = initialDueDate ?: _selectedDate.value
+        _isHomeworkComposerOpen.value = true
+    }
+
+    fun closeHomeworkComposer() {
+        _isHomeworkComposerOpen.value = false
+        _composerEditingHomeworkId.value = null
+        _composerDraftId.value = null
+        _initialHomeworkDueDate.value = null
+    }
+
+    fun openTeacherReports() {
+        if (!com.magd.tanweer.ui.screens.HomeworkOwnershipPolicy.canCreateHomework(currentUser.value)) {
+            return
+        }
+        _isTeacherReportsOpen.value = true
+        setTab(NavigationTab.HOMEWORK)
+    }
+
+    fun closeTeacherReports() {
+        _isTeacherReportsOpen.value = false
+    }
+
+    fun openHomeworkFromNotification(homeworkId: String, groupId: String? = null) {
+        val cleanHwId = homeworkId.trim()
+        if (cleanHwId.isBlank()) return
+        if (!groupId.isNullOrBlank() && _selectedGroupId.value != groupId) {
+            setSelectedGroup(groupId)
+        }
+        _pendingHomeworkDeepLinkId.value = cleanHwId
+        _isTeacherReportsOpen.value = false
+        setTab(NavigationTab.HOMEWORK)
+    }
+
+    fun consumeHomeworkDeepLink() {
+        _pendingHomeworkDeepLinkId.value = null
+    }
+
+    fun recordLessonProgress(
+        contentId: String,
+        groupId: String,
+        viewedPagesCount: Int,
+        totalPagesCount: Int,
+        markCompleted: Boolean = false
+    ) {
+        val studentId = currentUser.value?.id?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            homeworkV2Repository.recordLessonProgress(
+                contentId = contentId,
+                studentId = studentId,
+                groupId = groupId,
+                viewedPagesCount = viewedPagesCount,
+                totalPagesCount = totalPagesCount,
+                markCompleted = markCompleted
+            )
+        }
+    }
+
+    fun registerPushTokenWithServer(token: String?) {
+        val clean = token?.trim()?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            homeworkV2Repository.registerPushToken(clean, com.magd.tanweer.BuildConfig.VERSION_NAME)
+        }
     }
 
     fun openAddExamDialog(initialDate: String? = null) {

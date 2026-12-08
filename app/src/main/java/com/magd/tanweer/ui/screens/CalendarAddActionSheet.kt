@@ -41,6 +41,7 @@ import com.magd.tanweer.ui.theme.tanweerTextSize
 internal fun CalendarAddActionSheet(
     dateLabel: String,
     canDeclareSchoolHoliday: Boolean,
+    canAddHomework: Boolean = true,
     onDismissRequest: () -> Unit,
     onAddLesson: () -> Unit,
     onAddHomework: () -> Unit,
@@ -58,6 +59,7 @@ internal fun CalendarAddActionSheet(
         CalendarAddActionSheetContent(
             dateLabel = dateLabel,
             canDeclareSchoolHoliday = canDeclareSchoolHoliday,
+            canAddHomework = canAddHomework,
             onAddLesson = onAddLesson,
             onAddHomework = onAddHomework,
             onAddExam = onAddExam,
@@ -76,6 +78,7 @@ internal fun CalendarAddActionSheet(
 internal fun CalendarAddActionSheetContent(
     dateLabel: String,
     canDeclareSchoolHoliday: Boolean,
+    canAddHomework: Boolean = true,
     onAddLesson: () -> Unit,
     onAddHomework: () -> Unit,
     onAddExam: () -> Unit,
@@ -126,22 +129,24 @@ internal fun CalendarAddActionSheetContent(
             }
         }
 
-        GlassCard(
-            modifier = Modifier.fillMaxWidth().testTag("calendar_add_homework_action"),
-            backgroundColor = GlassSurface,
-            onClick = onAddHomework
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+        if (canAddHomework) {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth().testTag("calendar_add_homework_action"),
+                backgroundColor = GlassSurface,
+                onClick = onAddHomework
             ) {
-                Text("📝", fontSize = tanweerTextSize(24f))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("إضافة واجب أو تكليف مدرسي", fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                    Text("تسجيل الواجب المطلوب وتاريخ التسليم المعتمد", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("📝", fontSize = tanweerTextSize(24f))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("إضافة واجب أو تكليف مدرسي", fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                        Text("تسجيل الواجب المطلوب وتاريخ التسليم المعتمد", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                    }
+                    GlassPill(text = "واجب", color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.15f))
                 }
-                GlassPill(text = "واجب", color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.15f))
             }
         }
 

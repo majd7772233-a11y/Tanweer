@@ -41,6 +41,7 @@ class MockD1Database {
     devices: [],
     groups: [],
     group_members: [],
+    teacher_assignments: [],
     subjects: [],
     schedule_versions: [],
     schedule_slots: [],
@@ -55,6 +56,7 @@ class MockD1Database {
     group_messages: [],
     user_dismissed_announcements: [],
     media_blobs: [],
+    role_audit_log: [],
   };
 
   prepare(sql: string) {
@@ -452,6 +454,15 @@ class MockD1Database {
             dismissed.some(item => item.user_id === userId && item.event_id === row.id);
           return inScope && !isDismissedAnnouncement;
         });
+      }
+
+      if (table.toLowerCase() === 'teacher_assignments' && normalized.includes('teacher_id = ? AND group_id = ?')) {
+        const [teacherId, groupId, subjectId, canonSub] = params;
+        return (this.tables.teacher_assignments || []).filter(r =>
+          r.teacher_id === teacherId &&
+          r.group_id === groupId &&
+          (r.subject_id === subjectId || String(r.subject_id || '').toLowerCase() === canonSub)
+        );
       }
 
       if (normalized.includes("type = 'TEMP_PASSWORD'")) {
@@ -1065,7 +1076,33 @@ describe('End-to-End System Integration Flow', () => {
 
     expect(contentRes.status).toBe(200);
 
-    // 7. Create Homework
+    // 7. Create Homework (Student is blocked with 403; assigned TEACHER succeeds)
+    const studentBlockedHwRes = await app.fetch(
+      new Request('http://localhost/api/v1/homeworks', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          groupId: 'class_10_A',
+          subjectId: 'sub_math',
+          dueDate: '2026-10-03',
+          title: 'محاولة طالب غير مصرح بها',
+        }),
+      }),
+      env,
+      {} as any
+    );
+    expect(studentBlockedHwRes.status).toBe(403);
+
+    const registeredUser = (mockDb.tables.users || []).find(row => row.id === member!.user_id);
+    if (registeredUser) registeredUser.role = 'TEACHER';
+    member!.role = 'TEACHER';
+    mockDb.tables.teacher_assignments.push({
+      id: 'ta_int_1',
+      teacher_id: member!.user_id,
+      group_id: 'class_10_A',
+      subject_id: 'sub_math',
+    });
+
     const hwReq = new Request(
       'http://localhost/api/v1/homeworks',
       {
@@ -1088,6 +1125,9 @@ describe('End-to-End System Integration Flow', () => {
     );
 
     expect(hwRes.status).toBe(200);
+
+    if (registeredUser) registeredUser.role = 'STUDENT';
+    member!.role = 'STUDENT';
 
     const getHwReq = new Request(
       'http://localhost/api/v1/homeworks?groupId=class_10_A',

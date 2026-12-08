@@ -239,6 +239,14 @@ fun NotificationsScreen(viewModel: TanweerViewModel) {
                                 notification.groupId?.takeIf { it.isNotBlank() }?.let { groupId ->
                                     { viewModel.markMyNotificationRead(notification.id) { _, _ -> }; viewModel.navigateToGroupChatMessage(groupId, messageId) }
                                 }
+                            },
+                        onOpenHomework = notification.relatedId
+                            ?.takeIf { notification.type.startsWith("HOMEWORK_") && it.isNotBlank() }
+                            ?.let { homeworkId ->
+                                {
+                                    viewModel.markMyNotificationRead(notification.id) { _, _ -> }
+                                    viewModel.openHomeworkFromNotification(homeworkId, notification.groupId)
+                                }
                             }
                     )
                 }
@@ -279,7 +287,8 @@ private fun NotificationInboxCard(
     onArchive: () -> Unit,
     onRestore: () -> Unit,
     onOpenPrivateConversation: (() -> Unit)?,
-    onOpenGroupChatMessage: (() -> Unit)?
+    onOpenGroupChatMessage: (() -> Unit)?,
+    onOpenHomework: (() -> Unit)? = null
 ) {
     val isRead = notification.readAt != null
     val dateLabel = remember(notification.createdAt) {
@@ -295,8 +304,8 @@ private fun NotificationInboxCard(
     } else notification.body
     val accent = when (notification.type) {
         "PRIVATE_MESSAGE" -> CyanAccent
-        "GROUP_JOIN_REQUEST" -> WarmAmber
-        "GROUP_JOIN_ACCEPTED" -> EmeraldGreen
+        "GROUP_JOIN_REQUEST", "HOMEWORK_RETURNED", "HOMEWORK_REMINDER" -> WarmAmber
+        "GROUP_JOIN_ACCEPTED", "HOMEWORK_GRADED" -> EmeraldGreen
         "GROUP_JOIN_REJECTED" -> RubyRed
         else -> CyanAccent
     }
@@ -364,6 +373,14 @@ private fun NotificationInboxCard(
                     GlassOutlinedButton(
                         text = stringResource(R.string.group_chat_mention_open),
                         onClick = onOpenGroupChatMessage,
+                        modifier = Modifier.height(36.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                if (onOpenHomework != null) {
+                    GlassOutlinedButton(
+                        text = "فتح الواجب",
+                        onClick = onOpenHomework,
                         modifier = Modifier.height(36.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))

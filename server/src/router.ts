@@ -60,11 +60,39 @@ import { handleGetGroupChatTopics, handleCreateGroupChatTopic, handleGetGroupCha
 import { handleReportPrivateMessage, handleMarkPrivateMessageDelivered, handleListPrivateContacts, handleUploadPrivateChatAttachment, handleGetPrivateChatAttachment, handleDeletePrivateChatAttachment, handleListPrivateConversations, handleCreatePrivateConversation, handleGetPrivateMessages, handleSendPrivateMessage, handleMarkPrivateConversationRead, handleUpdatePrivateConversationSettings, handleBlockPrivateUser, handleUnblockPrivateUser, handleSearchPrivateMessages, handleMarkPrivateConversationUnread } from './services/privateChat';
 import { handleGetProfile, handleUpdateProfile, handleUpdateSchoolStudentStatus, handleRemoveSchoolStudentFromClass } from './services/users';
 import { handleGetMedia, handleUploadMedia } from './services/media';
-import { handleGetMyDevices, handleRevokeMyDevice, handleLogoutCurrentDevice } from './services/devices';
+import { handleGetMyDevices, handleRevokeMyDevice, handleLogoutCurrentDevice, handleUpdatePushToken } from './services/devices';
 import { handleCreateRoleRequest, handleGetMyRoleRequests, handleGetRoleMetadata, handleRedeemRoleCode } from './services/roleRequests';
 import { handleCreateBugReport, handleGetMyBugReports } from './services/bugReports';
 import { handleCreateProfileChangeRequest, handleGetMyProfileChangeRequests, handleGetProfileChangeInbox, handleDecideProfileChangeRequest } from './services/profileRequests';
 import { handleGetMyAttendanceStatus, handleStudentAttendanceCheckIn, handleGetAttendanceGroups, handleUpdateAttendanceSetting, handleGetAttendanceRoster, handleCorrectAttendanceRecord } from './services/attendance';
+import { handleRecordStudentContentProgress, handleGetMyContentProgress } from './services/lessonProgress';
+import {
+  handleGetTeacherReportsOverview,
+  handleGetTeacherHomeworkAnalytics,
+  handleGetTeacherStudentsTable,
+} from './services/homeworkAnalytics';
+import {
+  handleGetTeacherAssignments,
+  handleGetTeacherHomeworks,
+  handleCreateHomeworkV2,
+  handleGetTeacherHomeworkDetail,
+  handleUpdateHomeworkV2,
+  handlePublishHomeworkV2,
+  handleTransitionHomeworkStatusV2,
+  handleSendHomeworkReminderV2,
+  handleDeleteHomeworkV2,
+  handleGetHomeworkSubmissionsRoster,
+  handleGetStudentHomeworkSubmissionDetail,
+  handleReviewStudentSubmission,
+} from './services/homeworkV2Teacher';
+import {
+  handleGetStudentHomeworksV2,
+  handleGetStudentHomeworkDetailV2,
+  handleStartOrResumeAttemptV2,
+  handleSaveAttemptDraftV2,
+  handleSubmitAttemptV2,
+  handleSubmitHandwrittenNotebookV2,
+} from './services/homeworkV2Student';
 
 async function handleUnifiedScheduleProposalVote(
   proposalId: string,
@@ -237,6 +265,9 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
   }
   if (path === '/api/v1/auth/logout' && method === 'POST') {
     return handleLogoutCurrentDevice(user, env);
+  }
+  if (path === '/api/v1/devices/push-token' && method === 'POST') {
+    return handleUpdatePushToken(user, request, env);
   }
 
   // Role Upgrade Requests
@@ -515,6 +546,15 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
   }
 
   // Content / Lessons & Media Upload
+  if (path === '/api/v1/contents/progress' && method === 'GET') {
+    const groupId = resolveDefaultGroupId(user, url.searchParams.get('groupId'));
+    if (!groupId) return errorResponse('GROUP_REQUIRED', 'حدد المجموعة المدرسية المطلوبة أولاً.', 400);
+    return handleGetMyContentProgress(groupId, user, env);
+  }
+  const contentProgressMatch = path.match(/^\/api\/v1\/contents\/([^/]+)\/progress$/);
+  if (contentProgressMatch && method === 'POST') {
+    return handleRecordStudentContentProgress(decodeURIComponent(contentProgressMatch[1]), user, request, env);
+  }
   if ((path === '/api/v1/contents/archive' || path === '/api/v1/content/archive') && method === 'GET') {
     return handleGetAcademicArchive(user, env);
   }
@@ -548,7 +588,91 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
     }
   }
 
-  // Homeworks
+  // Teacher Homework Management & Analytics
+  if (path === '/api/v1/teacher/assignments' && method === 'GET') {
+    return handleGetTeacherAssignments(user, env);
+  }
+  if (path === '/api/v1/teacher/homeworks' && method === 'GET') {
+    return handleGetTeacherHomeworks(user, request, env);
+  }
+  if (path === '/api/v1/teacher/reports/overview' && method === 'GET') {
+    return handleGetTeacherReportsOverview(user, request, env);
+  }
+  if (path === '/api/v1/teacher/reports/students-table' && method === 'GET') {
+    return handleGetTeacherStudentsTable(user, request, env);
+  }
+  const teacherHwReportMatch = path.match(/^\/api\/v1\/teacher\/reports\/homeworks\/([^/]+)$/);
+  if (teacherHwReportMatch && method === 'GET') {
+    return handleGetTeacherHomeworkAnalytics(decodeURIComponent(teacherHwReportMatch[1]), user, env);
+  }
+
+  // Homeworks v2
+  if (path === '/api/v1/homeworks/v2/student' && method === 'GET') {
+    return handleGetStudentHomeworksV2(user, request, env);
+  }
+  if (path === '/api/v1/homeworks/v2' && method === 'POST') {
+    return handleCreateHomeworkV2(user, request, env);
+  }
+  const hwV2AttemptMatch = path.match(/^\/api\/v1\/homeworks\/v2\/([^/]+)\/attempts\/([^/]+)\/(draft|submit)$/);
+  if (hwV2AttemptMatch) {
+    const hwId = decodeURIComponent(hwV2AttemptMatch[1]);
+    const attemptId = decodeURIComponent(hwV2AttemptMatch[2]);
+    const action = hwV2AttemptMatch[3];
+    if (action === 'draft' && (method === 'PUT' || method === 'PATCH' || method === 'POST')) {
+      return handleSaveAttemptDraftV2(hwId, attemptId, user, request, env);
+    }
+    if (action === 'submit' && method === 'POST') {
+      return handleSubmitAttemptV2(hwId, attemptId, user, request, env);
+    }
+  }
+  const hwV2StartAttemptMatch = path.match(/^\/api\/v1\/homeworks\/v2\/([^/]+)\/attempts\/start$/);
+  if (hwV2StartAttemptMatch && method === 'POST') {
+    return handleStartOrResumeAttemptV2(decodeURIComponent(hwV2StartAttemptMatch[1]), user, env);
+  }
+  const hwV2StudentReviewMatch = path.match(/^\/api\/v1\/homeworks\/v2\/([^/]+)\/submissions\/([^/]+)\/review$/);
+  if (hwV2StudentReviewMatch && method === 'POST') {
+    return handleReviewStudentSubmission(
+      decodeURIComponent(hwV2StudentReviewMatch[1]),
+      decodeURIComponent(hwV2StudentReviewMatch[2]),
+      user,
+      request,
+      env
+    );
+  }
+  const hwV2StudentDetailSubMatch = path.match(/^\/api\/v1\/homeworks\/v2\/([^/]+)\/submissions\/([^/]+)$/);
+  if (hwV2StudentDetailSubMatch && method === 'GET') {
+    return handleGetStudentHomeworkSubmissionDetail(
+      decodeURIComponent(hwV2StudentDetailSubMatch[1]),
+      decodeURIComponent(hwV2StudentDetailSubMatch[2]),
+      user,
+      env
+    );
+  }
+  const hwV2SubmissionsMatch = path.match(/^\/api\/v1\/homeworks\/v2\/([^/]+)\/submissions$/);
+  if (hwV2SubmissionsMatch) {
+    const hwId = decodeURIComponent(hwV2SubmissionsMatch[1]);
+    if (method === 'GET') return handleGetHomeworkSubmissionsRoster(hwId, user, request, env);
+    if (method === 'POST') return handleSubmitHandwrittenNotebookV2(hwId, user, request, env);
+  }
+  const hwV2ActionMatch = path.match(/^\/api\/v1\/homeworks\/v2\/([^/]+)\/(teacher|student|publish|close|archive|remind)$/);
+  if (hwV2ActionMatch) {
+    const hwId = decodeURIComponent(hwV2ActionMatch[1]);
+    const action = hwV2ActionMatch[2];
+    if (action === 'teacher' && method === 'GET') return handleGetTeacherHomeworkDetail(hwId, user, env);
+    if (action === 'student' && method === 'GET') return handleGetStudentHomeworkDetailV2(hwId, user, env);
+    if (action === 'publish' && method === 'POST') return handlePublishHomeworkV2(hwId, user, env);
+    if (action === 'close' && method === 'POST') return handleTransitionHomeworkStatusV2(hwId, 'CLOSED', user, env);
+    if (action === 'archive' && method === 'POST') return handleTransitionHomeworkStatusV2(hwId, 'ARCHIVED', user, env);
+    if (action === 'remind' && method === 'POST') return handleSendHomeworkReminderV2(hwId, user, env);
+  }
+  const hwV2RootMatch = path.match(/^\/api\/v1\/homeworks\/v2\/([^/]+)$/);
+  if (hwV2RootMatch) {
+    const hwId = decodeURIComponent(hwV2RootMatch[1]);
+    if (method === 'PUT' || method === 'PATCH') return handleUpdateHomeworkV2(hwId, user, request, env);
+    if (method === 'DELETE') return handleDeleteHomeworkV2(hwId, user, env);
+  }
+
+  // Legacy-compatible Homeworks
   if (path === '/api/v1/homeworks' && method === 'GET') {
     const groupId = resolveDefaultGroupId(user, url.searchParams.get('groupId'));
     if (!groupId) return errorResponse('GROUP_REQUIRED', 'حدد المجموعة المدرسية المطلوبة أولاً.', 400);

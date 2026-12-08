@@ -55,6 +55,10 @@ fun TanweerApp(
     val activeReadingInitialPage by viewModel.activeReadingInitialPage.collectAsStateWithLifecycle()
     val isUploadModalOpen by viewModel.isUploadModalOpen.collectAsStateWithLifecycle()
     val uploadInitialSubjectId by viewModel.uploadInitialSubjectId.collectAsStateWithLifecycle()
+    val isHomeworkComposerOpen by viewModel.isHomeworkComposerOpen.collectAsStateWithLifecycle()
+    val composerEditingHomeworkId by viewModel.composerEditingHomeworkId.collectAsStateWithLifecycle()
+    val composerDraftId by viewModel.composerDraftId.collectAsStateWithLifecycle()
+    val initialHomeworkDueDate by viewModel.initialHomeworkDueDate.collectAsStateWithLifecycle()
     val recoveryCodeDialog by viewModel.recoveryCodeDialog.collectAsStateWithLifecycle()
     val isCheckingAuth by viewModel.isCheckingAuth.collectAsStateWithLifecycle()
     val sectionContentsSyncState by viewModel.sectionContentsSyncState.collectAsStateWithLifecycle()
@@ -382,6 +386,30 @@ fun TanweerApp(
                         initialSubjectId = uploadInitialSubjectId,
                         onDismiss = { viewModel.closeUploadDialog() }
                     )
+                }
+
+                // Unified Homework v2 Composer Overlay
+                if (isHomeworkComposerOpen && HomeworkOwnershipPolicy.canCreateHomework(currentUser)) {
+                    androidx.compose.ui.window.Dialog(
+                        onDismissRequest = { viewModel.closeHomeworkComposer() },
+                        properties = androidx.compose.ui.window.DialogProperties(
+                            usePlatformDefaultWidth = false,
+                            decorFitsSystemWindows = false
+                        )
+                    ) {
+                        com.magd.tanweer.ui.screens.homework.HomeworkComposerScreen(
+                            viewModel = viewModel,
+                            editHomeworkId = composerEditingHomeworkId,
+                            draftId = composerDraftId,
+                            initialDueDate = initialHomeworkDueDate,
+                            onDismiss = { savedOrPublished ->
+                                viewModel.closeHomeworkComposer()
+                                if (savedOrPublished) {
+                                    viewModel.loadTeacherDashboard()
+                                }
+                            }
+                        )
+                    }
                 }
 
                 // Recovery Code Dialog for Fresh Registration

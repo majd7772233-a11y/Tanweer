@@ -889,6 +889,7 @@ fun CalendarScreen(
         CalendarAddActionSheet(
             dateLabel = TanweerViewModel.getFormattedArabicDate(selectedDateStr),
             canDeclareSchoolHoliday = currentUser?.role in listOf("TEACHER", "ADMIN"),
+            canAddHomework = HomeworkOwnershipPolicy.canCreateHomework(currentUser),
             onDismissRequest = { showAddActionSheet = false },
             onAddLesson = {
                 showAddActionSheet = false

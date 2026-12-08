@@ -1,0 +1,1078 @@
+import { describe, expect, it } from 'vitest';
+import { Env, UserContext } from '../src/env';
+import {
+  handleCreateHomeworkV2,
+  handleGetHomeworkSubmissionsRoster,
+  handleGetStudentHomeworkSubmissionDetail,
+  handleReviewStudentSubmission,
+  handleTransitionHomeworkStatusV2,
+  handleUpdateHomeworkV2,
+} from '../src/services/homeworkV2Teacher';
+import {
+  handleCheckSubmissionMediaAccess,
+  handleSaveAttemptDraftV2,
+  handleStartOrResumeAttemptV2,
+  handleSubmitAttemptV2,
+  handleSubmitHandwrittenNotebookV2,
+} from '../src/services/homeworkV2Student';
+import {
+  handleGetTeacherHomeworkAnalytics,
+  handleGetTeacherReportsOverview,
+  handleGetTeacherStudentsTable,
+} from '../src/services/homeworkAnalytics';
+import { handleRecordStudentContentProgress } from '../src/services/lessonProgress';
+import { handleUpdatePushToken } from '../src/services/devices';
+
+class FullFlowV2Db {
+  users: Record<string, { id: string; role: string; status: string; full_name: string; phone_number: string }> = {
+    t1: { id: 't1', role: 'TEACHER', status: 'ACTIVE', full_name: 'أ. فيصل', phone_number: '7720001' },
+    t2_other: { id: 't2_other', role: 'TEACHER', status: 'ACTIVE', full_name: 'أ. آخر', phone_number: '7720009' },
+    stu_1: { id: 'stu_1', role: 'STUDENT', status: 'ACTIVE', full_name: 'أحمد علي', phone_number: '7720002' },
+    stu_2: { id: 'stu_2', role: 'STUDENT', status: 'ACTIVE', full_name: 'بدر سالم', phone_number: '7720003' },
+  };
+  groupMembers = [
+    { group_id: 'class_10_A', user_id: 't1', role: 'TEACHER', status: 'ACTIVE' },
+    { group_id: 'class_10_A', user_id: 't2_other', role: 'TEACHER', status: 'ACTIVE' },
+    { group_id: 'class_10_A', user_id: 'stu_1', role: 'STUDENT', status: 'ACTIVE' },
+    { group_id: 'class_10_A', user_id: 'stu_2', role: 'STUDENT', status: 'ACTIVE' },
+  ];
+  teacherAssignments = [
+    { id: 'ta_1', teacher_id: 't1', group_id: 'class_10_A', subject_id: 'sub_math' },
+    { id: 'ta_2', teacher_id: 't2_other', group_id: 'class_10_A', subject_id: 'sub_quran' },
+  ];
+  mediaBlobs: Record<string, { id: string; uploaded_by: string; mime_type: string; file_size: number; checksum: string }> = {
+    med_stu1_p1: { id: 'med_stu1_p1', uploaded_by: 'stu_1', mime_type: 'image/jpeg', file_size: 45000, checksum: 'sha_1' },
+    med_stu1_p2: { id: 'med_stu1_p2', uploaded_by: 'stu_1', mime_type: 'image/jpeg', file_size: 48000, checksum: 'sha_2' },
+    med_stu1_p3: { id: 'med_stu1_p3', uploaded_by: 'stu_1', mime_type: 'image/jpeg', file_size: 51000, checksum: 'sha_3' },
+  };
+  homeworks: any[] = [];
+  homeworkVersions: any[] = [];
+  homeworkQuestions: any[] = [];
+  homeworkOptions: any[] = [];
+  homeworkKeys: any[] = [];
+  homeworkAttempts: any[] = [];
+  homeworkAnswers: any[] = [];
+  homeworkHandwritten: any[] = [];
+  homeworkSubmissionMedia: any[] = [];
+  homeworkProgress: any[] = [];
+  homeworkReviews: any[] = [];
+  homeworkAnswerReviews: any[] = [];
+  contents: any[] = [
+    { id: 'cnt_1', group_id: 'class_10_A', status: 'PUBLISHED', views_count: 0, total_pages: 4 },
+  ];
+  studentContentProgress: any[] = [];
+  notifications: any[] = [];
+  devices: any[] = [{ device_id: 'dev_stu1', user_id: 'stu_1', push_token: null, last_seen: 100 }];
+
+  prepare(sql: string) {
+    const normalized = sql.replace(/\s+/g, ' ').trim();
+    const upper = normalized.toUpperCase();
+    let values: unknown[] = [];
+
+    const stmt = {
+      bind: (...args: unknown[]) => {
+        values = args;
+        return stmt;
+      },
+      first: async <T = any>(): Promise<T | null> => {
+        if (upper.includes('FROM USERS WHERE ID = ?')) {
+          const u = this.users[String(values[0])];
+          return (u ? { role: u.role, status: u.status } : null) as T | null;
+        }
+        if (upper.includes('FROM GROUP_MEMBERS') && upper.includes('JOIN USERS U ON U.ID = GM.USER_ID') && upper.includes('WHERE GM.GROUP_ID = ? AND GM.USER_ID = ?')) {
+          const [gid, uid] = values.map(String);
+          const u = this.users[uid];
+          return (u ? { id: u.id, full_name: u.full_name } : null) as T | null;
+        }
+        if (upper.includes('FROM GROUP_MEMBERS WHERE GROUP_ID = ? AND USER_ID = ?')) {
+          const [gid, uid] = values.map(String);
+          const m = this.groupMembers.find(x => x.group_id === gid && x.user_id === uid && x.status === 'ACTIVE');
+          return (m ? { role: m.role, status: m.status } : null) as T | null;
+        }
+        if (upper.includes('FROM TEACHER_ASSIGNMENTS WHERE TEACHER_ID = ? AND GROUP_ID = ?')) {
+          const [tid, gid, sub, canon] = values.map(String);
+          const found = this.teacherAssignments.find(
+            a => a.teacher_id === tid && a.group_id === gid && (a.subject_id === sub || a.subject_id.replace(/^sub_/, '').toLowerCase() === canon)
+          );
+          return (found ? { id: found.id } : null) as T | null;
+        }
+        if (upper.includes('SELECT 1 AS OK FROM TEACHER_ASSIGNMENTS')) {
+          const [tid, gid] = values.map(String);
+          const found = this.teacherAssignments.find(a => a.teacher_id === tid && a.group_id === gid);
+          return (found ? { ok: 1 } : null) as T | null;
+        }
+        if (upper.includes('FROM MEDIA_BLOBS WHERE ID = ?') && upper.includes('UPLOADED_BY')) {
+          const m = this.mediaBlobs[String(values[0])];
+          return (m ? { id: m.id, uploaded_by: m.uploaded_by } : null) as T | null;
+        }
+        if (upper.startsWith('SELECT MIME_TYPE, FILE_SIZE, CHECKSUM FROM MEDIA_BLOBS')) {
+          return (this.mediaBlobs[String(values[0])] || null) as T | null;
+        }
+        if (upper.startsWith('SELECT ID FROM HOMEWORKS WHERE ID = ?')) {
+          const hw = this.homeworks.find(h => h.id === String(values[0]));
+          return (hw ? { id: hw.id } : null) as T | null;
+        }
+        if (
+          (upper.includes('FROM HOMEWORKS') && upper.includes('WHERE ID = ?')) ||
+          (upper.includes('FROM HOMEWORKS H') && upper.includes('WHERE H.ID = ?'))
+        ) {
+          return (this.homeworks.find(h => h.id === String(values[0])) || null) as T | null;
+        }
+        if (upper.includes('FROM HOMEWORK_ATTEMPTS') && upper.includes('FROM HOMEWORK_HANDWRITTEN_SUBMISSIONS')) {
+          const hwId = String(values[0]);
+          const total =
+            this.homeworkAttempts.filter(a => a.homework_id === hwId).length +
+            this.homeworkHandwritten.filter(s => s.homework_id === hwId).length;
+          return { total } as T;
+        }
+        if (upper.startsWith('SELECT COALESCE(MAX(VERSION_NUMBER), 0) AS MAX_VER')) {
+          const hwId = String(values[0]);
+          const vers = this.homeworkVersions.filter(v => v.homework_id === hwId);
+          return { max_ver: vers.length ? Math.max(...vers.map(v => v.version_number)) : 0 } as T;
+        }
+        if (upper.startsWith('SELECT COALESCE(MAX(SUBMISSION_NUMBER), 0) AS MAX_NUM')) {
+          const [hwId, stuId] = values.map(String);
+          const subs = this.homeworkHandwritten.filter(s => s.homework_id === hwId && s.student_id === stuId);
+          return { max_num: subs.length ? Math.max(...subs.map(s => s.submission_number)) : 0 } as T;
+        }
+        if (upper.startsWith('SELECT * FROM HOMEWORK_ATTEMPTS WHERE HOMEWORK_ID = ? AND STUDENT_ID = ? AND IDEMPOTENCY_KEY = ?')) {
+          const [hwId, stuId, key] = values.map(String);
+          return (this.homeworkAttempts.find(a => a.homework_id === hwId && a.student_id === stuId && a.idempotency_key === key) || null) as T | null;
+        }
+        if (upper.startsWith('SELECT * FROM HOMEWORK_ATTEMPTS WHERE ID = ? AND HOMEWORK_ID = ? AND STUDENT_ID = ?')) {
+          const [id, hwId, stuId] = values.map(String);
+          return (this.homeworkAttempts.find(a => a.id === id && a.homework_id === hwId && a.student_id === stuId) || null) as T | null;
+        }
+        if (upper.startsWith('SELECT * FROM HOMEWORK_ATTEMPTS WHERE HOMEWORK_ID = ? AND STUDENT_ID = ? AND STATUS =')) {
+          const [hwId, stuId] = values.map(String);
+          return (this.homeworkAttempts.find(a => a.homework_id === hwId && a.student_id === stuId && a.status === 'IN_PROGRESS') || null) as T | null;
+        }
+        if (upper.startsWith('SELECT ID, STATUS, SUBMITTED_AT, IS_LATE FROM HOMEWORK_HANDWRITTEN_SUBMISSIONS WHERE HOMEWORK_ID = ? AND STUDENT_ID = ? AND IDEMPOTENCY_KEY = ?')) {
+          const [hwId, stuId, key] = values.map(String);
+          return (this.homeworkHandwritten.find(s => s.homework_id === hwId && s.student_id === stuId && s.idempotency_key === key) || null) as T | null;
+        }
+        if (upper.startsWith('SELECT * FROM HOMEWORK_HANDWRITTEN_SUBMISSIONS WHERE ID = ? AND HOMEWORK_ID = ? AND STUDENT_ID = ?')) {
+          const [id, hwId, stuId] = values.map(String);
+          return (this.homeworkHandwritten.find(s => s.id === id && s.homework_id === hwId && s.student_id === stuId) || null) as T | null;
+        }
+        if (upper.startsWith('SELECT STATUS FROM HOMEWORK_STUDENT_PROGRESS')) {
+          return (this.homeworkProgress.find(p => p.homework_id === String(values[0]) && p.student_id === String(values[1])) || null) as T | null;
+        }
+        if (upper.startsWith('SELECT APPROVED_SCORE, MAX_SCORE FROM HOMEWORK_STUDENT_PROGRESS')) {
+          return (this.homeworkProgress.find(p => p.homework_id === String(values[0]) && p.student_id === String(values[1])) || null) as T | null;
+        }
+        if (upper.startsWith('SELECT ID, QUESTION_TYPE, POINTS FROM HOMEWORK_QUESTIONS WHERE ID = ?')) {
+          return (this.homeworkQuestions.find(q => q.id === String(values[0])) || null) as T | null;
+        }
+        if (upper.startsWith('SELECT ANSWER_MODE, KEY_JSON, RUBRIC_POINTS_JSON, ACCEPTED_ALTERNATES_JSON FROM HOMEWORK_QUESTION_KEYS')) {
+          return (this.homeworkKeys.find(k => k.question_id === String(values[0])) || null) as T | null;
+        }
+        if (upper.startsWith('SELECT ID, AWARDED_SCORE, MAX_SCORE FROM HOMEWORK_ANSWERS')) {
+          return (this.homeworkAnswers.find(a => a.id === String(values[0]) && a.attempt_id === String(values[1])) || null) as T | null;
+        }
+        if (upper.startsWith('SELECT SUM(COALESCE(AWARDED_SCORE, 0)) AS TOTAL_AWARDED FROM HOMEWORK_ANSWERS')) {
+          const ans = this.homeworkAnswers.filter(a => a.attempt_id === String(values[0]));
+          return { total_awarded: ans.reduce((s, a) => s + Number(a.awarded_score || 0), 0) } as T;
+        }
+        if (upper.includes('FROM HOMEWORK_SUBMISSION_MEDIA HSM JOIN HOMEWORKS H ON H.ID = HSM.HOMEWORK_ID')) {
+          const mId = String(values[0]);
+          const mediaRow = this.homeworkSubmissionMedia.find(m => m.media_id === mId);
+          if (!mediaRow) return null;
+          const hw = this.homeworks.find(h => h.id === mediaRow.homework_id);
+          return { student_id: mediaRow.student_id, group_id: mediaRow.group_id, subject_id: hw?.subject_id || 'sub_math' } as T;
+        }
+        if (upper.includes('FROM CONTENTS C WHERE C.ID = ?')) {
+          return (this.contents.find(c => c.id === String(values[0])) || null) as T | null;
+        }
+        if (upper.startsWith('SELECT FIRST_VIEWED_AT, PROGRESS_PERCENT, VIEWED_PAGES_COUNT')) {
+          return (this.studentContentProgress.find(
+            p => p.content_id === String(values[0]) && p.student_id === String(values[1])
+          ) || null) as T | null;
+        }
+        if (upper.startsWith('SELECT COUNT(*) AS TOTAL FROM CONTENTS')) {
+          const cnt = this.contents.filter(c => c.group_id === String(values[0]) && c.status === 'PUBLISHED').length;
+          return { total: cnt } as T;
+        }
+        if (upper.startsWith('SELECT COUNT(*) AS CNT FROM CONTENTS')) {
+          const cnt = this.contents.filter(c => c.group_id === String(values[0]) && c.status === 'PUBLISHED').length;
+          return { cnt } as T;
+        }
+        return null;
+      },
+      all: async <T = any>(): Promise<{ results: T[] }> => {
+        if (upper.includes('FROM TEACHER_ASSIGNMENTS TA')) {
+          const tid = String(values[0]);
+          return {
+            results: this.teacherAssignments
+              .filter(a => a.teacher_id === tid)
+              .map(a => ({
+                group_id: a.group_id,
+                group_name: 'العاشر أ',
+                grade_id: 10,
+                section_id: 'A',
+                subject_id: a.subject_id,
+                subject_name: 'الرياضيات',
+                subject_icon: '📐',
+                color_hex: '#00E5FF',
+              })) as T[],
+          };
+        }
+        if (upper.includes('FROM GROUP_MEMBERS GM JOIN USERS U ON U.ID = GM.USER_ID')) {
+          const gid = String(values[0]);
+          const results = this.groupMembers
+            .filter(m => m.group_id === gid && m.status === 'ACTIVE')
+            .filter(m => ['STUDENT', 'MEMBER'].includes(this.users[m.user_id]?.role || ''))
+            .map(m => ({
+              user_id: m.user_id,
+              id: m.user_id,
+              full_name: this.users[m.user_id].full_name,
+              phone_number: this.users[m.user_id].phone_number,
+              group_id: gid,
+              group_name: 'العاشر أ',
+            }));
+          return { results: results as T[] };
+        }
+        if (
+          (upper.includes('FROM HOMEWORKS H') && upper.includes("WHERE H.STATUS IN ('PUBLISHED', 'CLOSED')")) ||
+          (upper.includes('FROM HOMEWORKS') && upper.includes("WHERE STATUS IN ('PUBLISHED', 'CLOSED')"))
+        ) {
+          const rows = this.homeworks
+            .filter(h => ['PUBLISHED', 'CLOSED'].includes(h.status))
+            .map(h => ({ ...h, subject_name: 'الرياضيات', color_hex: '#00E5FF' }));
+          return { results: rows as T[] };
+        }
+        if (upper.includes('FROM HOMEWORK_QUESTIONS') && upper.includes('WHERE HOMEWORK_ID = ?')) {
+          const hwId = String(values[0]);
+          const vId = values.length > 1 && values[1] ? String(values[1]) : null;
+          return {
+            results: this.homeworkQuestions
+              .filter(q => q.homework_id === hwId && (!vId || q.version_id === vId))
+              .sort((a, b) => a.sort_order - b.sort_order) as T[],
+          };
+        }
+        if (upper.includes('FROM HOMEWORK_QUESTION_OPTIONS')) {
+          return {
+            results: this.homeworkOptions
+              .filter(o => o.question_id === String(values[0]))
+              .sort((a, b) => a.sort_order - b.sort_order) as T[],
+          };
+        }
+        if (upper.startsWith('SELECT ATTEMPT_NUMBER, STATUS FROM HOMEWORK_ATTEMPTS')) {
+          return {
+            results: this.homeworkAttempts
+              .filter(a => a.homework_id === String(values[0]) && a.student_id === String(values[1])) as T[],
+          };
+        }
+        if (upper.startsWith('SELECT * FROM HOMEWORK_ATTEMPTS WHERE HOMEWORK_ID = ? AND STUDENT_ID = ?')) {
+          return {
+            results: this.homeworkAttempts
+              .filter(a => a.homework_id === String(values[0]) && a.student_id === String(values[1])) as T[],
+          };
+        }
+        if (upper.startsWith('SELECT * FROM HOMEWORK_ATTEMPTS WHERE HOMEWORK_ID = ?')) {
+          return {
+            results: this.homeworkAttempts.filter(a => a.homework_id === String(values[0])) as T[],
+          };
+        }
+        if (upper.includes('FROM HOMEWORK_ANSWERS HA JOIN HOMEWORK_QUESTIONS HQ')) {
+          const attId = String(values[0]);
+          const rows = this.homeworkAnswers
+            .filter(a => a.attempt_id === attId)
+            .map(a => {
+              const q = this.homeworkQuestions.find(x => x.id === a.question_id);
+              return { ...a, prompt_text: q?.prompt_text || '', sort_order: q?.sort_order || 1, question_points: q?.points || 1 };
+            });
+          return { results: rows as T[] };
+        }
+        if (upper.includes('FROM HOMEWORK_ANSWERS HA JOIN HOMEWORK_ATTEMPTS ATT ON ATT.ID = HA.ATTEMPT_ID')) {
+          const hwId = String(values[0]);
+          const validAttempts = new Set(
+            this.homeworkAttempts.filter(a => a.homework_id === hwId && a.status !== 'IN_PROGRESS').map(a => a.id)
+          );
+          return { results: this.homeworkAnswers.filter(a => validAttempts.has(a.attempt_id)) as T[] };
+        }
+        if (upper.startsWith('SELECT QUESTION_ID, ANSWER_PAYLOAD_JSON FROM HOMEWORK_ANSWERS')) {
+          return {
+            results: this.homeworkAnswers.filter(a => a.attempt_id === String(values[0])) as T[],
+          };
+        }
+        if (upper.startsWith('SELECT * FROM HOMEWORK_HANDWRITTEN_SUBMISSIONS')) {
+          return {
+            results: this.homeworkHandwritten
+              .filter(s => s.homework_id === String(values[0]) && s.student_id === String(values[1])) as T[],
+          };
+        }
+        if (upper.startsWith('SELECT STUDENT_ID, COUNT(*) AS CNT FROM HOMEWORK_SUBMISSION_MEDIA')) {
+          const hwId = String(values[0]);
+          const counts = new Map<string, number>();
+          for (const m of this.homeworkSubmissionMedia.filter(x => x.homework_id === hwId)) {
+            counts.set(m.student_id, (counts.get(m.student_id) || 0) + 1);
+          }
+          return {
+            results: Array.from(counts.entries()).map(([student_id, cnt]) => ({ student_id, cnt })) as T[],
+          };
+        }
+        if (upper.startsWith('SELECT ID, MEDIA_ID, URL, PAGE_ORDER, MIME_TYPE, FILE_SIZE FROM HOMEWORK_SUBMISSION_MEDIA')) {
+          return {
+            results: this.homeworkSubmissionMedia
+              .filter(m => m.submission_id === String(values[0]))
+              .sort((a, b) => a.page_order - b.page_order) as T[],
+          };
+        }
+        if (upper.startsWith('SELECT * FROM HOMEWORK_REVIEWS')) {
+          return {
+            results: this.homeworkReviews.filter(r => r.homework_id === String(values[0]) && r.student_id === String(values[1])) as T[],
+          };
+        }
+        if (upper.includes('FROM HOMEWORK_STUDENT_PROGRESS') && upper.includes('WHERE HOMEWORK_ID IN')) {
+          const hwSet = new Set(values.map(String));
+          return { results: this.homeworkProgress.filter(p => hwSet.has(p.homework_id)) as T[] };
+        }
+        if (upper.includes('FROM HOMEWORK_STUDENT_PROGRESS WHERE HOMEWORK_ID = ?')) {
+          return { results: this.homeworkProgress.filter(p => p.homework_id === String(values[0])) as T[] };
+        }
+        if (upper.startsWith('SELECT STUDENT_ID, GROUP_ID, IS_COMPLETED, PROGRESS_PERCENT FROM STUDENT_CONTENT_PROGRESS')) {
+          return { results: this.studentContentProgress as T[] };
+        }
+        if (upper.startsWith('SELECT STUDENT_ID, COUNT(*) AS DONE_CNT FROM STUDENT_CONTENT_PROGRESS')) {
+          const gid = String(values[0]);
+          const map = new Map<string, number>();
+          for (const p of this.studentContentProgress.filter(x => x.group_id === gid && x.is_completed === 1)) {
+            map.set(p.student_id, (map.get(p.student_id) || 0) + 1);
+          }
+          return { results: Array.from(map.entries()).map(([student_id, done_cnt]) => ({ student_id, done_cnt })) as T[] };
+        }
+        return { results: [] };
+      },
+      run: async () => {
+        if (upper.startsWith('INSERT INTO HOMEWORKS')) {
+          this.homeworks.push({
+            id: values[0],
+            group_id: values[1],
+            study_date: values[2],
+            due_date: values[3],
+            subject_id: values[4],
+            title: values[5],
+            details: values[6],
+            media_urls: values[9],
+            created_by: values[10],
+            created_at: values[11],
+            homework_mode: 'V2',
+            kind: values[12],
+            status: 'DRAFT',
+            available_from: values[13],
+            due_at: values[14],
+            duration_minutes: values[15],
+            max_attempts: values[16],
+            allow_retry: values[17],
+            allow_late_submission: values[18],
+            shuffle_questions: values[19],
+            shuffle_options: values[20],
+            result_visibility: values[21],
+            show_correct_answers_after_close: values[22],
+            allow_resubmission: values[23],
+            allow_multiple_files: values[24],
+            total_points: 0,
+            published_at: null,
+            published_version_id: null,
+            updated_at: values[25],
+          });
+        } else if (upper.startsWith('INSERT INTO HOMEWORK_QUESTIONS')) {
+          this.homeworkQuestions.push({
+            id: values[0],
+            homework_id: values[1],
+            version_id: values[2],
+            sort_order: values[3],
+            question_type: values[4],
+            prompt_text: values[5],
+            points: values[8],
+            config_json: values[10],
+          });
+        } else if (upper.startsWith('INSERT INTO HOMEWORK_QUESTION_OPTIONS')) {
+          this.homeworkOptions.push({
+            id: values[0],
+            question_id: values[1],
+            option_key: values[2],
+            option_text: values[3],
+            right_id: values[4],
+            right_text: values[5],
+            sort_order: values[6],
+          });
+        } else if (upper.startsWith('INSERT INTO HOMEWORK_QUESTION_KEYS')) {
+          this.homeworkKeys.push({
+            id: values[0],
+            question_id: values[1],
+            answer_mode: values[2],
+            key_json: values[3],
+            rubric_points_json: values[4],
+            accepted_alternates_json: values[5],
+          });
+        } else if (upper.startsWith('INSERT INTO HOMEWORK_VERSIONS')) {
+          this.homeworkVersions.push({
+            id: values[0],
+            homework_id: values[1],
+            version_number: values[2],
+            title: values[3],
+            total_points: values[18],
+            snapshot_json: values[19],
+          });
+        } else if (upper.startsWith('UPDATE HOMEWORKS SET STATUS = \'PUBLISHED\'')) {
+          const hw = this.homeworks.find(h => h.id === String(values[4]));
+          if (hw) {
+            hw.status = 'PUBLISHED';
+            hw.total_points = values[0];
+            hw.published_at = hw.published_at ?? values[1];
+            hw.published_version_id = values[2];
+          }
+        } else if (upper.startsWith('UPDATE HOMEWORKS SET STATUS = ?')) {
+          const hw = this.homeworks.find(h => h.id === String(values[2]));
+          if (hw) hw.status = values[0];
+        } else if (upper.startsWith('UPDATE HOMEWORKS SET TITLE = ?')) {
+          const hw = this.homeworks.find(h => h.id === String(values[18]));
+          if (hw) {
+            hw.title = values[0];
+            hw.due_date = values[2];
+            hw.total_points = values[15];
+            if (hw.status === 'PUBLISHED') hw.published_version_id = values[16];
+          }
+        } else if (upper.startsWith('INSERT OR IGNORE INTO USER_NOTIFICATIONS')) {
+          const key = `${values[1]}::${values[2]}::${values[5]}::${values[8]}`;
+          if (!this.notifications.some(n => `${n.user_id}::${n.type}::${n.related_id}::${n.dedupe_key}` === key)) {
+            this.notifications.push({
+              id: values[0],
+              user_id: values[1],
+              type: values[2],
+              title: values[3],
+              body: values[4],
+              related_id: values[5],
+              group_id: values[7],
+              dedupe_key: values[8],
+            });
+          }
+        } else if (upper.startsWith('INSERT INTO HOMEWORK_ATTEMPTS')) {
+          this.homeworkAttempts.push({
+            id: values[0],
+            homework_id: values[1],
+            version_id: values[2],
+            student_id: values[3],
+            group_id: values[4],
+            attempt_number: values[5],
+            status: 'IN_PROGRESS',
+            question_order_json: values[6],
+            option_orders_json: values[7],
+            started_at: values[8],
+            expires_at: values[9],
+            max_score: values[10],
+          });
+        } else if (upper.startsWith('UPDATE HOMEWORK_ATTEMPTS SET STATUS = ?')) {
+          const att = this.homeworkAttempts.find(a => a.id === String(values[11]));
+          if (att) {
+            att.status = values[0];
+            att.submitted_at = values[1];
+            att.is_late = values[2];
+            att.auto_score = values[3];
+            att.final_score = values[4];
+            att.max_score = values[5];
+            att.percentage = values[6];
+            att.review_status = values[7];
+            att.grading_status = values[8];
+            att.idempotency_key = values[9] ?? att.idempotency_key;
+          }
+        } else if (upper.startsWith('UPDATE HOMEWORK_ATTEMPTS SET MANUAL_SCORE = ?')) {
+          const att = this.homeworkAttempts.find(a => a.id === String(values[6]));
+          if (att) {
+            att.manual_score = values[0];
+            att.final_score = values[1];
+            att.percentage = values[2];
+            att.status = 'GRADED';
+            att.review_status = 'APPROVED';
+          }
+        } else if (upper.startsWith('INSERT INTO HOMEWORK_ANSWERS')) {
+          const existing = this.homeworkAnswers.find(a => a.attempt_id === String(values[1]) && a.question_id === String(values[2]));
+          if (values.length === 16) {
+            const row = {
+              id: existing?.id || values[0],
+              attempt_id: values[1],
+              question_id: values[2],
+              question_type: values[3],
+              original_answer_text: values[4],
+              normalized_answer_text: values[5],
+              selected_ids_json: values[6],
+              answer_payload_json: values[7],
+              similarity_score: values[8],
+              auto_decision: values[9],
+              decision_reason: values[10],
+              auto_score: values[11],
+              awarded_score: values[12],
+              max_score: values[13],
+              needs_review: values[14],
+            };
+            if (existing) Object.assign(existing, row);
+            else this.homeworkAnswers.push(row);
+          } else {
+            const row = {
+              id: existing?.id || values[0],
+              attempt_id: values[1],
+              question_id: values[2],
+              question_type: values[3],
+              original_answer_text: values[4],
+              selected_ids_json: values[5],
+              answer_payload_json: values[6],
+              max_score: values[7],
+            };
+            if (existing) Object.assign(existing, row);
+            else this.homeworkAnswers.push(row);
+          }
+        } else if (upper.startsWith('UPDATE HOMEWORK_ANSWERS SET AWARDED_SCORE = ?')) {
+          const ans = this.homeworkAnswers.find(a => a.id === String(values[5]));
+          if (ans) {
+            ans.awarded_score = values[0];
+            ans.needs_review = 0;
+            ans.review_note = values[3];
+          }
+        } else if (upper.startsWith('INSERT INTO HOMEWORK_HANDWRITTEN_SUBMISSIONS')) {
+          this.homeworkHandwritten.push({
+            id: values[0],
+            homework_id: values[1],
+            version_id: values[2],
+            student_id: values[3],
+            group_id: values[4],
+            submission_number: values[6],
+            status: 'SUBMITTED',
+            student_note: values[7],
+            is_late: values[8],
+            submitted_at: values[9],
+            max_score: values[10],
+            awarded_score: null, // strictly NULL on upload
+            idempotency_key: values[11],
+          });
+        } else if (upper.startsWith('UPDATE HOMEWORK_HANDWRITTEN_SUBMISSIONS SET STATUS = \'RETURNED\'')) {
+          const sub = this.homeworkHandwritten.find(s => s.id === String(values[4]));
+          if (sub) {
+            sub.status = 'RETURNED';
+            sub.returned_reason = values[0];
+            sub.teacher_feedback = values[1];
+          }
+        } else if (upper.startsWith('UPDATE HOMEWORK_HANDWRITTEN_SUBMISSIONS SET STATUS = \'GRADED\'')) {
+          const sub = this.homeworkHandwritten.find(s => s.id === String(values[5]));
+          if (sub) {
+            sub.status = 'GRADED';
+            sub.max_score = values[0];
+            sub.awarded_score = values[1];
+            sub.teacher_feedback = values[2];
+          }
+        } else if (upper.startsWith('INSERT INTO HOMEWORK_SUBMISSION_MEDIA')) {
+          this.homeworkSubmissionMedia.push({
+            id: values[0],
+            submission_id: values[1],
+            homework_id: values[2],
+            student_id: values[3],
+            group_id: values[4],
+            media_id: values[5],
+            url: values[6],
+            page_order: values[7],
+            mime_type: values[8],
+            file_size: values[9],
+          });
+        } else if (upper.startsWith('INSERT INTO HOMEWORK_STUDENT_PROGRESS')) {
+          const hwId = String(values[0]);
+          const stuId = String(values[1]);
+          let prog = this.homeworkProgress.find(p => p.homework_id === hwId && p.student_id === stuId);
+          if (!prog) {
+            prog = { homework_id: hwId, student_id: stuId, group_id: values[2], attempts_used: 0 };
+            this.homeworkProgress.push(prog);
+          }
+          if (upper.includes("VALUES (?, ?, ?, 'RETURNED'")) {
+            prog.status = 'RETURNED';
+            prog.review_status = 'RETURNED';
+            prog.approved_score = null;
+            prog.approved_percentage = null;
+          } else if (upper.includes("VALUES (?, ?, ?, 'GRADED'")) {
+            prog.status = 'GRADED';
+            prog.approved_at = values[3];
+            prog.approved_score = values[4];
+            prog.max_score = values[5];
+            prog.approved_percentage = values[6];
+            prog.review_status = 'APPROVED';
+          } else if (upper.includes("VALUES (?, ?, ?, 'SUBMITTED'")) {
+            prog.status = 'SUBMITTED';
+            prog.submitted_at = values[6];
+            prog.approved_score = null;
+            prog.approved_percentage = null;
+            prog.max_score = values[7];
+            prog.is_late = values[8];
+            prog.review_status = 'PENDING_REVIEW';
+            prog.latest_submission_id = values[9];
+          } else if (upper.includes("VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+            prog.status = values[3];
+            prog.submitted_at = values[7];
+            prog.approved_at = values[8];
+            prog.approved_score = values[9];
+            prog.max_score = values[10];
+            prog.approved_percentage = values[11];
+            prog.is_late = values[12];
+            prog.attempts_used = (prog.attempts_used || 0) + 1;
+            prog.review_status = values[14];
+          }
+        } else if (upper.startsWith('INSERT INTO HOMEWORK_REVIEWS')) {
+          this.homeworkReviews.push({
+            id: values[0],
+            homework_id: values[1],
+            student_id: values[2],
+            attempt_id: values[3],
+            submission_id: values[4],
+            reviewer_id: values[5],
+            reviewer_role: values[6],
+            action: values[7],
+            previous_score: values[8],
+            new_score: values[9],
+            feedback: values[10],
+            reason: values[11],
+          });
+        } else if (upper.startsWith('INSERT INTO HOMEWORK_ANSWER_REVIEWS')) {
+          this.homeworkAnswerReviews.push({
+            id: values[0],
+            answer_id: values[1],
+            previous_score: values[4],
+            new_score: values[5],
+          });
+        } else if (upper.startsWith('INSERT INTO STUDENT_CONTENT_PROGRESS')) {
+          const [cid, sid] = [String(values[0]), String(values[1])];
+          const existing = this.studentContentProgress.find(p => p.content_id === cid && p.student_id === sid);
+          if (existing) {
+            existing.progress_percent = Math.max(existing.progress_percent, Number(values[5]));
+            existing.viewed_pages_count = Math.max(existing.viewed_pages_count, Number(values[6]));
+            existing.is_completed = existing.is_completed === 1 ? 1 : Number(values[8]);
+          } else {
+            this.studentContentProgress.push({
+              content_id: cid,
+              student_id: sid,
+              group_id: values[2],
+              first_viewed_at: values[3],
+              last_viewed_at: values[4],
+              progress_percent: values[5],
+              viewed_pages_count: values[6],
+              total_pages_count: values[7],
+              is_completed: values[8],
+              completed_at: values[9],
+              completion_method: values[10],
+            });
+          }
+        } else if (upper.startsWith('UPDATE CONTENTS SET VIEWS_COUNT')) {
+          const cnt = this.contents.find(c => c.id === String(values[0]));
+          if (cnt) cnt.views_count++;
+        } else if (upper.startsWith('UPDATE DEVICES SET PUSH_TOKEN')) {
+          const dev = this.devices.find(d => d.user_id === String(values[2]) && d.device_id === String(values[3]));
+          if (dev) dev.push_token = values[0];
+        }
+        return { success: true, meta: { changes: 1 } };
+      },
+    };
+    return stmt;
+  }
+
+  async batch(stmts: any[]) {
+    const res = [];
+    for (const s of stmts) res.push(await s.run());
+    return res;
+  }
+}
+
+const teacher: UserContext = {
+  userId: 't1',
+  phoneNumber: '7720001',
+  fullName: 'أ. فيصل',
+  gradeId: 10,
+  sectionId: 'A',
+  role: 'TEACHER',
+  deviceId: 'dev_t1',
+};
+const otherTeacher: UserContext = {
+  userId: 't2_other',
+  phoneNumber: '7720009',
+  fullName: 'أ. آخر',
+  gradeId: 10,
+  sectionId: 'A',
+  role: 'TEACHER',
+};
+const student1: UserContext = {
+  userId: 'stu_1',
+  phoneNumber: '7720002',
+  fullName: 'أحمد علي',
+  gradeId: 10,
+  sectionId: 'A',
+  role: 'STUDENT',
+  deviceId: 'dev_stu1',
+};
+const student2: UserContext = {
+  userId: 'stu_2',
+  phoneNumber: '7720003',
+  fullName: 'بدر سالم',
+  gradeId: 10,
+  sectionId: 'A',
+  role: 'STUDENT',
+};
+
+describe('Homework v2 End-to-End Versioning, Notebook ACL, Analytics & Lesson Progress', () => {
+  it('supports idempotent quiz submission, closed rejection, and immutable homework_versions on teacher edit', async () => {
+    const db = new FullFlowV2Db();
+    const env = { DB: db as any } as Env;
+
+    const createRes = await handleCreateHomeworkV2(
+      teacher,
+      new Request('https://example.test/api/v1/teacher/homeworks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          groupId: 'class_10_A',
+          subjectId: 'sub_math',
+          title: 'جبر المصفوفات',
+          dueDate: '2026-12-30',
+          kind: 'INTERACTIVE',
+          status: 'PUBLISHED',
+          resultVisibility: 'IMMEDIATE',
+          questions: [
+            {
+              questionType: 'MCQ',
+              promptText: '2 + 3 = ?',
+              points: 10,
+              options: [
+                { optionText: '5', isCorrect: true },
+                { optionText: '6', isCorrect: false },
+              ],
+            },
+          ],
+        }),
+      }),
+      env
+    );
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as any;
+    const hwId = created.homeworkId as string;
+    const v1Id = created.publishedVersionId as string;
+
+    // Targeted notification dispatched to active students in class_10_A (stu_1 & stu_2)
+    expect(db.notifications.filter(n => n.type === 'HOMEWORK_PUBLISHED')).toHaveLength(2);
+
+    // Student starts attempt -> saves draft -> submits with Idempotency-Key
+    const startRes = await handleStartOrResumeAttemptV2(hwId, student1, env);
+    const startJson = (await startRes.json()) as any;
+    const attemptId = startJson.attempt.id as string;
+    const qId = startJson.questions[0].id as string;
+    const optCorrectId = startJson.questions[0].options.find((o: any) => o.optionText === '5').id as string;
+
+    const draftRes = await handleSaveAttemptDraftV2(
+      hwId,
+      attemptId,
+      student1,
+      new Request('https://example.test/draft', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answers: [{ questionId: qId, payload: { selectedIds: [optCorrectId] } }] }),
+      }),
+      env
+    );
+    expect(draftRes.status).toBe(200);
+
+    const submitReq = () =>
+      new Request('https://example.test/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'idem_quiz_1' },
+        body: JSON.stringify({}),
+      });
+    const sub1 = await handleSubmitAttemptV2(hwId, attemptId, student1, submitReq(), env);
+    expect(sub1.status).toBe(200);
+    const sub1Json = (await sub1.json()) as any;
+    expect(sub1Json.finalScore).toBe(10);
+    expect(sub1Json.percentage).toBe(100);
+
+    // Duplicate retry with same Idempotency-Key returns replay without error or extra attempt
+    const subReplay = await handleSubmitAttemptV2(hwId, attemptId, student1, submitReq(), env);
+    expect(subReplay.status).toBe(200);
+    const subReplayJson = (await subReplay.json()) as any;
+    expect(subReplayJson.idempotentReplay).toBe(true);
+
+    // Teacher edits homework after student attempt exists -> creates immutable v2 version while preserving v1!
+    const updateRes = await handleUpdateHomeworkV2(
+      hwId,
+      teacher,
+      new Request('https://example.test/upd', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: 'جبر المصفوفات - محدث',
+          questions: [
+            {
+              questionType: 'MCQ',
+              promptText: '10 + 10 = ?',
+              points: 20,
+              options: [
+                { optionText: '20', isCorrect: true },
+                { optionText: '15', isCorrect: false },
+              ],
+            },
+          ],
+        }),
+      }),
+      env
+    );
+    expect(updateRes.status).toBe(200);
+    const updJson = (await updateRes.json()) as any;
+    expect(updJson.versioned).toBe(true);
+    expect(updJson.publishedVersionId).not.toBe(v1Id);
+    expect(db.homeworkVersions).toHaveLength(2);
+    // Old attempt still references v1 and keeps its 10/10 score untouched!
+    expect(db.homeworkAttempts[0].version_id).toBe(v1Id);
+    expect(db.homeworkAttempts[0].final_score).toBe(10);
+
+    // Close homework -> blocks new attempt start for student 2
+    const closeRes = await handleTransitionHomeworkStatusV2(hwId, 'CLOSED', teacher, env);
+    expect(closeRes.status).toBe(200);
+    const blockedStart = await handleStartOrResumeAttemptV2(hwId, student2, env);
+    expect(blockedStart.status).toBe(403);
+  });
+
+  it('enforces multi-page handwritten notebook upload without auto-grade, strict submission media ACL, return/resubmit, and manual review', async () => {
+    const db = new FullFlowV2Db();
+    const env = { DB: db as any } as Env;
+
+    const createRes = await handleCreateHomeworkV2(
+      teacher,
+      new Request('https://example.test/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          groupId: 'class_10_A',
+          subjectId: 'sub_math',
+          title: 'حل تمارين الكتاب في الدفتر',
+          dueDate: '2026-12-30',
+          kind: 'NOTEBOOK',
+          status: 'PUBLISHED',
+          allowMultipleFiles: true,
+        }),
+      }),
+      env
+    );
+    const { homeworkId } = (await createRes.json()) as any;
+
+    const nbRes = await handleSubmitHandwrittenNotebookV2(
+      homeworkId,
+      student1,
+      new Request('https://example.test/nb', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'nb_1' },
+        body: JSON.stringify({
+          mediaUrls: ['/api/v1/media/med_stu1_p1', '/api/v1/media/med_stu1_p2'],
+          studentNote: 'تم الحل بخط واضح',
+        }),
+      }),
+      env
+    );
+    expect(nbRes.status).toBe(201);
+    const nbJson = (await nbRes.json()) as any;
+    expect(nbJson.status).toBe('SUBMITTED');
+    expect(nbJson.pagesCount).toBe(2);
+    expect(nbJson.awardedScore).toBeNull(); // Zero auto-grading!
+
+    // Strict media isolation ACL on homework_submission_media
+    const peerAccess = await handleCheckSubmissionMediaAccess('med_stu1_p1', student2, db as any);
+    expect(peerAccess).toEqual({ isSubmissionMedia: true, allowed: false });
+
+    const unassignedTeacherAccess = await handleCheckSubmissionMediaAccess('med_stu1_p1', otherTeacher, db as any);
+    expect(unassignedTeacherAccess).toEqual({ isSubmissionMedia: true, allowed: false });
+
+    const ownerAccess = await handleCheckSubmissionMediaAccess('med_stu1_p1', student1, db as any);
+    expect(ownerAccess).toEqual({ isSubmissionMedia: true, allowed: true });
+
+    const assignedTeacherAccess = await handleCheckSubmissionMediaAccess('med_stu1_p1', teacher, db as any);
+    expect(assignedTeacherAccess).toEqual({ isSubmissionMedia: true, allowed: true });
+
+    // Teacher returns submission for revision -> notifies student1 -> student1 resubmits 3 pages -> teacher grades 18/20
+    const returnRes = await handleReviewStudentSubmission(
+      homeworkId,
+      'stu_1',
+      teacher,
+      new Request('https://example.test/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'RETURN_FOR_REVISION',
+          submissionId: nbJson.submissionId,
+          reason: 'الصفحة الثانية غير واضحة',
+        }),
+      }),
+      env
+    );
+    expect(returnRes.status).toBe(200);
+    expect(db.notifications.some(n => n.type === 'HOMEWORK_RETURNED' && n.user_id === 'stu_1')).toBe(true);
+
+    const resubRes = await handleSubmitHandwrittenNotebookV2(
+      homeworkId,
+      student1,
+      new Request('https://example.test/nb2', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'nb_2' },
+        body: JSON.stringify({
+          mediaUrls: ['/api/v1/media/med_stu1_p1', '/api/v1/media/med_stu1_p2', '/api/v1/media/med_stu1_p3'],
+        }),
+      }),
+      env
+    );
+    expect(resubRes.status).toBe(201);
+    const resubJson = (await resubRes.json()) as any;
+    expect(resubJson.submissionNumber).toBe(2);
+
+    const gradeRes = await handleReviewStudentSubmission(
+      homeworkId,
+      'stu_1',
+      teacher,
+      new Request('https://example.test/grade', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'APPROVE',
+          submissionId: resubJson.submissionId,
+          awardedScore: 18,
+          maxScore: 20,
+          feedback: 'أحسنت',
+        }),
+      }),
+      env
+    );
+    expect(gradeRes.status).toBe(200);
+    const gradeJson = (await gradeRes.json()) as any;
+    expect(gradeJson.approvedPercentage).toBe(90);
+    expect(db.notifications.some(n => n.type === 'HOMEWORK_GRADED' && n.user_id === 'stu_1')).toBe(true);
+
+    // Submissions roster & detail verification
+    const rosterRes = await handleGetHomeworkSubmissionsRoster(
+      homeworkId,
+      teacher,
+      new Request(`https://example.test/roster?page=1&pageSize=10`),
+      env
+    );
+    const rosterJson = (await rosterRes.json()) as any;
+    expect(rosterJson.totalCount).toBe(2);
+    expect(rosterJson.submissions.find((s: any) => s.studentId === 'stu_1').approvedPercentage).toBe(90);
+    expect(rosterJson.submissions.find((s: any) => s.studentId === 'stu_2').approvedPercentage).toBeNull();
+
+    const detailRes = await handleGetStudentHomeworkSubmissionDetail(homeworkId, 'stu_1', teacher, env);
+    expect(detailRes.status).toBe(200);
+    const detailJson = (await detailRes.json()) as any;
+    expect(detailJson.handwrittenSubmissions).toHaveLength(2);
+    expect(detailJson.reviews).toHaveLength(2);
+  });
+
+  it('tracks per-student lesson progress separately, excludes ungraded from averages, and registers push token', async () => {
+    const db = new FullFlowV2Db();
+    const env = { DB: db as any } as Env;
+
+    // 1. Individual lesson progress for stu_1 (4/4 -> completed), while stu_2 has 0%
+    const lpRes = await handleRecordStudentContentProgress(
+      'cnt_1',
+      student1,
+      new Request('https://example.test/progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ viewedPagesCount: 4, totalPagesCount: 4 }),
+      }),
+      env
+    );
+    expect(lpRes.status).toBe(200);
+    const lpJson = (await lpRes.json()) as any;
+    expect(lpJson.progress.isCompleted).toBe(true);
+    expect(lpJson.progress.progressPercent).toBe(100);
+    expect(db.contents[0].views_count).toBe(1);
+
+    // 2. Homework with ONLY stu_1 graded (90%), stu_2 ungraded -> average MUST be 90% (NEVER (90+0)/2 = 45%)!
+    const createRes = await handleCreateHomeworkV2(
+      teacher,
+      new Request('https://example.test/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          groupId: 'class_10_A',
+          subjectId: 'sub_math',
+          title: 'تحليل الدرجات',
+          dueDate: '2026-12-30',
+          kind: 'NOTEBOOK',
+          status: 'PUBLISHED',
+        }),
+      }),
+      env
+    );
+    const { homeworkId } = (await createRes.json()) as any;
+
+    const sub = await handleSubmitHandwrittenNotebookV2(
+      homeworkId,
+      student1,
+      new Request('https://example.test/nb', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mediaUrls: ['/api/v1/media/med_stu1_p1'] }),
+      }),
+      env
+    );
+    const { submissionId } = (await sub.json()) as any;
+    await handleReviewStudentSubmission(
+      homeworkId,
+      'stu_1',
+      teacher,
+      new Request('https://example.test/grade', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'APPROVE', submissionId, awardedScore: 9, maxScore: 10 }),
+      }),
+      env
+    );
+
+    const overviewRes = await handleGetTeacherReportsOverview(
+      teacher,
+      new Request('https://example.test/api/v1/teacher/reports/overview'),
+      env
+    );
+    const overview = (await overviewRes.json()) as any;
+    expect(overview.overview.averagePercentage).toBe(90);
+    expect(overview.overview.lessonCompletionRate).toBe(50); // 1 of 2 students completed lesson
+    expect(overview.topStudents).toHaveLength(1);
+    expect(overview.topStudents[0].studentId).toBe('stu_1');
+
+    const hwAnalyticsRes = await handleGetTeacherAnalyticsProxy(homeworkId, teacher, env);
+    expect(hwAnalyticsRes.overviewAverage).toBe(90);
+
+    const tableRes = await handleGetTeacherStudentsTable(
+      teacher,
+      new Request('https://example.test/api/v1/teacher/reports/students-table?page=1&pageSize=10&sortBy=averagePercentage&sortDir=desc'),
+      env
+    );
+    const tableJson = (await tableRes.json()) as any;
+    expect(tableJson.totalCount).toBe(2);
+    expect(tableJson.rows[0].studentId).toBe('stu_1');
+    expect(tableJson.rows[0].gradeTier).toBe('EXCELLENT');
+    expect(tableJson.rows[1].studentId).toBe('stu_2');
+    expect(tableJson.rows[1].averagePercentage).toBeNull();
+    expect(tableJson.rows[1].gradeTier).toBe('INCOMPLETE_EVALUATION');
+
+    // 3. Push token endpoint persists device token honestly reporting remotePushProvisioned: false
+    const tokenRes = await handleUpdatePushToken(
+      student1,
+      new Request('https://example.test/api/v1/devices/push-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pushToken: 'demo_fcm_token_xyz' }),
+      }),
+      env
+    );
+    expect(tokenRes.status).toBe(200);
+    const tokenJson = (await tokenRes.json()) as any;
+    expect(tokenJson.registered).toBe(true);
+    expect(tokenJson.remotePushProvisioned).toBe(false);
+    expect(db.devices[0].push_token).toBe('demo_fcm_token_xyz');
+  });
+});
+
+async function handleGetTeacherAnalyticsProxy(homeworkId: string, t: UserContext, env: Env) {
+  const res = await handleGetTeacherHomeworkAnalytics(homeworkId, t, env);
+  const data = (await res.json()) as any;
+  return { status: res.status, overviewAverage: data.summary?.averagePercentage };
+}

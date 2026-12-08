@@ -40,8 +40,8 @@ android {
     applicationId = "com.magd.tanweer"
     minSdk = 23
     targetSdk = 36
-    versionCode = 120
-    versionName = "1.2.0"
+    versionCode = 121
+    versionName = "1.2.1"
     buildConfigField("String", "ABOUT_DEVELOPER_NAME", tanweerBuildConfigString(tanweerAboutValue("TANWEER_ABOUT_DEVELOPER_NAME", "tanweer.about.developerName")))
     buildConfigField("String", "ABOUT_SUPPORT_EMAIL", tanweerBuildConfigString(tanweerAboutValue("TANWEER_ABOUT_SUPPORT_EMAIL", "tanweer.about.supportEmail")))
     buildConfigField("String", "ABOUT_SUPPORT_PHONE", tanweerBuildConfigString(tanweerAboutValue("TANWEER_ABOUT_SUPPORT_PHONE", "tanweer.about.supportPhone")))

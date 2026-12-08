@@ -63,6 +63,81 @@ export async function handleGenerateMyRecoveryCode(user: UserContext, env: Env):
   return jsonResponse({ success: true, recoveryCode, message: 'تم تغيير رمز الاسترداد. الرمز الجديد دائم حتى تغييره أو إلغائه.' });
 }
 
+const RELATED_ID_TYPES = new Set([
+  'PRIVATE_MESSAGE',
+  'GROUP_CHAT_MENTION',
+  'HOMEWORK_PUBLISHED',
+  'HOMEWORK_REMINDER',
+  'HOMEWORK_UPDATED',
+  'HOMEWORK_RETURNED',
+  'HOMEWORK_GRADED',
+  'HOMEWORK_TEACHER_NOTE',
+]);
+
+const GROUP_ID_TYPES = new Set([
+  'GROUP_CHAT_MENTION',
+  'HOMEWORK_PUBLISHED',
+  'HOMEWORK_REMINDER',
+  'HOMEWORK_UPDATED',
+  'HOMEWORK_RETURNED',
+  'HOMEWORK_GRADED',
+  'HOMEWORK_TEACHER_NOTE',
+]);
+
+export type HomeworkNotificationType =
+  | 'HOMEWORK_PUBLISHED'
+  | 'HOMEWORK_REMINDER'
+  | 'HOMEWORK_UPDATED'
+  | 'HOMEWORK_RETURNED'
+  | 'HOMEWORK_GRADED'
+  | 'HOMEWORK_TEACHER_NOTE';
+
+export async function dispatchHomeworkNotifications(
+  db: D1Database,
+  params: {
+    userIds: string[];
+    type: HomeworkNotificationType;
+    title: string;
+    body: string;
+    homeworkId: string;
+    groupId: string;
+    dedupeKey: string;
+    createdAt?: number;
+  }
+): Promise<void> {
+  const uniqueUsers = Array.from(new Set(params.userIds.filter(Boolean)));
+  if (uniqueUsers.length === 0) return;
+
+  const now = params.createdAt ?? Date.now();
+  const stmts = uniqueUsers.map(userId =>
+    db.prepare(
+      `INSERT OR IGNORE INTO user_notifications (
+         id, user_id, type, title, body, encrypted_payload, related_id, created_at, group_id, dedupe_key
+       ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+    ).bind(
+      generateId('ntf'),
+      userId,
+      params.type,
+      params.title,
+      params.body,
+      params.homeworkId,
+      now,
+      params.groupId,
+      params.dedupeKey
+    )
+  );
+
+  try {
+    if (typeof db.batch === 'function') {
+      await db.batch(stmts);
+    } else {
+      for (const s of stmts) await s.run();
+    }
+  } catch (err) {
+    console.error('Non-fatal homework notification dispatch failure:', err);
+  }
+}
+
 /** Returns only the signed-in account's private notifications, separated by active/archive state. */
 export async function handleGetMyNotifications(
   user: UserContext,
@@ -120,8 +195,8 @@ export async function handleGetMyNotifications(
         createdAt: row.created_at,
         readAt: row.read_at ?? null,
         archivedAt: row.archived_at ?? null,
-        relatedId: ['PRIVATE_MESSAGE', 'GROUP_CHAT_MENTION'].includes(row.type) ? row.related_id : null,
-        groupId: row.type === 'GROUP_CHAT_MENTION' ? row.group_id : null,
+        relatedId: RELATED_ID_TYPES.has(row.type) ? row.related_id : null,
+        groupId: GROUP_ID_TYPES.has(row.type) ? row.group_id : null,
         recoveryCode,
       };
     }));

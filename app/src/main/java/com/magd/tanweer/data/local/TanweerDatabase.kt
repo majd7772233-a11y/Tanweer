@@ -36,9 +36,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OutboxEntity::class,
         CorrectionRequestEntity::class,
         DailyPlanEntity::class,
-        BookExtractedPageEntity::class
+        BookExtractedPageEntity::class,
+        HomeworkV2CacheEntity::class,
+        HomeworkAttemptDraftEntity::class,
+        HomeworkComposerDraftEntity::class,
+        StudentContentProgressEntity::class
     ],
-    version = 30,
+    version = 31,
     exportSchema = false
 )
 abstract class TanweerDatabase : RoomDatabase() {
@@ -60,6 +64,7 @@ abstract class TanweerDatabase : RoomDatabase() {
     abstract fun outboxDao(): OutboxDao
     abstract fun correctionDao(): CorrectionDao
     abstract fun dailyPlanDao(): DailyPlanDao
+    abstract fun homeworkV2Dao(): HomeworkV2Dao
 
     companion object {
         @Volatile
@@ -448,6 +453,44 @@ abstract class TanweerDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE cached_group_attachment_outbox ADD COLUMN durationMs INTEGER")
             }
         }
+        val MIGRATION_30_31 = object : Migration(30, 31) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `cached_homeworks_v2` (" +
+                        "`id` TEXT NOT NULL, `groupId` TEXT NOT NULL, `subjectId` TEXT NOT NULL, " +
+                        "`subjectName` TEXT NOT NULL, `subjectIcon` TEXT, `colorHex` TEXT, " +
+                        "`title` TEXT NOT NULL, `details` TEXT, `studyDate` TEXT NOT NULL, " +
+                        "`dueDate` TEXT NOT NULL, `dueAt` INTEGER, `homeworkMode` TEXT NOT NULL, " +
+                        "`kind` TEXT NOT NULL, `hwStatus` TEXT NOT NULL, `studentStatus` TEXT NOT NULL, " +
+                        "`isNew` INTEGER NOT NULL, `isLate` INTEGER NOT NULL, `questionCount` INTEGER NOT NULL, " +
+                        "`totalPoints` REAL NOT NULL, `durationMinutes` INTEGER, `maxAttempts` INTEGER NOT NULL, " +
+                        "`attemptsUsed` INTEGER NOT NULL, `allowRetry` INTEGER NOT NULL, `allowLateSubmission` INTEGER NOT NULL, " +
+                        "`allowResubmission` INTEGER NOT NULL, `allowMultipleFiles` INTEGER NOT NULL, " +
+                        "`resultVisibility` TEXT NOT NULL, `publishedAt` INTEGER, `submittedAt` INTEGER, " +
+                        "`approvedScore` REAL, `approvedPercentage` REAL, `gradeVisible` INTEGER NOT NULL, " +
+                        "`mediaUrlsJson` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `homework_attempt_drafts` (" +
+                        "`attemptId` TEXT NOT NULL, `homeworkId` TEXT NOT NULL, `studentId` TEXT NOT NULL, " +
+                        "`answersJson` TEXT NOT NULL, `syncState` TEXT NOT NULL, `idempotencyKey` TEXT NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`attemptId`, `homeworkId`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `homework_composer_drafts` (" +
+                        "`draftId` TEXT NOT NULL, `teacherId` TEXT NOT NULL, `groupId` TEXT NOT NULL, " +
+                        "`subjectId` TEXT NOT NULL, `stepIndex` INTEGER NOT NULL, `payloadJson` TEXT NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`draftId`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `student_content_progress` (" +
+                        "`contentId` TEXT NOT NULL, `studentId` TEXT NOT NULL, `groupId` TEXT NOT NULL, " +
+                        "`progressPercent` REAL NOT NULL, `viewedPagesCount` INTEGER NOT NULL, " +
+                        "`totalPagesCount` INTEGER NOT NULL, `isCompleted` INTEGER NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`contentId`, `studentId`))"
+                )
+            }
+        }
         fun getInstance(context: Context): TanweerDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -479,6 +522,7 @@ abstract class TanweerDatabase : RoomDatabase() {
                         MIGRATION_27_28,
                         MIGRATION_28_29,
                         MIGRATION_29_30,
+                        MIGRATION_30_31,
                     )
                     // Never silently erase a user's academic cache on an app downgrade.
                     // Unsupported schema transitions must fail visibly until a preserving

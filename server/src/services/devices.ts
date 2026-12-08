@@ -212,3 +212,37 @@ export async function handleLogoutCurrentDevice(user: UserContext, env: Env): Pr
     revokedSessions: result.meta?.changes || 0,
   });
 }
+
+export async function handleUpdatePushToken(
+  user: UserContext,
+  request: Request,
+  env: Env
+): Promise<Response> {
+  if (!user.deviceId) {
+    return errorResponse('DEVICE_ID_MISSING', 'تعذر تحديد معرّف الجهاز الحالي لتسجيل رمز الإشعارات', 409);
+  }
+  let body: { pushToken?: unknown } = {};
+  try {
+    body = await request.json();
+  } catch {
+    return errorResponse('INVALID_INPUT', 'بيانات تسجيل رمز الإشعارات غير صالحة');
+  }
+  const pushToken = typeof body.pushToken === 'string' ? body.pushToken.trim() : '';
+  if (!pushToken || pushToken.length > 512) {
+    return errorResponse('INVALID_PUSH_TOKEN', 'رمز الإشعارات غير صالح أو يتجاوز الطول المسموح');
+  }
+
+  await env.DB.prepare(
+    `UPDATE devices
+     SET push_token = ?, last_seen = ?
+     WHERE user_id = ? AND device_id = ?`
+  ).bind(pushToken, Date.now(), user.userId, user.deviceId).run();
+
+  return jsonResponse({
+    success: true,
+    deviceId: user.deviceId,
+    registered: true,
+    remotePushProvisioned: false,
+    message: 'تم حفظ رمز إشعارات الجهاز؛ البث السحابي الخارجي عبر FCM غير مهيأ على البيئة الحالية وتعمل الإشعارات الفورية داخل التطبيق والمزامنة الدورية.',
+  });
+}

@@ -43,7 +43,6 @@ fun TeacherDashboardScreen(
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Overview & Stats, 1: Official Homeworks, 2: Official Exams
-    var showCreateOfficialHomeworkSheet by remember { mutableStateOf(false) }
     var showCreateOfficialExamSheet by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -189,23 +188,32 @@ fun TeacherDashboardScreen(
 
         // Action Buttons Row
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                GlassButton(
-                    text = "إضافة واجب رسمي 📝",
-                    color = CyanAccent,
-                    textColor = TextOnAccent,
-                    onClick = { showCreateOfficialHomeworkSheet = true },
-                    modifier = Modifier.weight(1f)
-                )
-                GlassButton(
-                    text = "إضافة اختبار رسمي 📑",
-                    color = WarmAmber,
-                    textColor = TextOnAccent,
-                    onClick = { showCreateOfficialExamSheet = true },
-                    modifier = Modifier.weight(1f)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    GlassButton(
+                        text = "إضافة واجب رسمي 📝",
+                        color = CyanAccent,
+                        textColor = TextOnAccent,
+                        onClick = { viewModel.openHomeworkComposer() },
+                        modifier = Modifier.weight(1f)
+                    )
+                    GlassButton(
+                        text = "إضافة اختبار رسمي 📑",
+                        color = WarmAmber,
+                        textColor = TextOnAccent,
+                        onClick = { showCreateOfficialExamSheet = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                GlassOutlinedButton(
+                    text = "التقارير والتحليلات وإدارة التسليمات 📊",
+                    borderColor = EmeraldGreen,
+                    textColor = EmeraldGreen,
+                    onClick = { viewModel.openTeacherReports() },
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }
@@ -356,17 +364,6 @@ fun TeacherDashboardScreen(
                 }
             }
         }
-    }
-
-    if (showCreateOfficialHomeworkSheet) {
-        CreateOfficialHomeworkSheet(
-            onDismiss = { showCreateOfficialHomeworkSheet = false },
-            onCreated = {
-                viewModel.loadTeacherDashboard()
-                showCreateOfficialHomeworkSheet = false
-            },
-            viewModel = viewModel
-        )
     }
 
     if (showCreateOfficialExamSheet) {
@@ -557,58 +554,7 @@ fun OfficialExamCard(exam: ExamItem) {
     }
 }
 
-@Composable
-fun CreateOfficialHomeworkSheet(
-    onDismiss: () -> Unit,
-    onCreated: () -> Unit,
-    viewModel: TanweerViewModel
-) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
-    val selectedStudyDate by viewModel.selectedDate.collectAsStateWithLifecycle()
-    val gradeSubjects = remember(currentUser?.gradeId) {
-        com.magd.tanweer.data.model.SchoolHierarchy.getSubjectsForGrade(currentUser?.gradeId ?: 11)
-    }
 
-    AddHomeworkDialog(
-        subjects = gradeSubjects,
-        initialDueDate = TanweerViewModel.getTodayDateString(),
-        initialStudyDate = selectedStudyDate,
-        isOfficial = true,
-        onDismiss = onDismiss,
-        onAddWithPages = { subjectId, title, details, pages, questions, dueDate, studyDate, taskType, scanPages, finishSubmission ->
-            viewModel.addHomework(
-                subjectId = subjectId,
-                title = title,
-                details = details,
-                pageNumbers = pages,
-                questionNumbers = questions,
-                dueDate = dueDate,
-                studyDate = studyDate,
-                taskType = taskType,
-                pages = scanPages.mapNotNull { it.processedResult },
-                isOfficial = true,
-                onResult = { result ->
-                    finishSubmission()
-                    if (result.isSuccess) {
-                        android.widget.Toast.makeText(
-                            context,
-                            "تم نشر الواجب الرسمي مع مرفقاته بنجاح 🎓",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                        onCreated()
-                    } else {
-                        android.widget.Toast.makeText(
-                            context,
-                            result.exceptionOrNull()?.message ?: "تعذر نشر الواجب الرسمي",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
-            )
-        }
-    )
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

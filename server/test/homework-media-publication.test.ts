@@ -20,6 +20,22 @@ class HomeworkStatement {
   async first<T = unknown>(): Promise<T | null> {
     const sql = this.sql.replace(/\s+/g, ' ').trim();
 
+    if (/FROM users WHERE id = \?/i.test(sql)) {
+      const u = this.db.tables.users.find(row => row.id === this.params[0]);
+      return (u || null) as T | null;
+    }
+
+    if (/FROM teacher_assignments/i.test(sql)) {
+      const [teacherId, groupId, subjectId, canonSub] = this.params;
+      const a = this.db.tables.teacher_assignments.find(
+        row =>
+          row.teacher_id === teacherId &&
+          row.group_id === groupId &&
+          (row.subject_id === subjectId || String(row.subject_id || '').toLowerCase() === canonSub)
+      );
+      return (a || null) as T | null;
+    }
+
     if (/FROM group_members/i.test(sql)) {
       const [groupId, userId] = this.params;
       const member = this.db.tables.group_members.find(row =>
@@ -122,12 +138,20 @@ class HomeworkStatement {
 
 class HomeworkDb {
   tables: Record<string, Row[]> = {
+    users: [
+      { id: 'teacher_author', role: 'TEACHER', status: 'ACTIVE' },
+      { id: 'student_blocked', role: 'STUDENT', status: 'ACTIVE' },
+    ],
     group_members: [
-      { group_id: 'class_10_A', user_id: 'student_author', role: 'STUDENT', status: 'ACTIVE' },
+      { group_id: 'class_10_A', user_id: 'teacher_author', role: 'TEACHER', status: 'ACTIVE' },
+      { group_id: 'class_10_A', user_id: 'student_blocked', role: 'STUDENT', status: 'ACTIVE' },
+    ],
+    teacher_assignments: [
+      { id: 'ta_1', teacher_id: 'teacher_author', group_id: 'class_10_A', subject_id: 'math' },
     ],
     media_blobs: [
-      { id: 'med_blob_1', uploaded_by: 'student_author' },
-      { id: 'med_blob_2', uploaded_by: 'student_author' },
+      { id: 'med_blob_1', uploaded_by: 'teacher_author' },
+      { id: 'med_blob_2', uploaded_by: 'teacher_author' },
     ],
     homeworks: [],
     homework_media: [],
@@ -167,12 +191,12 @@ class HomeworkDb {
 }
 
 const author: UserContext = {
-  userId: 'student_author',
+  userId: 'teacher_author',
   phoneNumber: '777123456',
-  fullName: 'صاحب الواجب',
+  fullName: 'أستاذ المادة',
   gradeId: 10,
   sectionId: 'A',
-  role: 'STUDENT',
+  role: 'TEACHER',
 };
 
 const mediaUrls = [
@@ -240,8 +264,8 @@ describe('Atomic homework media publication', () => {
       question_numbers: '1-8',
       task_type: 'HOMEWORK',
       media_urls: JSON.stringify(mediaUrls),
-      is_official: 0,
-      created_by: 'student_author',
+      is_official: 1,
+      created_by: 'teacher_author',
       created_at: 1762387200000,
     });
     db.tables.homework_media.push({
@@ -297,7 +321,7 @@ describe('Atomic homework media publication', () => {
       task_type: 'HOMEWORK',
       media_urls: null,
       is_official: 0,
-      created_by: 'student_author',
+      created_by: 'teacher_author',
       created_at: 1762387200000,
     };
 
@@ -322,8 +346,8 @@ describe('Atomic homework media publication', () => {
       question_numbers: '1-8',
       task_type: 'HOMEWORK',
       media_urls: JSON.stringify(mediaUrls),
-      is_official: 0,
-      created_by: 'student_author',
+      is_official: 1,
+      created_by: 'teacher_author',
       created_at: 1762387200000,
     });
     db.tables.homework_media.push(
@@ -334,5 +358,13 @@ describe('Atomic homework media publication', () => {
     const response = await handleCreateHomework(author, createRequest(), envFor(db));
     expect(response.status).toBe(409);
     expect(db.tables.homework_media).toHaveLength(2);
+  });
+
+  it('rejects student attempts to publish homework (403)', async () => {
+    const db = new HomeworkDb();
+    const student: UserContext = { ...author, userId: 'student_blocked', role: 'STUDENT' };
+    const response = await handleCreateHomework(student, createRequest(), envFor(db));
+    expect(response.status).toBe(403);
+    expect(db.tables.homeworks).toHaveLength(0);
   });
 });

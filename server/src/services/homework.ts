@@ -6,6 +6,7 @@ import { errorResponse, jsonResponse } from '../lib/response';
 import { Permission, hasPermission } from '../lib/permissions';
 import { isValidIsoDate } from '../lib/validation';
 import { cleanupOrphanMedia, validateMediaAttachmentAccess } from './media';
+import { authorizeTeacherForSubject } from './homeworkAuth';
 
 export async function handleGetHomeworks(groupId: string, user: UserContext, env: Env): Promise<Response> {
   const memberCheck = await requireGroupMember(user, groupId, env.DB);
@@ -246,6 +247,12 @@ export async function handleCreateHomework(user: UserContext, request: Request, 
   const memberCheck = await requireGroupMember(user, groupId, env.DB);
   if (memberCheck) return memberCheck;
 
+  const teacherScope = await authorizeTeacherForSubject(user, groupId, body.subjectId, env.DB, {
+    allowAdminOverride: true,
+    auditAction: 'ADMIN_CREATE_LEGACY_HOMEWORK',
+  });
+  if (!teacherScope.authorized) return teacherScope.response!;
+
   if (body.mediaUrls !== undefined && (
     !Array.isArray(body.mediaUrls) ||
     body.mediaUrls.length > 200 ||
@@ -262,7 +269,7 @@ export async function handleCreateHomework(user: UserContext, request: Request, 
     db: env.DB,
     groupId: groupId,
   });
-  const isOfficial = body.isOfficial === true && canPublishOfficial ? 1 : 0;
+  const isOfficial = (body.isOfficial === true || canPublishOfficial) ? 1 : 0;
 
   const hwId = (body.id && typeof body.id === 'string' && body.id.trim())
     ? body.id.trim()
@@ -488,6 +495,7 @@ export async function handleUpdateHomework(
   const hw = await env.DB.prepare(`SELECT * FROM homeworks WHERE id = ?`).bind(homeworkId).first<{
     id: string;
     group_id: string;
+    subject_id: string;
     created_by: string;
   }>();
 
@@ -495,18 +503,13 @@ export async function handleUpdateHomework(
     return errorResponse('HOMEWORK_NOT_FOUND', 'الواجب غير موجود', 404);
   }
 
-  const memberCheck = await requireGroupMember(user, hw.group_id, env.DB);
-  if (memberCheck) return memberCheck;
-
-  const isOwner = hw.created_by === user.userId;
-  const canManage = await hasPermission(user, Permission.MODERATE_HOMEWORK, {
-    db: env.DB,
-    groupId: hw.group_id,
-    resourceOwnerId: hw.created_by,
+  const teacherScope = await authorizeTeacherForSubject(user, hw.group_id, hw.subject_id, env.DB, {
+    allowAdminOverride: true,
+    auditAction: 'ADMIN_UPDATE_LEGACY_HOMEWORK',
+    targetId: homeworkId,
   });
-
-  if (!isOwner && !canManage) {
-    return errorResponse('FORBIDDEN', 'لا تملك صلاحية تعديل هذا الواجب', 403);
+  if (!teacherScope.authorized) {
+    return teacherScope.response!;
   }
 
   const body = await request.json() as {
@@ -588,6 +591,7 @@ export async function handleDeleteHomework(
   const hw = await env.DB.prepare(`SELECT * FROM homeworks WHERE id = ?`).bind(homeworkId).first<{
     id: string;
     group_id: string;
+    subject_id: string;
     created_by: string;
     media_urls?: string;
   }>();
@@ -596,18 +600,13 @@ export async function handleDeleteHomework(
     return errorResponse('HOMEWORK_NOT_FOUND', 'الواجب غير موجود', 404);
   }
 
-  const memberCheck = await requireGroupMember(user, hw.group_id, env.DB);
-  if (memberCheck) return memberCheck;
-
-  const isOwner = hw.created_by === user.userId;
-  const canManage = await hasPermission(user, Permission.DELETE_HOMEWORK, {
-    db: env.DB,
-    groupId: hw.group_id,
-    resourceOwnerId: hw.created_by,
+  const teacherScope = await authorizeTeacherForSubject(user, hw.group_id, hw.subject_id, env.DB, {
+    allowAdminOverride: true,
+    auditAction: 'ADMIN_DELETE_LEGACY_HOMEWORK',
+    targetId: homeworkId,
   });
-
-  if (!isOwner && !canManage) {
-    return errorResponse('FORBIDDEN', 'لا تملك صلاحية حذف هذا الواجب', 403);
+  if (!teacherScope.authorized) {
+    return teacherScope.response!;
   }
 
   const candidateMediaIds: string[] = [];
@@ -653,13 +652,24 @@ export async function handleToggleHomeworkCompletion(
   request: Request,
   env: Env
 ): Promise<Response> {
-  const hw = await env.DB.prepare(`SELECT group_id FROM homeworks WHERE id = ?`).bind(homeworkId).first<{ group_id: string }>();
+  const hw = await env.DB.prepare(
+    `SELECT group_id, COALESCE(homework_mode, 'LEGACY') AS homework_mode, COALESCE(kind, 'NOTEBOOK') AS kind
+     FROM homeworks WHERE id = ?`
+  ).bind(homeworkId).first<{ group_id: string; homework_mode: string; kind: string }>();
   if (!hw) {
     return errorResponse('HOMEWORK_NOT_FOUND', 'الواجب غير موجود');
   }
 
   const memberCheck = await requireGroupMember(user, hw.group_id, env.DB);
   if (memberCheck) return memberCheck;
+
+  if (hw.homework_mode === 'V2' || hw.kind === 'INTERACTIVE' || hw.kind === 'HYBRID') {
+    return errorResponse(
+      'V2_HOMEWORK_REQUIRES_SUBMISSION',
+      'هذا الواجب يعتمد على تسليم الأسئلة التفاعلية أو رفع صور الدفتر ولا يمكن وضع علامة إنجاز يدوية عليه.',
+      409
+    );
+  }
 
   let requestedStatus: boolean | null = null;
   const contentType = request.headers.get('content-type') || '';

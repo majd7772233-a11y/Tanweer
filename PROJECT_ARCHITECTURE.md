@@ -38,18 +38,17 @@
 
 خدمة المحاكاة أصل ثابت مستقل؛ لا تستخدم قاعدة D1 الخاصة بالـAPI ولا تعد جزءاً من Worker الخادم.
 
-## 3. Git وإدارة المصدر — main فقط
+## 3. فروع Git وإدارة المصدر
 
 - مستودع GitHub: majd7772233-a11y/Tanweer.
 - الفرع الافتراضي وطويل الأجل: main.
 - PR #6 الخاص بالتوحيد أُغلق بصفته Merged في 6 ديسمبر 2026.
 - Merge commit: 325c7aafaee33987d76b85ff2164c9e4d0d486e1.
 - الدمج احتفظ بتاريخ commits باستخدام Merge Commit؛ لم يحدث force push.
-- نموذج العمل الحالي يعتمد main فقط؛ لا تنشئ فروع تطوير أو إصدار أو PRs إلا بطلب صريح.
-- المرجع القديم work/release-readiness موجود محلياً وعلى origin كسلف مدمج بالكامل، ولا يحتوي commits فريدة؛ لا يُستخدم للعمل.
+- فرع work/release-readiness احتُفظ به بعد الدمج كمرجع رجوع. تحقق من حالته الحالية قبل استخدامه.
 - في نقطة التحقق وقت إعداد الوثائق كان main وorigin/main متطابقين محلياً على Merge Commit وكان working tree نظيفاً.
-- حراس Workflows لا تعادل GitHub Branch Protection أو Rulesets أو Required Status Checks؛ لا تفترض وجود حماية فعلية للفرع دون تحقق مستقل.
-- نفّذ العمل المعتاد على main بعد الاختبارات والمراجعة؛ لا تعِد كتابة التاريخ المشترك ولا تتجاوز CI.
+- GitHub metadata أعاد protected=false لكل من main وwork/release-readiness. حراس Workflows لا تعادل GitHub Branch Protection أو Rulesets أو Required Status Checks.
+- لا تفترض أن push المباشر محظور. لا تحذف الفرع المرجعي أو تغير حماية الفروع دون قرار واضح.
 
 ## 4. تطبيق Android
 

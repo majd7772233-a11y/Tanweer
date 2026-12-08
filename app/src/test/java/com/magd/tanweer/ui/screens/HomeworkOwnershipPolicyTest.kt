@@ -74,4 +74,68 @@ class HomeworkOwnershipPolicyTest {
             assertFalse(HomeworkOwnershipPolicy.canDelete("student_1", status, "student_1", true))
         }
     }
+
+    @Test
+    fun studentsAndPlainModeratorsCannotCreateOrManageV2Homeworks() {
+        val student = com.magd.tanweer.data.model.User(
+            id = "stu_1",
+            fullName = "طالب",
+            phoneNumber = "0500000001",
+            role = "STUDENT"
+        )
+        val moderator = com.magd.tanweer.data.model.User(
+            id = "mod_1",
+            fullName = "مشرف",
+            phoneNumber = "0500000002",
+            role = "MODERATOR"
+        )
+        val teacher = com.magd.tanweer.data.model.User(
+            id = "tch_1",
+            fullName = "أستاذ",
+            phoneNumber = "0500000003",
+            role = "TEACHER"
+        )
+        val admin = com.magd.tanweer.data.model.User(
+            id = "adm_1",
+            fullName = "إداري",
+            phoneNumber = "0500000004",
+            role = "ADMIN"
+        )
+
+        assertFalse(HomeworkOwnershipPolicy.canCreateHomework(null))
+        assertFalse(HomeworkOwnershipPolicy.canCreateHomework(student))
+        assertFalse(HomeworkOwnershipPolicy.canCreateHomework(student, groupRole = "STUDENT"))
+        assertFalse(HomeworkOwnershipPolicy.canCreateHomework(moderator))
+        assertFalse(HomeworkOwnershipPolicy.canCreateHomework(moderator, groupRole = "MODERATOR"))
+
+        assertTrue(HomeworkOwnershipPolicy.canCreateHomework(teacher))
+        assertTrue(HomeworkOwnershipPolicy.canCreateHomework(admin))
+
+        assertTrue(HomeworkOwnershipPolicy.canManageV2Homework(teacher, createdBy = "tch_1"))
+        assertFalse(HomeworkOwnershipPolicy.canManageV2Homework(teacher, createdBy = "tch_2"))
+        assertTrue(HomeworkOwnershipPolicy.canManageV2Homework(admin, createdBy = "tch_2"))
+    }
+
+    @Test
+    fun subjectAllowedQuestionTypesPolicyScopesTypesToAssignedSubject() {
+        val mathTypes = com.magd.tanweer.data.model.SubjectAllowedQuestionTypesPolicy.allowedTypesForSubject("sub_math")
+        assertFalse(mathTypes.contains(com.magd.tanweer.data.model.HomeworkV2QuestionType.QURAN_MEANING))
+        assertFalse(mathTypes.contains(com.magd.tanweer.data.model.HomeworkV2QuestionType.TRANSLATION))
+        assertFalse(mathTypes.contains(com.magd.tanweer.data.model.HomeworkV2QuestionType.HISTORY_DATE))
+        assertFalse(mathTypes.contains(com.magd.tanweer.data.model.HomeworkV2QuestionType.HADITH_MEANING))
+        assertTrue(mathTypes.contains(com.magd.tanweer.data.model.HomeworkV2QuestionType.MCQ))
+
+        val quranTypes = com.magd.tanweer.data.model.SubjectAllowedQuestionTypesPolicy.allowedTypesForSubject("sub_quran")
+        assertTrue(quranTypes.contains(com.magd.tanweer.data.model.HomeworkV2QuestionType.QURAN_MEANING))
+        assertFalse(quranTypes.contains(com.magd.tanweer.data.model.HomeworkV2QuestionType.TRANSLATION))
+
+        val englishTypes = com.magd.tanweer.data.model.SubjectAllowedQuestionTypesPolicy.allowedTypesForSubject("english")
+        assertTrue(englishTypes.contains(com.magd.tanweer.data.model.HomeworkV2QuestionType.TRANSLATION))
+
+        val historyTypes = com.magd.tanweer.data.model.SubjectAllowedQuestionTypesPolicy.allowedTypesForSubject("sub_history")
+        assertTrue(historyTypes.contains(com.magd.tanweer.data.model.HomeworkV2QuestionType.HISTORY_DATE))
+
+        val islamicTypes = com.magd.tanweer.data.model.SubjectAllowedQuestionTypesPolicy.allowedTypesForSubject("sub_islamic")
+        assertTrue(islamicTypes.contains(com.magd.tanweer.data.model.HomeworkV2QuestionType.HADITH_MEANING))
+    }
 }

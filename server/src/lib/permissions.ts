@@ -100,11 +100,11 @@ export async function hasPermission(
   }
 
   // 4. Universal Student & Member Contributions:
-  // Everyone (including STUDENT) can contribute to lessons, news, homework, exams, questions, and chat!
+  // Students may contribute lessons, exam/event items, questions, and chat,
+  // but CANNOT create or publish homeworks (teacher-only via teacher_assignments).
   const universalPermissions = new Set<Permission>([
     Permission.CONTRIBUTE_CONTENT,
     Permission.PROPOSE_SCHEDULE,
-    Permission.CREATE_HOMEWORK,
     Permission.CREATE_EXAM,
     Permission.CREATE_EVENT,
     Permission.ASK_QUESTION,
@@ -163,6 +163,7 @@ export async function hasPermission(
 
     case Role.TEACHER:
       return [
+        Permission.CREATE_HOMEWORK,
         Permission.MANAGE_SCHEDULE,
         Permission.MODERATE_CONTENT,
         Permission.PIN_CONTENT,

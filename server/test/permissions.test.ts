@@ -52,7 +52,7 @@ describe('Permissions Matrix & Security Enforcements', () => {
   it('verifies that normal student has universal contribution permissions only', async () => {
     // Universal Student Allowed Actions
     expect(await hasPermission(studentUser, Permission.CONTRIBUTE_CONTENT)).toBe(true);
-    expect(await hasPermission(studentUser, Permission.CREATE_HOMEWORK)).toBe(true);
+    expect(await hasPermission(studentUser, Permission.CREATE_HOMEWORK)).toBe(false);
     expect(await hasPermission(studentUser, Permission.CREATE_EXAM)).toBe(true);
     expect(await hasPermission(studentUser, Permission.ASK_QUESTION)).toBe(true);
     expect(await hasPermission(studentUser, Permission.PROPOSE_SCHEDULE)).toBe(true);

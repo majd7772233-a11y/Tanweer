@@ -335,7 +335,17 @@ fun SubjectTimelineScreen(
                             .padding(bottom = 6.dp)
                             .clickable {
                                 when (event.type) {
-                                    "LESSON" -> event.content?.let { previewContent = it }
+                                    "LESSON" -> event.content?.let { lesson ->
+                                        previewContent = lesson
+                                        val pagesTotal = maxOf(1, lesson.media.size)
+                                        viewModel.recordLessonProgress(
+                                            contentId = lesson.id,
+                                            groupId = activeGroupId,
+                                            viewedPagesCount = pagesTotal,
+                                            totalPagesCount = pagesTotal,
+                                            markCompleted = true
+                                        )
+                                    }
                                     "HOMEWORK" -> event.homework?.let { previewHomework = it }
                                     "EXAM" -> event.exam?.let { previewExam = it }
                                 }
