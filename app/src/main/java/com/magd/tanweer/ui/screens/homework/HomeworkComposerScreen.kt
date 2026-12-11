@@ -33,12 +33,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.*
 import com.magd.tanweer.data.remote.NetworkModule
 import com.magd.tanweer.ui.TanweerViewModel
@@ -108,6 +110,15 @@ fun HomeworkComposerScreen(
     var isSubmitting by remember { mutableStateOf(false) }
     var submitError by remember { mutableStateOf<String?>(null) }
     var editingStatus by remember { mutableStateOf<String?>(null) }
+    var editingVersionNumber by remember { mutableStateOf<Int?>(null) }
+    var stagedDraftVersion by remember { mutableStateOf<StagedDraftVersionDetail?>(null) }
+    var versionsHistory by remember { mutableStateOf<List<HomeworkVersionSummary>>(emptyList()) }
+    var showPreviewDialog by remember { mutableStateOf(false) }
+    var draftPreviewResponse by remember { mutableStateOf<DraftVersionPreviewResponse?>(null) }
+    var isLoadingPreview by remember { mutableStateOf(false) }
+    var showPublishNewVersionDialog by remember { mutableStateOf(false) }
+    var publishReasonInput by rememberSaveable { mutableStateOf("") }
+    var showVersionHistoryDialog by remember { mutableStateOf(false) }
 
     val pagesSaver = remember(context) {
         scanPageListSaver<HomeworkScanPage>(
@@ -154,6 +165,9 @@ fun HomeworkComposerScreen(
                 val hw = d.homework
                 if (hw != null) {
                     editingStatus = hw.status
+                    editingVersionNumber = hw.versionNumber
+                    stagedDraftVersion = d.draftVersion
+                    versionsHistory = d.versions
                     selectedAssignment = fetchedAssignments.firstOrNull {
                         it.groupId == hw.groupId && it.subjectId == hw.subjectId
                     } ?: TeacherAssignmentItem(
@@ -163,16 +177,45 @@ fun HomeworkComposerScreen(
                         subjectName = hw.subjectName.ifBlank { hw.subjectId },
                         subjectIcon = hw.subjectIcon
                     )
-                    title = hw.title
-                    details = hw.details.orEmpty()
-                    dueDate = hw.dueDate
-                    selectedKind = hw.kind
-                    durationMinutesStr = hw.durationMinutes?.toString().orEmpty()
-                    maxAttemptsStr = hw.maxAttempts.toString()
-                    existingMediaUrls = d.mediaUrls
-                    questions = d.questions
+                    val draft = d.draftVersion
+                    if (draft != null) {
+                        title = draft.title
+                        details = draft.details.orEmpty()
+                        dueDate = draft.dueDate
+                        selectedKind = draft.kind
+                        durationMinutesStr = draft.durationMinutes?.toString().orEmpty()
+                        maxAttemptsStr = draft.maxAttempts.toString()
+                        allowRetry = draft.allowRetry
+                        allowLateSubmission = draft.allowLateSubmission
+                        shuffleQuestions = draft.shuffleQuestions
+                        shuffleOptions = draft.shuffleOptions
+                        resultVisibility = draft.resultVisibility
+                        showCorrectAnswersAfterClose = draft.showCorrectAnswersAfterClose
+                        allowResubmission = draft.allowResubmission
+                        allowMultipleFiles = draft.allowMultipleFiles
+                        existingMediaUrls = draft.mediaUrls.ifEmpty { d.mediaUrls }
+                        questions = d.parsedDraftQuestions.ifEmpty { d.parsedQuestions }
+                        publishReasonInput = draft.publishReason.orEmpty()
+                    } else {
+                        title = hw.title
+                        details = hw.details.orEmpty()
+                        dueDate = hw.dueDate
+                        selectedKind = hw.kind
+                        durationMinutesStr = hw.durationMinutes?.toString().orEmpty()
+                        maxAttemptsStr = hw.maxAttempts.toString()
+                        allowRetry = hw.allowRetry
+                        allowLateSubmission = hw.allowLateSubmission
+                        shuffleQuestions = hw.shuffleQuestions
+                        shuffleOptions = hw.shuffleOptions
+                        resultVisibility = hw.resultVisibility
+                        showCorrectAnswersAfterClose = hw.showCorrectAnswersAfterClose
+                        allowResubmission = hw.allowResubmission
+                        allowMultipleFiles = hw.allowMultipleFiles
+                        existingMediaUrls = d.mediaUrls
+                        questions = d.parsedQuestions
+                    }
                 }
-            }.onFailure { loadError = it.message ?: "تعذر تحميل بيانات الواجب" }
+            }.onFailure { loadError = it.message ?: context.getString(R.string.hw_composer_load_err) }
         } else {
             val savedDraft = if (!draftId.isNullOrBlank()) {
                 viewModel.homeworkV2Repository.loadComposerDraftPayload(draftId)
@@ -296,27 +339,27 @@ fun HomeworkComposerScreen(
             pendingCameraPath = target.file.absolutePath
             cameraLauncher.launch(target.contentUri)
         } else {
-            Toast.makeText(context, "يلزم إذن الكاميرا لإرفاق صور", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.hw_composer_cam_perm_toast), Toast.LENGTH_SHORT).show()
         }
     }
 
     fun submitToServer(targetStatus: String) {
         val assign = selectedAssignment
         if (assign == null || assign.groupId.isBlank() || assign.subjectId.isBlank()) {
-            submitError = "يجب اختيار الشعبة والمادة المسندة لك."
+            submitError = context.getString(R.string.hw_composer_err_no_assign)
             return
         }
         if (title.isBlank()) {
-            submitError = "يرجى إدخال عنوان الواجب."
+            submitError = context.getString(R.string.hw_composer_err_no_title)
             return
         }
         val kindEnum = HomeworkV2Kind.fromApi(selectedKind)
         if ((kindEnum == HomeworkV2Kind.INTERACTIVE || kindEnum == HomeworkV2Kind.HYBRID) && questions.isEmpty()) {
-            submitError = "يتطلب هذا النوع إضافة سؤال تفاعلي واحد على الأقل."
+            submitError = context.getString(R.string.hw_composer_err_no_questions)
             return
         }
         if (scannedPages.any { it.isProcessing }) {
-            submitError = "انتظر حتى تكتمل معالجة الصور المرفقة."
+            submitError = context.getString(R.string.hw_composer_err_images_processing)
             return
         }
 
@@ -329,7 +372,7 @@ fun HomeworkComposerScreen(
                 val up = viewModel.homeworkV2Repository.uploadHomeworkImageFile(f)
                 if (up.isFailure) {
                     isSubmitting = false
-                    submitError = up.exceptionOrNull()?.message ?: "تعذر رفع صورة مرجعية"
+                    submitError = up.exceptionOrNull()?.message ?: context.getString(R.string.hw_composer_err_upload_img)
                     return@launch
                 }
                 uploadedNewUrls.add(up.getOrThrow())
@@ -337,43 +380,96 @@ fun HomeworkComposerScreen(
             val finalMediaUrls = (existingMediaUrls + uploadedNewUrls).distinct()
 
             if (editHomeworkId != null) {
-                val updateRes = viewModel.homeworkV2Repository.updateHomeworkV2(
-                    homeworkId = editHomeworkId,
-                    req = HomeworkUpdateV2Request(
-                        title = title.trim(),
-                        details = details.trim().ifEmpty { null },
-                        dueDate = dueDate,
-                        kind = selectedKind,
-                        durationMinutes = durationMinutesStr.toIntOrNull()?.takeIf { it > 0 },
-                        maxAttempts = maxAttemptsStr.toIntOrNull()?.coerceIn(1, 20) ?: 1,
-                        allowRetry = allowRetry,
-                        allowLateSubmission = allowLateSubmission,
-                        shuffleQuestions = shuffleQuestions,
-                        shuffleOptions = shuffleOptions,
-                        resultVisibility = resultVisibility,
-                        showCorrectAnswersAfterClose = showCorrectAnswersAfterClose,
-                        allowResubmission = allowResubmission,
-                        allowMultipleFiles = allowMultipleFiles,
-                        mediaUrls = finalMediaUrls,
-                        questions = questions
-                    )
+                val updateReq = HomeworkUpdateV2Request(
+                    title = title.trim(),
+                    details = details.trim().ifEmpty { null },
+                    dueDate = dueDate,
+                    kind = selectedKind,
+                    durationMinutes = durationMinutesStr.toIntOrNull()?.takeIf { it > 0 },
+                    maxAttempts = maxAttemptsStr.toIntOrNull()?.coerceIn(1, 20) ?: 1,
+                    allowRetry = allowRetry,
+                    allowLateSubmission = allowLateSubmission,
+                    shuffleQuestions = shuffleQuestions,
+                    shuffleOptions = shuffleOptions,
+                    resultVisibility = resultVisibility,
+                    showCorrectAnswersAfterClose = showCorrectAnswersAfterClose,
+                    allowResubmission = allowResubmission,
+                    allowMultipleFiles = allowMultipleFiles,
+                    mediaUrls = finalMediaUrls,
+                    questions = questions,
+                    publishReason = publishReasonInput.trim().ifEmpty { null }
                 )
-                if (updateRes.isFailure) {
+
+                val isPublishedOrClosed = editingStatus == "PUBLISHED" || editingStatus == "CLOSED"
+                if (isPublishedOrClosed) {
+                    val stageRes = viewModel.homeworkV2Repository.stageDraftVersion(editHomeworkId, updateReq)
+                    if (stageRes.isFailure) {
+                        isSubmitting = false
+                        submitError = stageRes.exceptionOrNull()?.message ?: context.getString(R.string.hw_composer_err_stage_draft)
+                        return@launch
+                    }
+                    if (targetStatus == "PUBLISHED") {
+                        val pubRes = viewModel.homeworkV2Repository.publishDraftVersion(
+                            homeworkId = editHomeworkId,
+                            publishReason = publishReasonInput.trim().ifEmpty { null }
+                        )
+                        isSubmitting = false
+                        pubRes.onSuccess { mut ->
+                            Toast.makeText(
+                                context,
+                                mut.message ?: context.getString(
+                                    R.string.hw_composer_published_new_ver_toast,
+                                    mut.versionNumber?.toString() ?: ""
+                                ),
+                                Toast.LENGTH_LONG
+                            ).show()
+                            onDismiss(true)
+                        }.onFailure { err ->
+                            submitError = err.message ?: context.getString(R.string.hw_composer_err_publish_new_ver)
+                        }
+                    } else {
+                        val refreshed = viewModel.homeworkV2Repository.getTeacherHomeworkDetail(editHomeworkId).getOrNull()
+                        if (refreshed != null) {
+                            stagedDraftVersion = refreshed.draftVersion
+                            versionsHistory = refreshed.versions
+                        }
+                        isSubmitting = false
+                        Toast.makeText(
+                            context,
+                            stageRes.getOrNull()?.message ?: context.getString(R.string.hw_composer_staged_draft_toast),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                } else {
+                    val updateRes = viewModel.homeworkV2Repository.updateHomeworkV2(
+                        homeworkId = editHomeworkId,
+                        req = updateReq
+                    )
+                    if (updateRes.isFailure) {
+                        isSubmitting = false
+                        submitError = updateRes.exceptionOrNull()?.message ?: context.getString(R.string.hw_composer_err_save_changes)
+                        return@launch
+                    }
+                    if (targetStatus == "PUBLISHED" && editingStatus == "DRAFT") {
+                        val pubRes = viewModel.homeworkV2Repository.publishHomeworkV2(
+                            homeworkId = editHomeworkId,
+                            publishReason = publishReasonInput.trim().ifEmpty { null }
+                        )
+                        if (pubRes.isFailure) {
+                            isSubmitting = false
+                            submitError = pubRes.exceptionOrNull()?.message ?: context.getString(R.string.hw_composer_err_publish_after_save)
+                            return@launch
+                        }
+                    }
                     isSubmitting = false
-                    submitError = updateRes.exceptionOrNull()?.message ?: "تعذر حفظ التعديلات"
-                    return@launch
+                    Toast.makeText(
+                        context,
+                        if (updateRes.getOrNull()?.versioned == true) context.getString(R.string.hw_composer_updated_versioned_toast)
+                        else context.getString(R.string.hw_composer_saved_toast),
+                        Toast.LENGTH_LONG
+                    ).show()
+                    onDismiss(true)
                 }
-                if (targetStatus == "PUBLISHED" && editingStatus == "DRAFT") {
-                    viewModel.homeworkV2Repository.publishHomeworkV2(editHomeworkId)
-                }
-                isSubmitting = false
-                Toast.makeText(
-                    context,
-                    if (updateRes.getOrNull()?.versioned == true) "تم تحديث الواجب بنسخة جديدة مع حفظ محاولات الطلاب"
-                    else "تم حفظ الواجب بنجاح ✅",
-                    Toast.LENGTH_LONG
-                ).show()
-                onDismiss(true)
             } else {
                 val payload = buildPayload(targetStatus).copy(mediaUrls = finalMediaUrls)
                 val createRes = viewModel.homeworkV2Repository.createHomeworkV2(payload)
@@ -383,12 +479,13 @@ fun HomeworkComposerScreen(
                     scannedPages.forEach { p -> ImageProcessingUtils.deleteDraftSource(context, p.uri) }
                     Toast.makeText(
                         context,
-                        if (targetStatus == "PUBLISHED") "تم نشر الواجب بنجاح ✨" else "تم حفظ المسودة على الخادم",
+                        if (targetStatus == "PUBLISHED") context.getString(R.string.hw_composer_published_toast)
+                        else context.getString(R.string.hw_composer_draft_server_toast),
                         Toast.LENGTH_SHORT
                     ).show()
                     onDismiss(true)
                 }.onFailure { err ->
-                    submitError = err.message ?: "تعذر حفظ الواجب"
+                    submitError = err.message ?: context.getString(R.string.hw_composer_err_save)
                 }
             }
         }
@@ -403,7 +500,13 @@ fun HomeworkComposerScreen(
         }
     }
 
-    val steps = listOf("المادة والبيانات", "النوع والمرفقات", "الأسئلة", "الإعدادات", "المراجعة")
+    val steps = listOf(
+        stringResource(R.string.hw_composer_step_1),
+        stringResource(R.string.hw_composer_step_2),
+        stringResource(R.string.hw_composer_step_3),
+        stringResource(R.string.hw_composer_step_4),
+        stringResource(R.string.hw_composer_step_5)
+    )
 
     Column(
         modifier = Modifier
@@ -428,17 +531,17 @@ fun HomeworkComposerScreen(
                     },
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "إغلاق المحرر", tint = CyanAccent)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.hw_composer_close_cd), tint = CyanAccent)
                 }
                 Column {
                     Text(
-                        text = if (editHomeworkId != null) "تعديل الواجب المعتمد" else "إنشاء واجب جديد (نظام 2.0)",
+                        text = if (editHomeworkId != null) stringResource(R.string.hw_composer_title_edit) else stringResource(R.string.hw_composer_title_new),
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = tanweerTextSize(15f)
                     )
                     Text(
-                        text = "الخطوة ${currentStep + 1} من ${steps.size}: ${steps[currentStep]}",
+                        text = stringResource(R.string.hw_composer_step_progress, currentStep + 1, steps.size, steps[currentStep]),
                         color = CyanAccent,
                         fontSize = tanweerTextSize(11f)
                     )
@@ -448,9 +551,20 @@ fun HomeworkComposerScreen(
             if (editHomeworkId == null) {
                 TextButton(onClick = {
                     saveLocalDraft(currentStep)
-                    Toast.makeText(context, "تم حفظ المسودة محلياً 💾", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.hw_composer_draft_local_toast), Toast.LENGTH_SHORT).show()
                 }) {
-                    Text("حفظ مسودة", color = WarmAmber)
+                    Text(stringResource(R.string.hw_composer_save_draft_btn), color = WarmAmber)
+                }
+            } else if (versionsHistory.isNotEmpty() || editingVersionNumber != null) {
+                TextButton(
+                    onClick = { showVersionHistoryDialog = true },
+                    modifier = Modifier.testTag("composer_version_history_btn")
+                ) {
+                    Text(
+                        text = editingVersionNumber?.let { stringResource(R.string.hw_composer_history_ver_pill, it) }
+                            ?: stringResource(R.string.hw_composer_history_pill),
+                        color = CyanAccent
+                    )
                 }
             }
         }
@@ -473,10 +587,10 @@ fun HomeworkComposerScreen(
         if (loadError != null && assignments.isEmpty()) {
             Column(modifier = Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.Center) {
                 EmptyStateGlass(
-                    title = "لا توجد شعب ومواد مسندة",
-                    subtitle = loadError ?: "تأكد من إسناد مادة وشعبة لحساب الأستاذ قبل إنشاء واجب.",
+                    title = stringResource(R.string.hw_composer_no_assign_title),
+                    subtitle = loadError ?: stringResource(R.string.hw_composer_no_assign_sub),
                     icon = "🔒",
-                    actionButtonText = "إغلاق",
+                    actionButtonText = stringResource(R.string.common_close),
                     onActionClick = { onDismiss(false) }
                 )
             }
@@ -500,13 +614,53 @@ fun HomeworkComposerScreen(
                 }
             }
 
+            if (editHomeworkId != null && (editingStatus == "PUBLISHED" || editingStatus == "CLOSED")) {
+                stagedDraftVersion?.let { staged ->
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth().testTag("composer_staged_draft_banner"),
+                        backgroundColor = WarmAmber.copy(alpha = 0.14f),
+                        borderColor = WarmAmber
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = stringResource(R.string.hw_v2_staged_draft_banner, staged.versionNumber),
+                                color = WarmAmber,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = tanweerTextSize(12f)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GlassOutlinedButton(
+                                    text = if (isLoadingPreview) stringResource(R.string.hw_composer_loading_preview) else stringResource(R.string.hw_v2_preview_as_student),
+                                    size = GlassButtonSize.COMPACT,
+                                    enabled = !isLoadingPreview && !isSubmitting,
+                                    onClick = {
+                                        isLoadingPreview = true
+                                        scope.launch {
+                                            val prev = viewModel.homeworkV2Repository.previewDraftVersion(editHomeworkId)
+                                            isLoadingPreview = false
+                                            prev.onSuccess {
+                                                draftPreviewResponse = it
+                                                showPreviewDialog = true
+                                            }.onFailure { err ->
+                                                Toast.makeText(context, err.message ?: context.getString(R.string.hw_composer_preview_err_toast), Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("composer_preview_draft_btn")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             when (currentStep) {
                 // Step 0: Assigned Group + Subject + Title + Due Date
                 0 -> {
-                    Text("الشعبة والمادة المسندة لك:", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(13f))
+                    Text(stringResource(R.string.hw_composer_assign_header), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(13f))
                     if (assignments.isEmpty()) {
                         GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = WarmAmber.copy(alpha = 0.12f), borderColor = WarmAmber) {
-                            Text("لم يتم ربط هذا الحساب بشعبة/مادة في جدول التكليفات بعد. تواصل مع الإدارة.", color = WarmAmber, fontSize = tanweerTextSize(12f))
+                            Text(stringResource(R.string.hw_composer_no_assign_banner), color = WarmAmber, fontSize = tanweerTextSize(12f))
                         }
                     } else {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -528,8 +682,8 @@ fun HomeworkComposerScreen(
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
-                        label = { Text("عنوان الواجب *") },
-                        placeholder = { Text("مثال: حل تمارين الوحدة الثالثة") },
+                        label = { Text(stringResource(R.string.hw_composer_title_label)) },
+                        placeholder = { Text(stringResource(R.string.hw_composer_title_ph)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("composer_title_input")
                     )
@@ -537,7 +691,7 @@ fun HomeworkComposerScreen(
                     OutlinedTextField(
                         value = details,
                         onValueChange = { details = it },
-                        label = { Text("التعليمات والوصف (اختياري)") },
+                        label = { Text(stringResource(R.string.hw_composer_details_label)) },
                         minLines = 3,
                         maxLines = 5,
                         modifier = Modifier.fillMaxWidth()
@@ -556,17 +710,17 @@ fun HomeworkComposerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column {
-                                Text("تاريخ آخر موعد للتسليم", color = TextSecondary, fontSize = tanweerTextSize(11f))
+                                Text(stringResource(R.string.hw_composer_due_date_label), color = TextSecondary, fontSize = tanweerTextSize(11f))
                                 Text(dueDate, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(14f))
                             }
-                            Icon(Icons.Default.DateRange, contentDescription = "اختيار التاريخ", tint = CyanAccent)
+                            Icon(Icons.Default.DateRange, contentDescription = stringResource(R.string.hw_composer_pick_date_cd), tint = CyanAccent)
                         }
                     }
                 }
 
                 // Step 1: Homework Kind + Teacher Reference Media
                 1 -> {
-                    Text("اختر نوع الواجب:", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(13f))
+                    Text(stringResource(R.string.hw_composer_kind_header), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(13f))
                     HomeworkV2Kind.entries.forEach { kind ->
                         val selected = selectedKind == kind.apiValue
                         GlassCard(
@@ -594,17 +748,17 @@ fun HomeworkComposerScreen(
                         }
                     }
 
-                    Text("صور ومرفقات المعلم المرجعية (اختياري):", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(13f))
+                    Text(stringResource(R.string.hw_composer_media_header), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(13f))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         GlassOutlinedButton(
-                            text = "من المعرض 🖼️",
+                            text = stringResource(R.string.hw_composer_media_gallery),
                             onClick = {
                                 photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             },
                             modifier = Modifier.weight(1f)
                         )
                         GlassOutlinedButton(
-                            text = "كاميرا 📷",
+                            text = stringResource(R.string.hw_composer_media_camera),
                             onClick = {
                                 val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                                     PackageManager.PERMISSION_GRANTED
@@ -626,7 +780,7 @@ fun HomeworkComposerScreen(
                                 Box(modifier = Modifier.size(84.dp).clip(RoundedCornerShape(10.dp))) {
                                     AsyncImage(
                                         model = NetworkModule.resolveApiUrl(url),
-                                        contentDescription = "صورة مرفقة",
+                                        contentDescription = stringResource(R.string.hw_composer_media_img_cd),
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
@@ -634,7 +788,7 @@ fun HomeworkComposerScreen(
                                         onClick = { existingMediaUrls = existingMediaUrls.filterIndexed { i, _ -> i != idx } },
                                         modifier = Modifier.align(Alignment.TopEnd).size(26.dp)
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "حذف الصورة", tint = RubyRed)
+                                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.hw_composer_media_del_cd), tint = RubyRed)
                                     }
                                 }
                             }
@@ -648,7 +802,7 @@ fun HomeworkComposerScreen(
                                     if (p.displayBitmap != null) {
                                         Image(
                                             bitmap = p.displayBitmap.asImageBitmap(),
-                                            contentDescription = "معاينة صورة جديدة",
+                                            contentDescription = stringResource(R.string.hw_composer_media_new_cd),
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
@@ -659,7 +813,7 @@ fun HomeworkComposerScreen(
                                         onClick = { scannedPages = scannedPages.filterNot { it.id == p.id } },
                                         modifier = Modifier.align(Alignment.TopEnd).size(26.dp)
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "إزالة", tint = RubyRed)
+                                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.hw_composer_media_rem_cd), tint = RubyRed)
                                     }
                                 }
                             }
@@ -673,7 +827,7 @@ fun HomeworkComposerScreen(
                     if (kind == HomeworkV2Kind.NOTEBOOK) {
                         GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
                             Text(
-                                text = "هذا الواجب من نوع (حل في الدفتر) ولا يتطلب أسئلة تفاعلية؛ يمكنك المتابعة لخطوة الإعدادات.",
+                                text = stringResource(R.string.hw_composer_notebook_no_q),
                                 color = TextSecondary,
                                 fontSize = tanweerTextSize(13f)
                             )
@@ -694,7 +848,7 @@ fun HomeworkComposerScreen(
                         OutlinedTextField(
                             value = durationMinutesStr,
                             onValueChange = { durationMinutesStr = it.filter(Char::isDigit) },
-                            label = { Text("المدة (دقيقة / فارغ=مفتوح)") },
+                            label = { Text(stringResource(R.string.hw_composer_duration_label)) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier.weight(1f)
@@ -702,18 +856,18 @@ fun HomeworkComposerScreen(
                         OutlinedTextField(
                             value = maxAttemptsStr,
                             onValueChange = { maxAttemptsStr = it.filter(Char::isDigit) },
-                            label = { Text("أقصى عدد محاولات") },
+                            label = { Text(stringResource(R.string.hw_composer_max_attempts_label)) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                     }
 
-                    Text("سياسة إظهار الدرجة للطالب:", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f))
+                    Text(stringResource(R.string.hw_composer_visibility_header), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f))
                     val visibilityOptions = listOf(
-                        "AFTER_REVIEW" to "بعد مراجعة واعتماد المعلم",
-                        "IMMEDIATE_FOR_OBJECTIVE" to "فوراً للأسئلة الآلية فقط",
-                        "AFTER_CLOSE" to "بعد إغلاق الواجب"
+                        "AFTER_REVIEW" to stringResource(R.string.hw_composer_vis_after_review),
+                        "IMMEDIATE_FOR_OBJECTIVE" to stringResource(R.string.hw_composer_vis_immediate),
+                        "AFTER_CLOSE" to stringResource(R.string.hw_composer_vis_after_close)
                     )
                     visibilityOptions.forEach { (key, label) ->
                         Row(
@@ -728,13 +882,13 @@ fun HomeworkComposerScreen(
                         }
                     }
 
-                    SettingToggleRow("السماح بالتسليم المتأخر", allowLateSubmission) { allowLateSubmission = it }
-                    SettingToggleRow("السماح بإعادة المحاولة", allowRetry) { allowRetry = it }
-                    SettingToggleRow("ترتيب الأسئلة عشوائياً لكل طالب", shuffleQuestions) { shuffleQuestions = it }
-                    SettingToggleRow("ترتيب الخيارات عشوائياً لكل طالب", shuffleOptions) { shuffleOptions = it }
-                    SettingToggleRow("إظهار الإجابات النموذجية بعد الإغلاق", showCorrectAnswersAfterClose) { showCorrectAnswersAfterClose = it }
-                    SettingToggleRow("السماح بإعادة تسليم الدفتر عند الإرجاع", allowResubmission) { allowResubmission = it }
-                    SettingToggleRow("السماح برفع أكثر من صفحة للدفتر", allowMultipleFiles) { allowMultipleFiles = it }
+                    SettingToggleRow(stringResource(R.string.hw_composer_toggle_late), allowLateSubmission) { allowLateSubmission = it }
+                    SettingToggleRow(stringResource(R.string.hw_composer_toggle_retry), allowRetry) { allowRetry = it }
+                    SettingToggleRow(stringResource(R.string.hw_composer_toggle_shuffle_q), shuffleQuestions) { shuffleQuestions = it }
+                    SettingToggleRow(stringResource(R.string.hw_composer_toggle_shuffle_opt), shuffleOptions) { shuffleOptions = it }
+                    SettingToggleRow(stringResource(R.string.hw_composer_toggle_show_answers), showCorrectAnswersAfterClose) { showCorrectAnswersAfterClose = it }
+                    SettingToggleRow(stringResource(R.string.hw_composer_toggle_resubmit), allowResubmission) { allowResubmission = it }
+                    SettingToggleRow(stringResource(R.string.hw_composer_toggle_multi_files), allowMultipleFiles) { allowMultipleFiles = it }
                 }
 
                 // Step 4: Final Review & Save/Publish
@@ -744,12 +898,12 @@ fun HomeworkComposerScreen(
                     }
                     GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = CyanAccent) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("ملخص مراجعة الواجب", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(15f))
-                            Text("العنوان: ${title.ifBlank { "—" }}", color = TextPrimary, fontWeight = FontWeight.Bold)
-                            Text("المادة والشعبة: ${selectedAssignment?.subjectName ?: "—"} — ${selectedAssignment?.groupName ?: "—"}", color = TextSecondary, fontSize = tanweerTextSize(12f))
-                            Text("النوع: ${HomeworkV2Kind.fromApi(selectedKind).labelAr}", color = TextSecondary, fontSize = tanweerTextSize(12f))
-                            Text("تاريخ التسليم: $dueDate • المحاولات: ${maxAttemptsStr.ifBlank { "1" }}", color = TextSecondary, fontSize = tanweerTextSize(12f))
-                            Text("عدد الأسئلة: ${questions.size} • الدرجة الكلية: $totalPoints • الصور: ${existingMediaUrls.size + scannedPages.size}", color = EmeraldGreen, fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.hw_composer_summary_title), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(15f))
+                            Text(stringResource(R.string.hw_composer_summary_hw_title, title.ifBlank { "—" }), color = TextPrimary, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.hw_composer_summary_sub_group, selectedAssignment?.subjectName ?: "—", selectedAssignment?.groupName ?: "—"), color = TextSecondary, fontSize = tanweerTextSize(12f))
+                            Text(stringResource(R.string.hw_composer_summary_kind, HomeworkV2Kind.fromApi(selectedKind).labelAr), color = TextSecondary, fontSize = tanweerTextSize(12f))
+                            Text(stringResource(R.string.hw_composer_summary_due_attempts, dueDate, maxAttemptsStr.ifBlank { "1" }), color = TextSecondary, fontSize = tanweerTextSize(12f))
+                            Text(stringResource(R.string.hw_composer_summary_stats, questions.size, totalPoints.toString(), existingMediaUrls.size + scannedPages.size), color = EmeraldGreen, fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -766,7 +920,7 @@ fun HomeworkComposerScreen(
         ) {
             if (currentStep > 0) {
                 GlassOutlinedButton(
-                    text = "السابق",
+                    text = stringResource(R.string.common_previous),
                     enabled = !isSubmitting,
                     onClick = { currentStep -= 1 },
                     modifier = Modifier.weight(1f)
@@ -774,7 +928,7 @@ fun HomeworkComposerScreen(
             }
             if (currentStep < 4) {
                 GlassButton(
-                    text = "التالي",
+                    text = stringResource(R.string.common_next),
                     color = CyanAccent,
                     textColor = TextOnAccent,
                     onClick = {
@@ -784,22 +938,158 @@ fun HomeworkComposerScreen(
                     modifier = Modifier.weight(1.5f).testTag("composer_next_btn")
                 )
             } else {
+                val isEditingPublished = editHomeworkId != null && (editingStatus == "PUBLISHED" || editingStatus == "CLOSED")
                 GlassOutlinedButton(
-                    text = if (isSubmitting) "..." else "حفظ كمسودة",
+                    text = if (isSubmitting) "..." else if (isEditingPublished) stringResource(R.string.hw_composer_save_edit_draft) else stringResource(R.string.hw_composer_save_as_draft),
                     enabled = !isSubmitting,
                     onClick = { submitToServer("DRAFT") },
                     modifier = Modifier.weight(1f).testTag("composer_save_draft_btn")
                 )
                 GlassButton(
-                    text = if (isSubmitting) "جاري النشر..." else "نشر للطلبة 🚀",
+                    text = if (isSubmitting) stringResource(R.string.hw_composer_publishing) else if (isEditingPublished) stringResource(R.string.hw_v2_publish_new_version_cta) else stringResource(R.string.hw_composer_publish_students),
                     color = EmeraldGreen,
                     textColor = TextOnAccent,
                     enabled = !isSubmitting,
-                    onClick = { submitToServer("PUBLISHED") },
+                    onClick = {
+                        if (isEditingPublished) showPublishNewVersionDialog = true
+                        else submitToServer("PUBLISHED")
+                    },
                     modifier = Modifier.weight(1.4f).testTag("composer_publish_btn")
                 )
             }
         }
+    }
+
+    if (showPublishNewVersionDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isSubmitting) showPublishNewVersionDialog = false },
+            containerColor = MidnightSurface,
+            title = { Text(stringResource(R.string.hw_v2_publish_new_version_cta), color = EmeraldGreen, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.hw_composer_publish_ver_desc),
+                        color = TextSecondary,
+                        fontSize = tanweerTextSize(12f)
+                    )
+                    OutlinedTextField(
+                        value = publishReasonInput,
+                        onValueChange = { publishReasonInput = it },
+                        label = { Text(stringResource(R.string.hw_v2_publish_reason_label)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSubmitting,
+                    onClick = {
+                        showPublishNewVersionDialog = false
+                        submitToServer("PUBLISHED")
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen, contentColor = TextOnAccent)
+                ) {
+                    Text(stringResource(R.string.hw_composer_confirm_publish_ver))
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !isSubmitting, onClick = { showPublishNewVersionDialog = false }) {
+                    Text(stringResource(R.string.common_cancel), color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showPreviewDialog && draftPreviewResponse != null) {
+        val prev = draftPreviewResponse!!
+        AlertDialog(
+            onDismissRequest = { showPreviewDialog = false },
+            containerColor = MidnightSurface,
+            title = { Text(stringResource(R.string.hw_v2_preview_as_student), color = CyanAccent, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.hw_composer_preview_diff,
+                            prev.activeVersion?.versionNumber?.toString() ?: "—",
+                            (prev.activeVersion?.totalPoints ?: 0.0).toString(),
+                            prev.draftVersion?.versionNumber?.toString() ?: "—",
+                            (prev.draftVersion?.totalPoints ?: 0.0).toString()
+                        ),
+                        color = TextPrimary,
+                        fontSize = tanweerTextSize(12f),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (prev.changedFields.isNotEmpty()) {
+                        Text(stringResource(R.string.hw_composer_preview_changes, prev.changedFields.joinToString(", ")), color = WarmAmber, fontSize = tanweerTextSize(11f))
+                    }
+                    prev.studentPreviewQuestions.forEachIndexed { idx, q ->
+                        GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(stringResource(R.string.hw_composer_preview_question_line, idx + 1, q.points.toString(), q.promptText), color = TextPrimary, fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold)
+                                q.options.orEmpty().forEach { opt ->
+                                    Text("• ${opt.displayText}", color = TextSecondary, fontSize = tanweerTextSize(11f))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPreviewDialog = false }) {
+                    Text(stringResource(R.string.common_close), color = CyanAccent)
+                }
+            }
+        )
+    }
+
+    if (showVersionHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showVersionHistoryDialog = false },
+            containerColor = MidnightSurface,
+            title = { Text(stringResource(R.string.hw_v2_version_history_title), color = CyanAccent, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (versionsHistory.isEmpty()) {
+                        Text(stringResource(R.string.hw_composer_versions_empty), color = TextMuted)
+                    } else {
+                        versionsHistory.forEach { ver ->
+                            GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.hw_composer_version_row, ver.versionNumber, ver.versionStatus, ver.questionsCount, ver.totalPoints.toString()),
+                                        color = CyanAccent,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = tanweerTextSize(12f)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.hw_composer_version_attempts, ver.attemptsCount) +
+                                            (ver.publishedByName?.let { stringResource(R.string.hw_composer_version_by_suffix, it) } ?: ""),
+                                        color = TextSecondary,
+                                        fontSize = tanweerTextSize(11f)
+                                    )
+                                    if (!ver.publishReason.isNullOrBlank()) {
+                                        Text(stringResource(R.string.hw_composer_version_reason, ver.publishReason), color = WarmAmber, fontSize = tanweerTextSize(11f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showVersionHistoryDialog = false }) {
+                    Text(stringResource(R.string.common_close), color = CyanAccent)
+                }
+            }
+        )
     }
 
     if (previewQuestion != null) {
@@ -822,12 +1112,12 @@ fun HomeworkComposerScreen(
                     }
                     showDatePicker = false
                 }) {
-                    Text("تأكيد", color = CyanAccent)
+                    Text(stringResource(R.string.common_confirm), color = CyanAccent)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDatePicker = false }) {
-                    Text("إلغاء", color = TextSecondary)
+                    Text(stringResource(R.string.common_cancel), color = TextSecondary)
                 }
             }
         ) {

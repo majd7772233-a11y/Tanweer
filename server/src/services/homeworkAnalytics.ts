@@ -1,4 +1,5 @@
 import { Env, UserContext } from '../env';
+import { generateId } from '../lib/ids';
 import { errorResponse, jsonResponse } from '../lib/response';
 import { Role } from '../lib/roles';
 import {
@@ -183,7 +184,7 @@ export async function handleGetTeacherReportsOverview(
   // Fetch relevant homeworks (v2 + official legacy) within teacher scope
   let hwSql = `
     SELECT h.id, h.group_id, h.subject_id, h.title, h.kind, h.status, h.due_date, h.due_at,
-           h.homework_mode, h.total_points, h.published_at,
+           h.available_from, h.published_version_id, h.homework_mode, h.total_points, h.published_at,
            COALESCE(s.name_ar, h.subject_id) AS subject_name,
            COALESCE(s.color_hex, '#00E5FF') AS color_hex
     FROM homeworks h
@@ -213,10 +214,15 @@ export async function handleGetTeacherReportsOverview(
   }
   hwSql += ` ORDER BY h.due_date DESC, h.created_at DESC`;
 
+  const now = Date.now();
   const hwRowsRaw = (await env.DB.prepare(hwSql).bind(...hwBinds).all<any>()).results || [];
-  const homeworks = liveUser.role === Role.TEACHER
-    ? hwRowsRaw.filter(h => assignedScopeSet.has(`${h.group_id}::${String(h.subject_id).toLowerCase()}`))
-    : hwRowsRaw;
+  const homeworks = hwRowsRaw.filter(h => {
+    if (h.available_from && Number(h.available_from) > now) return false;
+    if (liveUser.role === Role.TEACHER) {
+      return assignedScopeSet.has(`${h.group_id}::${String(h.subject_id).toLowerCase()}`);
+    }
+    return true;
+  });
 
   const thresholds = await loadGradingThresholds(env.DB, groupIdFilter || targetGroups[0] || null);
 
@@ -238,8 +244,13 @@ export async function handleGetTeacherReportsOverview(
         missingCount: 0,
         pendingReviewCount: 0,
         gradedCount: 0,
+        gradedDenominator: 0,
         averagePercentage: null,
+        totalLessonsExpected: 0,
+        totalLessonsCompleted: 0,
         lessonCompletionRate: null,
+        lessonProgressDisclaimer:
+          'إكمال قراءة الدروس يعبّر عن التفاعل والمشاهدة داخل المنصة ولا يمثل تقييماً للإتقان الأكاديمي.',
       },
       gradeDistribution: [],
       subjectBreakdown: [],
@@ -297,7 +308,6 @@ export async function handleGetTeacherReportsOverview(
      WHERE group_id IN (${groupPlaceholders})`
   ).bind(...hwGroupIds).all<any>()).results || [];
 
-  const now = Date.now();
   let expectedDenominator = 0;
   let submittedCount = 0;
   let onTimeCount = 0;
@@ -516,17 +526,23 @@ export async function handleGetTeacherReportsOverview(
       missingCount,
       pendingReviewCount,
       gradedCount,
+      gradedDenominator: gradedPercentages.length,
       averagePercentage: averageGrade,
+      totalLessonsExpected,
+      totalLessonsCompleted,
       lessonCompletionRate: totalLessonsExpected > 0
         ? Number(((totalLessonsCompleted / totalLessonsExpected) * 100).toFixed(1))
         : null,
+      lessonProgressDisclaimer:
+        'إكمال قراءة الدروس يعبّر عن التفاعل والمشاهدة داخل المنصة ولا يمثل تقييماً للإتقان الأكاديمي.',
     },
     gradeDistribution: (['EXCELLENT', 'VERY_GOOD', 'GOOD', 'PASS', 'WEAK', 'INCOMPLETE_EVALUATION'] as GradeTier[]).map(tier => ({
       tier,
       count: tierBuckets[tier].length,
+      denominator: studentSummaries.length,
       percentage: studentSummaries.length > 0
         ? Number(((tierBuckets[tier].length / studentSummaries.length) * 100).toFixed(1))
-        : 0,
+        : null,
       students: tierBuckets[tier],
     })),
     subjectBreakdown: Array.from(subjectStats.values()).map(s => ({
@@ -534,6 +550,9 @@ export async function handleGetTeacherReportsOverview(
       subjectName: s.subjectName,
       colorHex: s.colorHex,
       homeworksCount: s.homeworksCount,
+      expectedDenominator: s.expected,
+      submittedNumerator: s.submitted,
+      gradedCount: s.gradedScores.length,
       submissionRate: s.expected > 0 ? Number(((s.submitted / s.expected) * 100).toFixed(1)) : null,
       averagePercentage: s.gradedScores.length > 0
         ? Number((s.gradedScores.reduce((a, b) => a + b, 0) / s.gradedScores.length).toFixed(1))
@@ -553,7 +572,8 @@ export async function handleGetTeacherHomeworkAnalytics(
   env: Env
 ): Promise<Response> {
   const hw = await env.DB.prepare(
-    `SELECT h.id, h.group_id, h.subject_id, h.title, h.kind, h.status, h.due_date, h.due_at, h.total_points
+    `SELECT h.id, h.group_id, h.subject_id, h.title, h.kind, h.status, h.due_date, h.due_at,
+            h.total_points, h.published_version_id
      FROM homeworks h WHERE h.id = ? LIMIT 1`
   ).bind(homeworkId).first<{
     id: string;
@@ -565,6 +585,7 @@ export async function handleGetTeacherHomeworkAnalytics(
     due_date: string;
     due_at: number | null;
     total_points: number;
+    published_version_id: string | null;
   }>();
 
   if (!hw) return errorResponse('HOMEWORK_NOT_FOUND', 'الواجب غير موجود', 404);
@@ -576,7 +597,39 @@ export async function handleGetTeacherHomeworkAnalytics(
   });
   if (!auth.authorized) return auth.response!;
 
-  const thresholds = await loadGradingThresholds(env.DB, hw.group_id);
+  let thresholds = await loadGradingThresholds(env.DB, hw.group_id);
+  let gradingPolicySource: 'VERSION_SNAPSHOT' | 'ACTIVE_POLICY' = 'ACTIVE_POLICY';
+  let versionNumber: number | null = null;
+  if (hw.published_version_id) {
+    try {
+      const ver = await env.DB.prepare(
+        `SELECT version_number, grading_policy_snapshot_json FROM homework_versions WHERE id = ? LIMIT 1`
+      ).bind(hw.published_version_id).first<{
+        version_number: number | null;
+        grading_policy_snapshot_json: string | null;
+      }>();
+      if (ver?.version_number != null) versionNumber = Number(ver.version_number);
+      if (ver?.grading_policy_snapshot_json) {
+        const snapPolicy = JSON.parse(ver.grading_policy_snapshot_json) as Partial<GradingThresholds>;
+        if (
+          typeof snapPolicy.excellentMin === 'number' &&
+          typeof snapPolicy.veryGoodMin === 'number' &&
+          typeof snapPolicy.goodMin === 'number' &&
+          typeof snapPolicy.passMin === 'number'
+        ) {
+          thresholds = {
+            id: String(snapPolicy.id || 'snapshot'),
+            name: String(snapPolicy.name || DEFAULT_GRADING_THRESHOLDS.name),
+            excellentMin: Number(snapPolicy.excellentMin),
+            veryGoodMin: Number(snapPolicy.veryGoodMin),
+            goodMin: Number(snapPolicy.goodMin),
+            passMin: Number(snapPolicy.passMin),
+          };
+          gradingPolicySource = 'VERSION_SNAPSHOT';
+        }
+      }
+    } catch {}
+  }
   const roster = (await env.DB.prepare(
     `SELECT u.id, u.full_name
      FROM group_members gm
@@ -628,11 +681,13 @@ export async function handleGetTeacherHomeworkAnalytics(
     }
   }
 
-  // Question-level analytics for interactive / hybrid homeworks
+  // Question-level analytics for active version of interactive / hybrid homeworks
   const questions = (await env.DB.prepare(
     `SELECT id, sort_order, question_type, prompt_text, points
-     FROM homework_questions WHERE homework_id = ? ORDER BY sort_order ASC`
-  ).bind(homeworkId).all<any>()).results || [];
+     FROM homework_questions
+     WHERE homework_id = ? AND (? IS NULL OR version_id = ?)
+     ORDER BY sort_order ASC`
+  ).bind(homeworkId, hw.published_version_id ?? null, hw.published_version_id ?? null).all<any>()).results || [];
 
   const answerRows = (await env.DB.prepare(
     `SELECT ha.question_id, ha.awarded_score, ha.max_score, ha.auto_decision, ha.original_answer_text, ha.needs_review
@@ -688,16 +743,21 @@ export async function handleGetTeacherHomeworkAnalytics(
       status: hw.status,
       dueDate: hw.due_date,
       totalPoints: Number(hw.total_points || 0),
+      publishedVersionId: hw.published_version_id ?? null,
+      versionNumber,
     },
     thresholds,
+    gradingPolicySource,
     summary: {
       totalStudents: roster.length,
+      expectedDenominator: roster.length,
       submittedCount: submittedTotal,
       submissionRate: roster.length > 0 ? Number(((submittedTotal / roster.length) * 100).toFixed(1)) : null,
       lateCount,
       missingCount: statusCounts.MISSED || 0,
       pendingReviewCount: (statusCounts.SUBMITTED || 0) + (statusCounts.NEEDS_REVIEW || 0),
       gradedCount: gradedPercentages.length,
+      gradedDenominator: gradedPercentages.length,
       averagePercentage: averagePct,
       minPercentage: gradedPercentages.length > 0 ? Math.min(...gradedPercentages) : null,
       maxPercentage: gradedPercentages.length > 0 ? Math.max(...gradedPercentages) : null,
@@ -737,7 +797,7 @@ export async function handleGetTeacherStudentsTable(
 
   const assignedScopeSet = new Set(assignments.map(a => `${a.groupId}::${a.subjectId.toLowerCase()}`));
   let hwSql = `
-    SELECT id, group_id, subject_id, due_date, due_at, status
+    SELECT id, group_id, subject_id, due_date, due_at, available_from, status
     FROM homeworks
     WHERE status IN ('PUBLISHED', 'CLOSED')
   `;
@@ -750,10 +810,15 @@ export async function handleGetTeacherStudentsTable(
     hwSql += ` AND LOWER(subject_id) = ?`;
     hwBinds.push(subjectIdFilter.toLowerCase());
   }
+  const nowTable = Date.now();
   const rawHomeworks = (await env.DB.prepare(hwSql).bind(...hwBinds).all<any>()).results || [];
-  const homeworks = liveUser.role === Role.TEACHER
-    ? rawHomeworks.filter(h => assignedScopeSet.has(`${h.group_id}::${String(h.subject_id).toLowerCase()}`))
-    : rawHomeworks;
+  const homeworks = rawHomeworks.filter(h => {
+    if (h.available_from && Number(h.available_from) > nowTable) return false;
+    if (liveUser.role === Role.TEACHER) {
+      return assignedScopeSet.has(`${h.group_id}::${String(h.subject_id).toLowerCase()}`);
+    }
+    return true;
+  });
 
   const targetGroupIds = Array.from(
     new Set(
@@ -942,4 +1007,209 @@ export async function handleGetTeacherStudentsTable(
     thresholds,
     rows: pagedRows,
   });
+}
+
+export async function handleGetGradingPolicies(
+  user: UserContext,
+  request: Request,
+  env: Env
+): Promise<Response> {
+  const liveUser = await isLiveActiveUser(user.userId, env.DB);
+  if (!liveUser.ok) return errorResponse('ACCOUNT_DISABLED', 'حسابك غير نشط حالياً.', 403);
+  if (liveUser.role === Role.STUDENT || liveUser.role === Role.MODERATOR) {
+    return errorResponse('FORBIDDEN_TEACHER_ONLY', 'سياسات التقدير مخصصة للمعلمين والإدارة فقط.', 403);
+  }
+
+  const url = new URL(request.url);
+  const groupIdFilter = url.searchParams.get('groupId')?.trim() || '';
+
+  if (groupIdFilter && liveUser.role === Role.TEACHER) {
+    const allowed = await authorizeTeacherAccessAnySubjectInGroup(user, groupIdFilter, env.DB);
+    if (!allowed) {
+      return errorResponse('FORBIDDEN_UNASSIGNED_GROUP', 'هذه الشعبة خارج نطاق إسنادك.', 403);
+    }
+  }
+
+  const assignedGroups = new Set((await getTeacherAssignments(user, env.DB)).map(a => a.groupId));
+  let rows: any[] = [];
+  try {
+    rows = (await env.DB.prepare(
+      `SELECT id, group_id, name, excellent_min, very_good_min, good_min, pass_min,
+              is_active, created_by, created_at, updated_at
+       FROM grading_policies
+       ORDER BY is_active DESC, updated_at DESC`
+    ).all<any>()).results || [];
+  } catch {
+    rows = [];
+  }
+
+  const filtered = rows.filter(r => {
+    if (groupIdFilter && r.group_id && r.group_id !== groupIdFilter) return false;
+    if (liveUser.role === Role.TEACHER && r.group_id && !assignedGroups.has(r.group_id)) return false;
+    return true;
+  });
+
+  const policies = filtered.map(r => ({
+    id: r.id,
+    groupId: r.group_id ?? null,
+    name: r.name,
+    excellentMin: Number(r.excellent_min),
+    veryGoodMin: Number(r.very_good_min),
+    goodMin: Number(r.good_min),
+    passMin: Number(r.pass_min),
+    isActive: r.is_active === 1,
+    createdBy: r.created_by ?? null,
+    createdAt: Number(r.created_at ?? 0),
+    updatedAt: Number(r.updated_at ?? 0),
+  }));
+
+  const activePolicy = await loadGradingThresholds(env.DB, groupIdFilter || null);
+  return jsonResponse({
+    success: true,
+    activePolicy,
+    policies,
+  });
+}
+
+export async function handleUpsertGradingPolicy(
+  policyId: string | null,
+  user: UserContext,
+  request: Request,
+  env: Env
+): Promise<Response> {
+  const liveUser = await isLiveActiveUser(user.userId, env.DB);
+  if (!liveUser.ok) return errorResponse('ACCOUNT_DISABLED', 'حسابك غير نشط حالياً.', 403);
+  if (liveUser.role === Role.STUDENT || liveUser.role === Role.MODERATOR) {
+    return errorResponse('FORBIDDEN_TEACHER_ONLY', 'تعديل معايير التقييم مخصص للمعلمين والإدارة فقط.', 403);
+  }
+
+  let body: {
+    groupId?: string | null;
+    name?: string;
+    excellentMin?: number;
+    veryGoodMin?: number;
+    goodMin?: number;
+    passMin?: number;
+    isActive?: boolean;
+  } = {};
+  try {
+    body = await request.json();
+  } catch {
+    return errorResponse('INVALID_INPUT', 'صيغة بيانات سياسة التقدير غير صالحة.');
+  }
+
+  const targetGroupId = body.groupId ? String(body.groupId).trim() : null;
+  if (!targetGroupId) {
+    if (liveUser.role !== Role.ADMIN && liveUser.role !== Role.SYSTEM_OWNER) {
+      return errorResponse(
+        'FORBIDDEN_ADMIN_ONLY',
+        'سياسة التقدير العامة على مستوى المدرسة تتطلب صلاحية الإدارة، بينما يمكن للمعلم تخصيص شعبته.',
+        403
+      );
+    }
+  } else if (liveUser.role === Role.TEACHER) {
+    const allowed = await authorizeTeacherAccessAnySubjectInGroup(user, targetGroupId, env.DB);
+    if (!allowed) {
+      return errorResponse('FORBIDDEN_UNASSIGNED_GROUP', 'هذه الشعبة خارج نطاق إسنادك.', 403);
+    }
+  }
+
+  const name = typeof body.name === 'string' && body.name.trim()
+    ? body.name.trim()
+    : DEFAULT_GRADING_THRESHOLDS.name;
+  const excellentMin = Number(body.excellentMin);
+  const veryGoodMin = Number(body.veryGoodMin);
+  const goodMin = Number(body.goodMin);
+  const passMin = Number(body.passMin);
+
+  if (
+    !Number.isFinite(excellentMin) ||
+    !Number.isFinite(veryGoodMin) ||
+    !Number.isFinite(goodMin) ||
+    !Number.isFinite(passMin) ||
+    excellentMin > 100 ||
+    passMin <= 0 ||
+    !(excellentMin > veryGoodMin && veryGoodMin > goodMin && goodMin > passMin)
+  ) {
+    return errorResponse(
+      'INVALID_GRADING_THRESHOLDS',
+      'يجب أن تكون حدود التقديرات متدرجة تنازلياً بدقة: ممتاز > جيد جداً > جيد > مقبول ضمن (1..100).',
+      422
+    );
+  }
+
+  const now = Date.now();
+  const isActive = body.isActive === false ? 0 : 1;
+  const id = policyId?.trim() || generateId('gpol');
+
+  if (isActive === 1) {
+    if (targetGroupId) {
+      await env.DB.prepare(
+        `UPDATE grading_policies SET is_active = 0, updated_at = ? WHERE group_id = ? AND id != ?`
+      ).bind(now, targetGroupId, id).run();
+    } else {
+      await env.DB.prepare(
+        `UPDATE grading_policies SET is_active = 0, updated_at = ? WHERE group_id IS NULL AND id != ?`
+      ).bind(now, id).run();
+    }
+  }
+
+  const existing = policyId
+    ? await env.DB.prepare(`SELECT id FROM grading_policies WHERE id = ? LIMIT 1`).bind(id).first()
+    : null;
+
+  if (existing) {
+    await env.DB.prepare(
+      `UPDATE grading_policies
+       SET group_id = ?, name = ?, excellent_min = ?, very_good_min = ?,
+           good_min = ?, pass_min = ?, is_active = ?, updated_at = ?
+       WHERE id = ?`
+    ).bind(
+      targetGroupId,
+      name,
+      excellentMin,
+      veryGoodMin,
+      goodMin,
+      passMin,
+      isActive,
+      now,
+      id
+    ).run();
+  } else {
+    await env.DB.prepare(
+      `INSERT INTO grading_policies (
+         id, group_id, name, excellent_min, very_good_min, good_min, pass_min,
+         is_active, created_by, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      id,
+      targetGroupId,
+      name,
+      excellentMin,
+      veryGoodMin,
+      goodMin,
+      passMin,
+      isActive,
+      user.userId,
+      now,
+      now
+    ).run();
+  }
+
+  // Note: Existing homework_versions keep their own snapshotted grading_policy_snapshot_json untouched.
+  return jsonResponse({
+    success: true,
+    policy: {
+      id,
+      groupId: targetGroupId,
+      name,
+      excellentMin,
+      veryGoodMin,
+      goodMin,
+      passMin,
+      isActive: isActive === 1,
+      updatedAt: now,
+    },
+    message: 'تم حفظ سياسة التقديرات مع الحفاظ على لقطات الواجبات المنشورة سابقاً.',
+  }, existing ? 200 : 201);
 }

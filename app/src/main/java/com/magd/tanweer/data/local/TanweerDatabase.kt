@@ -39,10 +39,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BookExtractedPageEntity::class,
         HomeworkV2CacheEntity::class,
         HomeworkAttemptDraftEntity::class,
+        HandwrittenSubmissionQueueEntity::class,
         HomeworkComposerDraftEntity::class,
         StudentContentProgressEntity::class
     ],
-    version = 31,
+    version = 32,
     exportSchema = false
 )
 abstract class TanweerDatabase : RoomDatabase() {
@@ -491,6 +492,64 @@ abstract class TanweerDatabase : RoomDatabase() {
                 )
             }
         }
+        val MIGRATION_31_32 = object : Migration(31, 32) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `cached_homeworks_v2_new` (" +
+                        "`id` TEXT NOT NULL, `studentId` TEXT NOT NULL, `groupId` TEXT NOT NULL, `subjectId` TEXT NOT NULL, " +
+                        "`subjectName` TEXT NOT NULL, `subjectIcon` TEXT, `colorHex` TEXT, " +
+                        "`title` TEXT NOT NULL, `details` TEXT, `studyDate` TEXT NOT NULL, " +
+                        "`dueDate` TEXT NOT NULL, `dueAt` INTEGER, `availableFrom` INTEGER, `homeworkMode` TEXT NOT NULL, " +
+                        "`kind` TEXT NOT NULL, `hwStatus` TEXT NOT NULL, `studentStatus` TEXT NOT NULL, " +
+                        "`isNew` INTEGER NOT NULL, `isLate` INTEGER NOT NULL, `questionCount` INTEGER NOT NULL, " +
+                        "`totalPoints` REAL NOT NULL, `durationMinutes` INTEGER, `maxAttempts` INTEGER NOT NULL, " +
+                        "`attemptsUsed` INTEGER NOT NULL, `allowRetry` INTEGER NOT NULL, `allowLateSubmission` INTEGER NOT NULL, " +
+                        "`allowResubmission` INTEGER NOT NULL, `allowMultipleFiles` INTEGER NOT NULL, " +
+                        "`resultVisibility` TEXT NOT NULL, `versionNumber` INTEGER, `publishedAt` INTEGER, `submittedAt` INTEGER, " +
+                        "`approvedScore` REAL, `approvedPercentage` REAL, `gradeVisible` INTEGER NOT NULL, " +
+                        "`offlinePendingSync` INTEGER NOT NULL, `mediaUrlsJson` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`, `studentId`))"
+                )
+                db.execSQL(
+                    "INSERT INTO `cached_homeworks_v2_new` (" +
+                        "`id`, `studentId`, `groupId`, `subjectId`, `subjectName`, `subjectIcon`, `colorHex`, " +
+                        "`title`, `details`, `studyDate`, `dueDate`, `dueAt`, `availableFrom`, `homeworkMode`, " +
+                        "`kind`, `hwStatus`, `studentStatus`, `isNew`, `isLate`, `questionCount`, `totalPoints`, " +
+                        "`durationMinutes`, `maxAttempts`, `attemptsUsed`, `allowRetry`, `allowLateSubmission`, " +
+                        "`allowResubmission`, `allowMultipleFiles`, `resultVisibility`, `versionNumber`, " +
+                        "`publishedAt`, `submittedAt`, `approvedScore`, `approvedPercentage`, `gradeVisible`, " +
+                        "`offlinePendingSync`, `mediaUrlsJson`, `updatedAt`" +
+                        ") SELECT " +
+                        "`id`, '', `groupId`, `subjectId`, `subjectName`, `subjectIcon`, `colorHex`, " +
+                        "`title`, `details`, `studyDate`, `dueDate`, `dueAt`, NULL, `homeworkMode`, " +
+                        "`kind`, `hwStatus`, `studentStatus`, `isNew`, `isLate`, `questionCount`, `totalPoints`, " +
+                        "`durationMinutes`, `maxAttempts`, `attemptsUsed`, `allowRetry`, `allowLateSubmission`, " +
+                        "`allowResubmission`, `allowMultipleFiles`, `resultVisibility`, NULL, " +
+                        "`publishedAt`, `submittedAt`, `approvedScore`, `approvedPercentage`, `gradeVisible`, " +
+                        "0, `mediaUrlsJson`, `updatedAt` " +
+                        "FROM `cached_homeworks_v2`"
+                )
+                db.execSQL("DROP TABLE `cached_homeworks_v2`")
+                db.execSQL("ALTER TABLE `cached_homeworks_v2_new` RENAME TO `cached_homeworks_v2`")
+
+                db.execSQL("ALTER TABLE `homework_attempt_drafts` ADD COLUMN `versionNumber` INTEGER")
+                db.execSQL("ALTER TABLE `homework_attempt_drafts` ADD COLUMN `attemptNumber` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `homework_attempt_drafts` ADD COLUMN `queuedAt` INTEGER")
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `handwritten_submission_queue` (" +
+                        "`idempotencyKey` TEXT NOT NULL, `homeworkId` TEXT NOT NULL, `studentId` TEXT NOT NULL, " +
+                        "`localFilePathsJson` TEXT NOT NULL, `studentNote` TEXT, `syncState` TEXT NOT NULL, " +
+                        "`lastError` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`idempotencyKey`))"
+                )
+
+                db.execSQL("ALTER TABLE `student_content_progress` ADD COLUMN `progressStage` TEXT NOT NULL DEFAULT 'OPENED'")
+                db.execSQL("ALTER TABLE `student_content_progress` ADD COLUMN `completionPolicy` TEXT NOT NULL DEFAULT 'SERVER_VERIFIED_PAGES'")
+                db.execSQL("ALTER TABLE `student_content_progress` ADD COLUMN `lastVerifiedPageId` TEXT")
+                db.execSQL("ALTER TABLE `student_content_progress` ADD COLUMN `verifiedPageIdsJson` TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
         fun getInstance(context: Context): TanweerDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -523,6 +582,7 @@ abstract class TanweerDatabase : RoomDatabase() {
                         MIGRATION_28_29,
                         MIGRATION_29_30,
                         MIGRATION_30_31,
+                        MIGRATION_31_32,
                     )
                     // Never silently erase a user's academic cache on an app downgrade.
                     // Unsupported schema transitions must fail visibly until a preserving

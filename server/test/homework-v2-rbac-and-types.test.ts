@@ -109,6 +109,9 @@ class RbacTypesDb {
         if (upper.startsWith('SELECT * FROM HOMEWORKS WHERE ID = ?')) {
           return (this.homeworks.find(h => h.id === String(values[0])) || null) as T | null;
         }
+        if (upper.includes('FROM HOMEWORK_VERSIONS WHERE ID = ?')) {
+          return (this.homeworkVersions.find(v => v.id === String(values[0])) || null) as T | null;
+        }
         if (upper.includes('FROM HOMEWORKS H') && upper.includes('WHERE H.ID = ?')) {
           const hw = this.homeworks.find(h => h.id === String(values[0]));
           if (!hw) return null;
@@ -309,9 +312,62 @@ class RbacTypesDb {
             homework_id: values[1],
             version_number: values[2],
             title: values[3],
+            details: values[4],
+            kind: values[5],
+            due_date: values[6],
+            due_at: values[7],
+            duration_minutes: values[8],
+            max_attempts: values[9],
+            allow_retry: values[10],
+            allow_late_submission: values[11],
+            shuffle_questions: values[12],
+            shuffle_options: values[13],
+            result_visibility: values[14],
+            show_correct_answers_after_close: values[15],
+            allow_resubmission: values[16],
+            allow_multiple_files: values[17],
             total_points: values[18],
             snapshot_json: values[19],
+            version_status: upper.includes("'DRAFT'") ? 'DRAFT' : 'PUBLISHED',
           });
+        } else if (upper.startsWith("UPDATE HOMEWORK_VERSIONS SET VERSION_STATUS = 'SUPERSEDED'")) {
+          const hwId = String(values[1]);
+          const keepId = String(values[2]);
+          for (const v of this.homeworkVersions) {
+            if (v.homework_id === hwId && v.id !== keepId && v.version_status === 'PUBLISHED') {
+              v.version_status = 'SUPERSEDED';
+            }
+          }
+        } else if (upper.startsWith('UPDATE HOMEWORKS SET TITLE = ?') && upper.includes("STATUS = 'PUBLISHED'")) {
+          const id = String(values[22]);
+          const hw = this.homeworks.find(h => h.id === id);
+          if (hw) {
+            hw.title = values[0];
+            hw.details = values[1];
+            hw.kind = values[2];
+            hw.due_date = values[3];
+            hw.due_at = values[4];
+            hw.available_from = values[5];
+            hw.duration_minutes = values[6];
+            hw.max_attempts = values[7];
+            hw.allow_retry = values[8];
+            hw.allow_late_submission = values[9];
+            hw.shuffle_questions = values[10];
+            hw.shuffle_options = values[11];
+            hw.result_visibility = values[12];
+            hw.show_correct_answers_after_close = values[13];
+            hw.allow_resubmission = values[14];
+            hw.allow_multiple_files = values[15];
+            hw.media_urls = values[16];
+            hw.grading_policy_id = values[17];
+            hw.status = 'PUBLISHED';
+            hw.is_official = 1;
+            hw.total_points = values[18];
+            hw.published_at = hw.published_at ?? values[19];
+            hw.published_version_id = values[20];
+            hw.draft_version_id = null;
+            hw.updated_at = values[21];
+          }
         } else if (upper.startsWith('UPDATE HOMEWORKS SET STATUS =')) {
           const [totalPts, pubAt, verId, updAt, id] = values;
           const hw = this.homeworks.find(h => h.id === id);

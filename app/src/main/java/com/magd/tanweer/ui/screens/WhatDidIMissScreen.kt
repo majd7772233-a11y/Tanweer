@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.annotation.StringRes
 import com.magd.tanweer.R
 import com.magd.tanweer.data.local.HomeworkToggleResult
 import com.magd.tanweer.data.model.*
@@ -38,12 +39,12 @@ import com.magd.tanweer.util.HomeworkTaskKind
 import com.magd.tanweer.util.HomeworkTaskTypePolicy
 import java.util.*
 
-enum class CatchupCategoryFilter(val label: String, val icon: String) {
-    ALL("الكل", "✨"),
-    LESSONS("الدروس", "📝"),
-    HOMEWORK("التكليفات", "📋"),
-    EXAMS("الاختبارات", "🔴"),
-    EVENTS("الفعاليات", "🎪")
+enum class CatchupCategoryFilter(@StringRes val labelRes: Int, val icon: String) {
+    ALL(R.string.catchup_filter_all, "✨"),
+    LESSONS(R.string.catchup_filter_lessons, "📝"),
+    HOMEWORK(R.string.catchup_filter_homework, "📋"),
+    EXAMS(R.string.catchup_filter_exams, "🔴"),
+    EVENTS(R.string.catchup_filter_events, "🎪")
 }
 
 @Composable
@@ -182,14 +183,14 @@ fun WhatDidIMissScreen(
                         }
                         Column {
                             Text(
-                                text = "ماذا فاتني أثناء الغياب؟ 🎒",
+                                text = stringResource(R.string.catchup_hero_title),
                                 fontSize = tanweerTextSize(18f),
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimary
                             )
-                            val lastVisitStr = lastOpenDate.ifBlank { "سابقاً" }
+                            val lastVisitStr = lastOpenDate.ifBlank { stringResource(R.string.catchup_previously) }
                             Text(
-                                text = "ملخص الاستدراك الذكي (آخر دخول: $lastVisitStr)",
+                                text = stringResource(R.string.catchup_hero_subtitle, lastVisitStr),
                                 fontSize = tanweerTextSize(11f),
                                 color = TextSecondary
                             )
@@ -230,15 +231,15 @@ fun WhatDidIMissScreen(
         item {
             CatchupStatsGrid(
                 items = listOf(
-                    CatchupStatItem("LESSONS", "??", missedLessons.size, "???? ?????", CyanAccent,
+                    CatchupStatItem("LESSONS", "📝", missedLessons.size, stringResource(R.string.catchup_stat_lessons), CyanAccent,
                         selectedCategoryFilter == CatchupCategoryFilter.LESSONS),
-                    CatchupStatItem("HOMEWORK", "??", missedHomeworks.size,
+                    CatchupStatItem("HOMEWORK", "📋", missedHomeworks.size,
                         stringResource(R.string.homework_and_projects_label), WarmAmber,
                         selectedCategoryFilter == CatchupCategoryFilter.HOMEWORK),
-                    CatchupStatItem("EXAMS", "??", missedExams.size + upcomingExams.size,
-                        "????????", RubyRed, selectedCategoryFilter == CatchupCategoryFilter.EXAMS),
-                    CatchupStatItem("EVENTS", "??", missedEvents.size + upcomingEvents.size,
-                        "???????", EmeraldGreen, selectedCategoryFilter == CatchupCategoryFilter.EVENTS)
+                    CatchupStatItem("EXAMS", "🔴", missedExams.size + upcomingExams.size,
+                        stringResource(R.string.catchup_stat_exams), RubyRed, selectedCategoryFilter == CatchupCategoryFilter.EXAMS),
+                    CatchupStatItem("EVENTS", "🎪", missedEvents.size + upcomingEvents.size,
+                        stringResource(R.string.catchup_stat_events), EmeraldGreen, selectedCategoryFilter == CatchupCategoryFilter.EVENTS)
                 ),
                 onItemClick = { key ->
                     val category = CatchupCategoryFilter.values().firstOrNull { it.name == key }
@@ -262,13 +263,13 @@ fun WhatDidIMissScreen(
                         ) {
                             Text(text = "✨", fontSize = tanweerTextSize(32f))
                             Text(
-                                text = "لا توجد مواد أو واجبات أو أحداث جديدة خلال هذه الفترة!",
+                                text = stringResource(R.string.catchup_empty_title),
                                 fontSize = tanweerTextSize(14f),
                                 color = EmeraldGreen,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "أنت مواكب لكافة متطلبات الشعبة الدراسية بنجاح ✓",
+                                text = stringResource(R.string.catchup_empty_subtitle),
                                 fontSize = tanweerTextSize(12f),
                                 color = TextSecondary
                             )
@@ -276,7 +277,7 @@ fun WhatDidIMissScreen(
                     }
                 } else {
                     PendingSyncEmptyState(
-                        dataLabel = "ملخص الاستدراك",
+                        dataLabel = stringResource(R.string.catchup_pending_label),
                         syncState = catchupSyncState
                     )
                 }
@@ -297,14 +298,14 @@ fun WhatDidIMissScreen(
                         Text(text = "📝", fontSize = tanweerTextSize(18f))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "الدروس وشروحات السبورة الموثقة (${missedLessons.size})",
+                            text = stringResource(R.string.catchup_section_lessons, missedLessons.size),
                             fontSize = tanweerTextSize(15f),
                             fontWeight = FontWeight.Bold,
                             color = CyanAccent
                         )
                     }
                     TextButton(onClick = { viewModel.setTab(NavigationTab.TODAY) }) {
-                        Text(text = "عرض الكل", color = CyanAccent, fontSize = tanweerTextSize(12f))
+                        Text(text = stringResource(R.string.catchup_view_all), color = CyanAccent, fontSize = tanweerTextSize(12f))
                     }
                 }
             }
@@ -351,7 +352,7 @@ fun WhatDidIMissScreen(
                         if (lesson.media.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "📷 يتضمن ${lesson.media.size} صور موثقة للسبورة/الدفتر",
+                                text = stringResource(R.string.catchup_lesson_photos_count, lesson.media.size),
                                 fontSize = tanweerTextSize(11f),
                                 color = CyanAccent,
                                 fontWeight = FontWeight.Medium
@@ -376,14 +377,14 @@ fun WhatDidIMissScreen(
                         Text(text = "📋", fontSize = tanweerTextSize(18f))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "الواجبات والتكليفات المدرسية (${missedHomeworks.size})",
+                            text = stringResource(R.string.catchup_section_homework, missedHomeworks.size),
                             fontSize = tanweerTextSize(15f),
                             fontWeight = FontWeight.Bold,
                             color = WarmAmber
                         )
                     }
                     TextButton(onClick = { viewModel.setTab(NavigationTab.HOMEWORK) }) {
-                        Text(text = "عرض الكل", color = CyanAccent, fontSize = tanweerTextSize(12f))
+                        Text(text = stringResource(R.string.catchup_view_all), color = CyanAccent, fontSize = tanweerTextSize(12f))
                     }
                 }
             }
@@ -411,19 +412,19 @@ fun WhatDidIMissScreen(
                                     val isAssignedInWindow = hw.studyDate in startDateStr..endDateStr
                                     if (isDueInWindow && !isAssignedInWindow) {
                                         GlassPill(
-                                            text = "يستحق خلال الغياب ⚠️",
+                                            text = stringResource(R.string.catchup_hw_due_during_absence),
                                             color = RubyRed,
                                             bgColor = RubyRed.copy(alpha = 0.15f)
                                         )
                                     } else if (isDueInWindow && isAssignedInWindow) {
                                         GlassPill(
-                                            text = "كُلّف واستحق أثناء الغياب 📌",
+                                            text = stringResource(R.string.catchup_hw_assigned_and_due_during_absence),
                                             color = WarmAmber,
                                             bgColor = WarmAmber.copy(alpha = 0.15f)
                                         )
                                     } else if (isAssignedInWindow) {
                                         GlassPill(
-                                            text = "كُلّف خلال فترة الغياب 📝",
+                                            text = stringResource(R.string.catchup_hw_assigned_during_absence),
                                             color = CyanAccent,
                                             bgColor = CyanGlow
                                         )
@@ -431,7 +432,7 @@ fun WhatDidIMissScreen(
                                 },
                                 supportingContent = {
                                     Text(
-                                        text = "تاريخ الحصة: " + hw.studyDate,
+                                        text = stringResource(R.string.catchup_lesson_date_prefix, hw.studyDate),
                                         fontSize = tanweerTextSize(11f),
                                         color = TextMuted,
                                         modifier = Modifier.fillMaxWidth()
@@ -456,7 +457,7 @@ fun WhatDidIMissScreen(
                             if (hw.dueDate.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "⏳ موعد التسليم: ${hw.dueDate}",
+                                    text = stringResource(R.string.catchup_due_date_prefix, hw.dueDate),
                                     fontSize = tanweerTextSize(11f),
                                     color = WarmAmber,
                                     fontWeight = FontWeight.Medium
@@ -516,14 +517,14 @@ fun WhatDidIMissScreen(
                         Text(text = "⏳", fontSize = tanweerTextSize(18f))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "واجبات وتكليفات قادمة (${upcomingHomeworks.size})",
+                            text = stringResource(R.string.catchup_section_upcoming_hw, upcomingHomeworks.size),
                             fontSize = tanweerTextSize(15f),
                             fontWeight = FontWeight.Bold,
                             color = CyanAccent
                         )
                     }
                     TextButton(onClick = { viewModel.setTab(NavigationTab.HOMEWORK) }) {
-                        Text(text = "عرض الكل", color = CyanAccent, fontSize = tanweerTextSize(12f))
+                        Text(text = stringResource(R.string.catchup_view_all), color = CyanAccent, fontSize = tanweerTextSize(12f))
                     }
                 }
             }
@@ -548,14 +549,14 @@ fun WhatDidIMissScreen(
                                     )
                                     AssignmentTypePill(hw)
                                     GlassPill(
-                                        text = "قادم ⏳",
+                                        text = stringResource(R.string.catchup_upcoming_pill),
                                         color = EmeraldGreen,
                                         bgColor = EmeraldGreen.copy(alpha = 0.15f)
                                     )
                                 },
                                 supportingContent = {
                                     Text(
-                                        text = "تاريخ الحصة: " + hw.studyDate,
+                                        text = stringResource(R.string.catchup_lesson_date_prefix, hw.studyDate),
                                         fontSize = tanweerTextSize(11f),
                                         color = TextMuted,
                                         modifier = Modifier.fillMaxWidth()
@@ -580,7 +581,7 @@ fun WhatDidIMissScreen(
                             if (hw.dueDate.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "⏳ موعد التسليم: ${hw.dueDate}",
+                                    text = stringResource(R.string.catchup_due_date_prefix, hw.dueDate),
                                     fontSize = tanweerTextSize(11f),
                                     color = CyanAccent,
                                     fontWeight = FontWeight.Medium
@@ -641,14 +642,14 @@ fun WhatDidIMissScreen(
                             Text(text = "🔴", fontSize = tanweerTextSize(18f))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "اختبارات أُجريت أثناء فترة الغياب (${missedExams.size})",
+                                text = stringResource(R.string.catchup_section_missed_exams, missedExams.size),
                                 fontSize = tanweerTextSize(15f),
                                 fontWeight = FontWeight.Bold,
                                 color = RubyRed
                             )
                         }
                         TextButton(onClick = { viewModel.setTab(NavigationTab.EXAMS) }) {
-                            Text(text = "عرض الكل", color = CyanAccent, fontSize = tanweerTextSize(12f))
+                            Text(text = stringResource(R.string.catchup_view_all), color = CyanAccent, fontSize = tanweerTextSize(12f))
                         }
                     }
                 }
@@ -669,7 +670,7 @@ fun WhatDidIMissScreen(
                                 },
                                 supportingContent = {
                                     Text(
-                                        text = "📅 " + exam.examDate + " (مضى)",
+                                        text = stringResource(R.string.catchup_exam_past_date, exam.examDate),
                                         fontSize = tanweerTextSize(12f),
                                         fontWeight = FontWeight.Bold,
                                         color = RubyRed,
@@ -686,7 +687,7 @@ fun WhatDidIMissScreen(
                             )
                             if (!exam.requiredChapters.isNullOrBlank()) {
                                 Text(
-                                    text = "المقرر: ${localizedChapterListLabel(exam.requiredChapters)}",
+                                    text = stringResource(R.string.catchup_exam_syllabus_prefix, localizedChapterListLabel(exam.requiredChapters)),
                                     fontSize = tanweerTextSize(12f),
                                     color = TextSecondary,
                                     maxLines = 2
@@ -708,7 +709,7 @@ fun WhatDidIMissScreen(
                             Text(text = "🗓️", fontSize = tanweerTextSize(18f))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "اختبارات قادمة تم الإعلان عنها (${upcomingExams.size})",
+                                text = stringResource(R.string.catchup_section_upcoming_exams, upcomingExams.size),
                                 fontSize = tanweerTextSize(15f),
                                 fontWeight = FontWeight.Bold,
                                 color = WarmAmber
@@ -733,7 +734,7 @@ fun WhatDidIMissScreen(
                                 },
                                 supportingContent = {
                                     Text(
-                                        text = "📅 موعده: " + exam.examDate,
+                                        text = stringResource(R.string.catchup_exam_upcoming_date, exam.examDate),
                                         fontSize = tanweerTextSize(12f),
                                         fontWeight = FontWeight.Bold,
                                         color = WarmAmber,
@@ -750,7 +751,7 @@ fun WhatDidIMissScreen(
                             )
                             if (!exam.requiredChapters.isNullOrBlank()) {
                                 Text(
-                                    text = "المقرر: ${localizedChapterListLabel(exam.requiredChapters)}",
+                                    text = stringResource(R.string.catchup_exam_syllabus_prefix, localizedChapterListLabel(exam.requiredChapters)),
                                     fontSize = tanweerTextSize(12f),
                                     color = TextSecondary,
                                     maxLines = 2
@@ -777,7 +778,7 @@ fun WhatDidIMissScreen(
                             Text(text = "🎪", fontSize = tanweerTextSize(18f))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "فعاليات أقيمت أثناء فترة الغياب (${missedEvents.size})",
+                                text = stringResource(R.string.catchup_section_missed_events, missedEvents.size),
                                 fontSize = tanweerTextSize(15f),
                                 fontWeight = FontWeight.Bold,
                                 color = EmeraldGreen
@@ -832,14 +833,14 @@ fun WhatDidIMissScreen(
                             Text(text = "🎪", fontSize = tanweerTextSize(18f))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "فعاليات قادمة (${upcomingEvents.size})",
+                                text = stringResource(R.string.catchup_section_upcoming_events, upcomingEvents.size),
                                 fontSize = tanweerTextSize(15f),
                                 fontWeight = FontWeight.Bold,
                                 color = CyanAccent
                             )
                         }
                         TextButton(onClick = { viewModel.setSubScreen(SubScreen.EVENTS) }) {
-                            Text(text = "عرض الكل", color = CyanAccent, fontSize = tanweerTextSize(12f))
+                            Text(text = stringResource(R.string.catchup_view_all), color = CyanAccent, fontSize = tanweerTextSize(12f))
                         }
                     }
                 }
@@ -888,12 +889,12 @@ fun WhatDidIMissScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 GlassButton(
-                    text = "توثيق درس جديد 📝",
+                    text = stringResource(R.string.catchup_cta_log_lesson),
                     onClick = { viewModel.openUploadDialog() },
                     modifier = Modifier.weight(1f)
                 )
                 GlassOutlinedButton(
-                    text = "جدول الحصص 🗓️",
+                    text = stringResource(R.string.catchup_cta_schedule),
                     onClick = { viewModel.setSubScreen(SubScreen.SCHEDULE) },
                     modifier = Modifier.weight(1f)
                 )

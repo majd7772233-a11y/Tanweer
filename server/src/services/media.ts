@@ -167,6 +167,25 @@ async function getMediaLinkedGroupIds(mediaId: string, db: D1Database): Promise<
         linkedGroupIds.add(row.group_id);
       }
     }
+
+    const versionMedia = await db.prepare(
+      `SELECT COALESCE(hv.group_id, h.group_id) AS group_id, hv.media_urls_json, hv.snapshot_json
+       FROM homework_versions hv
+       JOIN homeworks h ON h.id = hv.homework_id
+       WHERE hv.media_urls_json LIKE ? OR hv.snapshot_json LIKE ?`
+    ).bind('%' + mediaId + '%', '%' + mediaId + '%').all<{
+      group_id: string;
+      media_urls_json: string | null;
+      snapshot_json: string | null;
+    }>();
+    for (const row of versionMedia.results || []) {
+      if (!row.group_id) continue;
+      if (row.media_urls_json && row.media_urls_json.includes(mediaId)) {
+        linkedGroupIds.add(row.group_id);
+      } else if (row.snapshot_json && row.snapshot_json.includes(mediaId)) {
+        linkedGroupIds.add(row.group_id);
+      }
+    }
   } catch {
     // Table may not exist in older pre-v2 partial unit test DBs
   }
@@ -190,14 +209,30 @@ export async function validateMediaAttachmentAccess(
       return errorResponse('INVALID_MEDIA_URL', 'يوجد رابط صورة فارغ أو غير صالح');
     }
 
-    const mediaId = extractInternalMediaId(value);
+    const trimmed = value.trim();
+    const lower = trimmed.toLowerCase();
+    if (
+      lower.startsWith('file://') ||
+      lower.startsWith('content://') ||
+      lower.startsWith('data:') ||
+      lower.startsWith('/storage/') ||
+      lower.startsWith('/sdcard/')
+    ) {
+      return errorResponse(
+        'INVALID_MEDIA_URI',
+        'لا يُسمح بإرسال مسارات ملفات محلية من الجهاز؛ يجب رفع الصورة إلى الخادم أولاً.',
+        422
+      );
+    }
+
+    const mediaId = extractInternalMediaId(trimmed);
     if (!mediaId) {
-      if (value.includes('/api/v1/media/')) {
+      if (trimmed.includes('/api/v1/media/')) {
         return errorResponse('INVALID_MEDIA_URL', 'رابط صورة تنوير الداخلي غير صالح');
       }
 
       try {
-        const external = new URL(value);
+        const external = new URL(trimmed);
         if (external.protocol !== 'https:' && external.protocol !== 'http:') {
           return errorResponse('INVALID_MEDIA_URL', 'يجب أن يكون رابط الصورة من نوع HTTP أو HTTPS');
         }
@@ -570,7 +605,7 @@ export async function cleanupOrphanMedia(db: D1Database, candidateMediaIds?: str
 
       if (inHwJson) continue;
 
-      // 4. Check v2 homework questions, options, and isolated student submission media
+      // 4. Check v2 homework questions, options, immutable version snapshots, and isolated student submission media
       let inV2Media = false;
       try {
         const subRef = await db.prepare(
@@ -582,7 +617,10 @@ export async function cleanupOrphanMedia(db: D1Database, candidateMediaIds?: str
         const oRef = !subRef && !qRef && await db.prepare(
           `SELECT 1 FROM homework_question_options WHERE media_url LIKE ? LIMIT 1`
         ).bind(`%${cleanId}%`).first();
-        inV2Media = Boolean(subRef || qRef || oRef);
+        const verRef = !subRef && !qRef && !oRef && await db.prepare(
+          `SELECT 1 FROM homework_versions WHERE media_urls_json LIKE ? OR snapshot_json LIKE ? LIMIT 1`
+        ).bind(`%${cleanId}%`, `%${cleanId}%`).first();
+        inV2Media = Boolean(subRef || qRef || oRef || verRef);
       } catch {}
       if (inV2Media) continue;
 
@@ -626,7 +664,10 @@ export async function cleanupOrphanMedia(db: D1Database, candidateMediaIds?: str
         const oRef = !subRef && !qRef && await db.prepare(
           `SELECT 1 FROM homework_question_options WHERE media_url LIKE ? LIMIT 1`
         ).bind(`%${bId}%`).first();
-        inV2Media = Boolean(subRef || qRef || oRef);
+        const verRef = !subRef && !qRef && !oRef && await db.prepare(
+          `SELECT 1 FROM homework_versions WHERE media_urls_json LIKE ? OR snapshot_json LIKE ? LIMIT 1`
+        ).bind(`%${bId}%`, `%${bId}%`).first();
+        inV2Media = Boolean(subRef || qRef || oRef || verRef);
       } catch {}
       if (inV2Media) continue;
 

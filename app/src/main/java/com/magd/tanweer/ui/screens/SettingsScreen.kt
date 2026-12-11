@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -37,7 +38,9 @@ import com.magd.tanweer.ui.SubScreen
 import com.magd.tanweer.ui.TanweerViewModel
 import com.magd.tanweer.ui.components.*
 import com.magd.tanweer.ui.theme.*
+import com.magd.tanweer.util.AppLocaleManager
 import com.magd.tanweer.util.TanweerHapticManager
+import com.magd.tanweer.util.findActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,10 +48,10 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-enum class FontSizeOption(val label: String, val sizeSp: Int, val scale: Float, val badge: String) {
-    DEFAULT_12("افتراضي تنوير", 12, 1.0f, "12sp ✨"),
-    MEDIUM_14("متوسط", 14, 14f / 12f, "14sp"),
-    LARGE_16("كبير", 16, 16f / 12f, "16sp")
+enum class FontSizeOption(@androidx.annotation.StringRes val labelRes: Int, val sizeSp: Int, val scale: Float, val badge: String) {
+    DEFAULT_12(R.string.settings_font_default, 12, 1.0f, "12sp ✨"),
+    MEDIUM_14(R.string.settings_font_medium, 14, 14f / 12f, "14sp"),
+    LARGE_16(R.string.settings_font_large, 16, 16f / 12f, "16sp")
 }
 
 @Composable
@@ -60,6 +63,7 @@ fun SettingsScreen(
 
     val selectedFontScale by viewModel.fontSizeScale.collectAsStateWithLifecycle()
     val appTheme by viewModel.appTheme.collectAsStateWithLifecycle()
+    val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
     val autoSyncEnabled by viewModel.autoSyncEnabled.collectAsStateWithLifecycle()
     val imageQuality by viewModel.imageQualitySetting.collectAsStateWithLifecycle()
     val notifyHomework by viewModel.notifyHomework.collectAsStateWithLifecycle()
@@ -101,7 +105,7 @@ fun SettingsScreen(
             activeDevicesCount = response.activeDevicesCount
             maxActiveDevices = response.maxActiveDevices
         }.onFailure { error ->
-            deviceLoadError = error.message ?: "تعذر تحميل الأجهزة المسجلة"
+            deviceLoadError = error.message ?: context.getString(R.string.settings_devices_load_failed)
         }
         isLoadingDevices = false
     }
@@ -165,9 +169,9 @@ fun SettingsScreen(
         areSystemNotificationsEnabled = isGranted
         if (isGranted) {
             pendingNotifToggleAction?.invoke()
-            Toast.makeText(context, "تم تفعيل إذن الإشعارات بنجاح 🔔", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.settings_notif_granted_toast), Toast.LENGTH_SHORT).show()
         } else {
-            Toast.makeText(context, "إذن الإشعارات مرفوض. يرجى تفعيله من إعدادات الهاتف لتلقي التنبيهات ⚙️", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, context.getString(R.string.settings_notif_denied_toast), Toast.LENGTH_LONG).show()
             openAppNotificationSettings()
         }
         pendingNotifToggleAction = null
@@ -186,7 +190,7 @@ fun SettingsScreen(
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                 notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             } else {
-                Toast.makeText(context, "إذن الإشعارات معطل في الهاتف، يرجى تفعيله من الإعدادات", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, context.getString(R.string.settings_notif_disabled_toast), Toast.LENGTH_LONG).show()
                 openAppNotificationSettings()
             }
             return
@@ -220,17 +224,121 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // -------------------------------------------------------------
-        // SECTION 1: FONT SIZE (حجم الخط - الافتراضي 12sp)
+        // SECTION 0: APP LANGUAGE (اللغة الأساسية العربية مع التبديل للإنجليزية)
         // -------------------------------------------------------------
         item {
-            SettingsSectionHeader(title = "🔤 حجم الخط والنصوص", subtitle = "الافتراضي 12sp بدقة عالية ومريحة للعين")
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_lang_section_title),
+                subtitle = stringResource(R.string.settings_lang_section_subtitle)
+            )
+        }
+
+        item {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                borderColor = ElectricBlue.copy(alpha = 0.55f),
+                backgroundColor = GlassSurface
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_lang_card_label),
+                        fontSize = tanweerTextSize(13f),
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    val languageOptions = listOf(
+                        Triple(
+                            AppLocaleManager.LANGUAGE_ARABIC,
+                            R.string.settings_lang_arabic_title,
+                            R.string.settings_lang_arabic_subtitle to R.string.settings_lang_arabic_badge
+                        ),
+                        Triple(
+                            AppLocaleManager.LANGUAGE_ENGLISH,
+                            R.string.settings_lang_english_title,
+                            R.string.settings_lang_english_subtitle to R.string.settings_lang_english_badge
+                        )
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        languageOptions.forEach { (code, titleRes, subAndBadge) ->
+                            val (subtitleRes, badgeRes) = subAndBadge
+                            val isSelected = AppLocaleManager.normalizeLanguage(appLanguage) == code
+                            val accentColor = if (code == AppLocaleManager.LANGUAGE_ARABIC) EmeraldGreen else ElectricBlue
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isSelected) accentColor.copy(alpha = 0.16f) else MidnightSurface)
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) accentColor else GlassBorderSubtle,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable {
+                                        val changed = viewModel.setAppLanguage(code)
+                                        if (changed) {
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.settings_lang_switched_toast),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            context.findActivity()?.recreate()
+                                        }
+                                    }
+                                    .padding(12.dp)
+                                    .testTag("settings_language_option_$code"),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stringResource(titleRes),
+                                        fontSize = tanweerTextSize(14f),
+                                        fontWeight = FontWeight.Black,
+                                        color = if (isSelected) accentColor else TextPrimary
+                                    )
+                                    GlassPill(
+                                        text = stringResource(badgeRes),
+                                        color = if (isSelected) accentColor else TextSecondary,
+                                        bgColor = if (isSelected) accentColor.copy(alpha = 0.18f) else Color.Transparent
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(subtitleRes),
+                                    fontSize = tanweerTextSize(10f),
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // -------------------------------------------------------------
+        // SECTION 1: FONT SIZE (12sp default)
+        // -------------------------------------------------------------
+        item {
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_font_section_title),
+                subtitle = stringResource(R.string.settings_font_section_subtitle)
+            )
         }
 
         item {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "اختر حجم الخط الأساسي في التطبيق:",
+                        text = stringResource(R.string.settings_font_card_label),
                         fontSize = tanweerTextSize(13f),
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
@@ -240,6 +348,7 @@ fun SettingsScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         FontSizeOption.values().forEach { option ->
                             val isSelected = (selectedFontScale - option.scale).let { kotlin.math.abs(it) < 0.05f }
+                            val optionLabel = stringResource(option.labelRes)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -252,7 +361,11 @@ fun SettingsScreen(
                                     )
                                     .clickable {
                                         viewModel.setFontScale(option.scale)
-                                        Toast.makeText(context, "تم تعيين حجم الخط: ${option.label}", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.settings_font_set_toast, optionLabel),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -270,13 +383,13 @@ fun SettingsScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column {
                                         Text(
-                                            text = option.label,
+                                            text = optionLabel,
                                             fontSize = option.sizeSp.sp,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                             color = if (isSelected) CyanAccent else TextPrimary
                                         )
                                         Text(
-                                            text = "حجم Base Font: ${option.sizeSp}sp",
+                                            text = stringResource(R.string.settings_font_base_format, option.sizeSp),
                                             fontSize = tanweerTextSize(11f),
                                             color = TextSecondary
                                         )
@@ -305,14 +418,14 @@ fun SettingsScreen(
                     ) {
                         Column {
                             Text(
-                                text = "معاينة حية للخط:",
+                                text = stringResource(R.string.settings_font_preview_label),
                                 fontSize = tanweerTextSize(11f),
                                 color = TextMuted,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "منصة تنوير التعليمية — متابعة الدروس والواجبات المدرسية للشعب والصفوف الدراسية بأعلى سرعة وكفاءة.",
+                                text = stringResource(R.string.settings_font_preview_sample),
                                 fontSize = tanweerTextSize(12f),
                                 color = TextPrimary,
                                 lineHeight = tanweerLineHeight(18f)
@@ -324,10 +437,13 @@ fun SettingsScreen(
         }
 
         // -------------------------------------------------------------
-        // SECTION 2: THEME & DISPLAY (المظهر والسمة)
+        // SECTION 2: THEME & DISPLAY
         // -------------------------------------------------------------
         item {
-            SettingsSectionHeader(title = "🎨 المظهر والألوان", subtitle = "تخصيص نمط العرض وتباين الشاشة")
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_theme_section_title),
+                subtitle = stringResource(R.string.settings_theme_section_subtitle)
+            )
         }
 
         item {
@@ -338,16 +454,16 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ThemeButton(
-                            title = "داكن نيون",
-                            subtitle = "Dark Midnight",
+                            title = stringResource(R.string.settings_theme_dark_title),
+                            subtitle = stringResource(R.string.settings_theme_dark_subtitle),
                             icon = "🌌",
                             isSelected = appTheme == "DARK",
                             modifier = Modifier.weight(1f),
                             onClick = { viewModel.setAppTheme("DARK") }
                         )
                         ThemeButton(
-                            title = "سواد تام",
-                            subtitle = "AMOLED Black",
+                            title = stringResource(R.string.settings_theme_amoled_title),
+                            subtitle = stringResource(R.string.settings_theme_amoled_subtitle),
                             icon = "🖤",
                             isSelected = appTheme == "AMOLED",
                             modifier = Modifier.weight(1f),
@@ -357,14 +473,14 @@ fun SettingsScreen(
 
                     SettingsToggleRow(
                         icon = Icons.Default.Vibration,
-                        title = "الاهتزاز التفاعلي (Haptic Feedback)",
-                        subtitle = "اهتزاز لطيف فعلي عند النقر وحفظ البيانات",
+                        title = stringResource(R.string.settings_haptics_title),
+                        subtitle = stringResource(R.string.settings_haptics_subtitle),
                         checked = hapticsEnabled,
                         onCheckedChange = { enabled ->
                             viewModel.setHapticsEnabled(enabled)
                             if (enabled) {
                                 TanweerHapticManager.performHaptic(context, true, TanweerHapticManager.HapticType.SUCCESS)
-                                Toast.makeText(context, "تم تفعيل الاهتزاز التفاعلي 📳", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.settings_haptics_enabled_toast), Toast.LENGTH_SHORT).show()
                             }
                         }
                     )
@@ -373,10 +489,13 @@ fun SettingsScreen(
         }
 
         // -------------------------------------------------------------
-        // SECTION 3: SYNC & OFFLINE (المزامنة والعمل بدون اتصال)
+        // SECTION 3: SYNC & OFFLINE
         // -------------------------------------------------------------
         item {
-            SettingsSectionHeader(title = "🔄 المزامنة والبيانات المحلية", subtitle = "التحكم في تحديثات السيرفر وقاعدة البيانات")
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_sync_section_title),
+                subtitle = stringResource(R.string.settings_sync_section_subtitle)
+            )
         }
 
         item {
@@ -384,15 +503,14 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SettingsToggleRow(
                         icon = Icons.Default.Sync,
-                        title = "المزامنة التلقائية (الخلفية وفورية)",
-                        subtitle = "تحديث الشاشات والرفع التلقائي في الخلفية. عند الإيقاف: تبقى المزامنة اليدوية والسحب للتحديث متاحة دائماً.",
+                        title = stringResource(R.string.settings_autosync_title),
+                        subtitle = stringResource(R.string.settings_autosync_subtitle),
                         checked = autoSyncEnabled,
                         onCheckedChange = { viewModel.setAutoSyncEnabled(it) }
                     )
 
                     HorizontalDivider(color = GlassBorderSubtle)
 
-                    // Honest Outbox Queue State (Differentiating PENDING, SYNCING, FAILED)
                     val isActivelySyncing = syncingCount > 0 || isDrainingQueue
                     val hasFailed = failedCount > 0
                     val hasPending = pendingOnlyCount > 0
@@ -422,16 +540,20 @@ fun SettingsScreen(
                         else -> "🟢"
                     }
                     val bannerTitle = when {
-                        isActivelySyncing -> "قائمة الانتظار السحابية: جاري المعالجة والإرسال حالياً..."
-                        hasFailed -> "قائمة الانتظار السحابية: $failedCount عمليات تعثر إرسالها"
-                        hasPending -> "قائمة الانتظار السحابية: $pendingOnlyCount عمليات بانتظار الرفع"
-                        else -> "قائمة الانتظار السحابية: متزامنة تماماً"
+                        isActivelySyncing -> stringResource(R.string.settings_outbox_syncing_title)
+                        hasFailed -> stringResource(R.string.settings_outbox_failed_title, failedCount)
+                        hasPending -> stringResource(R.string.settings_outbox_pending_title, pendingOnlyCount)
+                        else -> stringResource(R.string.settings_outbox_synced_title)
                     }
                     val bannerSubtitle = when {
-                        isActivelySyncing -> if (syncingCount > 0) "يتم رفع $syncingCount عملية وتأكيدها مع السيرفر الآن." else "جاري معالجة طابور المزامنة والتحديث الفوري..."
-                        hasFailed -> "تعثر إرسال بعض العمليات بسبب الاتصال أو الشبكة. يمكنك إعادة المحاولة الآن."
-                        hasPending -> "هناك عمليات محفوظة محلياً بانتظار رفعها للسيرفر عند توفر الاتصال."
-                        else -> "كافة تعديلاتك وواجباتك متزامنة ومؤكدة على السيرفر."
+                        isActivelySyncing -> if (syncingCount > 0) {
+                            stringResource(R.string.settings_outbox_syncing_sub_count, syncingCount)
+                        } else {
+                            stringResource(R.string.settings_outbox_syncing_sub_generic)
+                        }
+                        hasFailed -> stringResource(R.string.settings_outbox_failed_sub)
+                        hasPending -> stringResource(R.string.settings_outbox_pending_sub)
+                        else -> stringResource(R.string.settings_outbox_synced_sub)
                     }
 
                     Row(
@@ -471,13 +593,13 @@ fun SettingsScreen(
                         } else if (hasFailed) {
                             Spacer(modifier = Modifier.width(6.dp))
                             GlassOutlinedButton(
-                                text = "إعادة المحاولة 🔄",
+                                text = stringResource(R.string.settings_outbox_retry_cta),
                                 onClick = {
                                     viewModel.retryFailedOutboxMutations { requeued ->
                                         val message = if (requeued > 0) {
-                                            "تمت إعادة $requeued عمليات إلى قائمة الانتظار، وجارٍ إعادة المحاولة..."
+                                            context.getString(R.string.settings_outbox_requeued_toast, requeued)
                                         } else {
-                                            "لا توجد عمليات فاشلة قابلة لإعادة المحاولة."
+                                            context.getString(R.string.settings_outbox_no_failed_toast)
                                         }
                                         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                                     }
@@ -487,10 +609,10 @@ fun SettingsScreen(
                         } else if (hasPending) {
                             Spacer(modifier = Modifier.width(6.dp))
                             GlassOutlinedButton(
-                                text = "إرسال 📤",
+                                text = stringResource(R.string.settings_outbox_send_cta),
                                 onClick = {
                                     viewModel.repository.mutationQueue.triggerDrain()
-                                    Toast.makeText(context, "جاري إرسال العمليات المعلقة في قائمة الانتظار...", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.settings_outbox_draining_toast), Toast.LENGTH_SHORT).show()
                                 },
                                 modifier = Modifier.height(32.dp)
                             )
@@ -505,16 +627,16 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("إعادة المزامنة الشاملة الآن", fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                            Text("تحديث كل البيانات والتحقق من نتيجة كل قسم", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                            Text(stringResource(R.string.settings_full_sync_title), fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                            Text(stringResource(R.string.settings_full_sync_subtitle), fontSize = tanweerTextSize(11f), color = TextSecondary)
                         }
                         GlassButton(
-                            text = if (isSyncingComprehensive) "جاري الفحص..." else "مزامنة الكل ⚡",
+                            text = stringResource(if (isSyncingComprehensive) R.string.settings_full_sync_checking else R.string.settings_full_sync_cta),
                             enabled = !isSyncingComprehensive,
                             onClick = {
                                 isSyncingComprehensive = true
                                 TanweerHapticManager.performHaptic(context, hapticsEnabled, TanweerHapticManager.HapticType.CLICK)
-                                Toast.makeText(context, "جاري فحص وتحديث ومزامنة جميع أقسام تنوير...", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.settings_full_sync_start_toast), Toast.LENGTH_SHORT).show()
                                 viewModel.syncAllComprehensive { report ->
                                     isSyncingComprehensive = false
                                     syncReportDialog = report
@@ -533,17 +655,20 @@ fun SettingsScreen(
         }
 
         // -------------------------------------------------------------
-        // SECTION 4: MEDIA & IMAGE COMPRESSION (الصور وضغط الوسائط)
+        // SECTION 4: MEDIA & IMAGE COMPRESSION
         // -------------------------------------------------------------
         item {
-            SettingsSectionHeader(title = "📷 الصور وضغط التوثيق", subtitle = "إعدادات جودة وضغط صور الواجبات والدروس")
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_media_section_title),
+                subtitle = stringResource(R.string.settings_media_section_subtitle)
+            )
         }
 
         item {
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "مستوى ضغط الصور المرفوعة:",
+                        text = stringResource(R.string.settings_media_label),
                         fontSize = tanweerTextSize(13f),
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
@@ -554,9 +679,9 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf(
-                            Triple("COMPACT", "أقصى ضغط ⚡", "< 1MB"),
-                            Triple("BALANCED", "متوازن ⚖️", "< 1.25MB"),
-                            Triple("HIGH", "عالي الدقة 🖼️", "< 1.5MB")
+                            Triple("COMPACT", stringResource(R.string.settings_media_compact), "< 1MB"),
+                            Triple("BALANCED", stringResource(R.string.settings_media_balanced), "< 1.25MB"),
+                            Triple("HIGH", stringResource(R.string.settings_media_high), "< 1.5MB")
                         ).forEach { (key, name, cap) ->
                             val isSelected = imageQuality == key
                             Box(
@@ -586,10 +711,13 @@ fun SettingsScreen(
         }
 
         // -------------------------------------------------------------
-        // SECTION 5: NOTIFICATIONS (التنبيهات المدرسية)
+        // SECTION 5: NOTIFICATIONS
         // -------------------------------------------------------------
         item {
-            SettingsSectionHeader(title = "🔔 التنبيهات المدرسية", subtitle = "تخصيص الإشعارات والتذكيرات")
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_notif_section_title),
+                subtitle = stringResource(R.string.settings_notif_section_subtitle)
+            )
         }
 
         if (!areSystemNotificationsEnabled) {
@@ -607,21 +735,21 @@ fun SettingsScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("⚠️", fontSize = tanweerTextSize(14f))
                             Text(
-                                text = "إذن الإشعارات معطل في الهاتف",
+                                text = stringResource(R.string.settings_notif_disabled_banner_title),
                                 fontSize = tanweerTextSize(12f),
                                 fontWeight = FontWeight.Bold,
                                 color = RubyRed
                             )
                         }
                         Text(
-                            text = "التنبيهات المدرسية وتذكيرات الواجبات والجدول متوقفة حالياً. فعّل الإذن لتصلك التنبيهات.",
+                            text = stringResource(R.string.settings_notif_disabled_banner_body),
                             fontSize = tanweerTextSize(11f),
                             color = TextSecondary
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     GlassButton(
-                        text = "إعدادات الهاتف ⚙️",
+                        text = stringResource(R.string.settings_notif_phone_settings_cta),
                         onClick = { openAppNotificationSettings() },
                         modifier = Modifier.height(34.dp)
                     )
@@ -634,8 +762,11 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SettingsToggleRow(
                         icon = Icons.Default.Assignment,
-                        title = "تذكيرات تسليم الواجبات",
-                        subtitle = if (!areSystemNotificationsEnabled) "تنبيه قبل موعد الاستحقاق (⚠️ متوقف: إذن الهاتف معطل)" else "تنبيه قبل موعد استحقاق الواجب والتكليف",
+                        title = stringResource(R.string.settings_notif_hw_title),
+                        subtitle = stringResource(
+                            if (!areSystemNotificationsEnabled) R.string.settings_notif_hw_sub_disabled
+                            else R.string.settings_notif_hw_sub_enabled
+                        ),
                         checked = notifyHomework && areSystemNotificationsEnabled,
                         onCheckedChange = { isChecked ->
                             if (isChecked) {
@@ -650,8 +781,11 @@ fun SettingsScreen(
                     HorizontalDivider(color = GlassBorderSubtle)
                     SettingsToggleRow(
                         icon = Icons.Default.CalendarToday,
-                        title = "تذكير جدول الحصص الصباحي",
-                        subtitle = if (!areSystemNotificationsEnabled) "إشعار صباحي بالحصص (⚠️ متوقف: إذن الهاتف معطل)" else "إشعار صباحي بحصص اليوم الدراسي",
+                        title = stringResource(R.string.settings_notif_schedule_title),
+                        subtitle = stringResource(
+                            if (!areSystemNotificationsEnabled) R.string.settings_notif_schedule_sub_disabled
+                            else R.string.settings_notif_schedule_sub_enabled
+                        ),
                         checked = notifySchedule && areSystemNotificationsEnabled,
                         onCheckedChange = { isChecked ->
                             if (isChecked) {
@@ -666,8 +800,11 @@ fun SettingsScreen(
                     HorizontalDivider(color = GlassBorderSubtle)
                     SettingsToggleRow(
                         icon = Icons.Default.Alarm,
-                        title = "العد التنازلي للاختبارات",
-                        subtitle = if (!areSystemNotificationsEnabled) "تذكير بمواعيد الاختبارات (⚠️ متوقف: إذن الهاتف معطل)" else "تذكير بمواعيد الاختبارات الشهرية والنهائية",
+                        title = stringResource(R.string.settings_notif_exams_title),
+                        subtitle = stringResource(
+                            if (!areSystemNotificationsEnabled) R.string.settings_notif_exams_sub_disabled
+                            else R.string.settings_notif_exams_sub_enabled
+                        ),
                         checked = notifyExams && areSystemNotificationsEnabled,
                         onCheckedChange = { isChecked ->
                             if (isChecked) {
@@ -684,10 +821,13 @@ fun SettingsScreen(
         }
 
         // -------------------------------------------------------------
-        // SECTION 6: CACHE & STORAGE (التخزين وتنظيف الكاش)
+        // SECTION 6: CACHE & STORAGE
         // -------------------------------------------------------------
         item {
-            SettingsSectionHeader(title = "💾 التخزين والذاكرة المؤقتة", subtitle = "إدارة مساحة الجهاز وتنظيف الكاش")
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_cache_section_title),
+                subtitle = stringResource(R.string.settings_cache_section_subtitle)
+            )
         }
 
         item {
@@ -698,21 +838,24 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("الملفات المؤقتة والذاكرة المخبئية", fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                        Text(stringResource(R.string.settings_cache_title), fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
                         Text(
-                            text = "الحجم الحالي: ${(cacheSizeBytes / (1024 * 1024.0)).let { "%.2f".format(it) }} ميجابايت",
+                            text = stringResource(
+                                R.string.settings_cache_size_format,
+                                String.format(java.util.Locale.US, "%.2f", cacheSizeBytes / (1024 * 1024.0))
+                            ),
                             fontSize = tanweerTextSize(11f),
                             color = CyanAccent
                         )
                         Text(
-                            text = "تنظيف الكاش يحذف ملفات التصفح والصور المؤقتة فقط، دون المساس بالدروس أو المحتوى المحفوظ للاستخدام دون اتصال.",
+                            text = stringResource(R.string.settings_cache_desc),
                             fontSize = tanweerTextSize(10f),
                             color = TextSecondary
                         )
                     }
 
                     GlassOutlinedButton(
-                        text = if (isClearingCache) "جاري التنظيف..." else "تنظيف الكاش 🧹",
+                        text = stringResource(if (isClearingCache) R.string.settings_cache_clearing else R.string.settings_cache_clear_cta),
                         enabled = !isClearingCache,
                         onClick = {
                             isClearingCache = true
@@ -739,9 +882,17 @@ fun SettingsScreen(
                                     isClearingCache = false
                                     if (failedCount == 0) {
                                         val freedMb = String.format(java.util.Locale.US, "%.1f", freedBytes / (1024.0 * 1024.0))
-                                        Toast.makeText(context, "تم تنظيف الذاكرة المؤقتة بنجاح (تم تحرير $freedMb ميجابايت) ✓", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.settings_cache_cleared_toast, freedMb),
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     } else {
-                                        Toast.makeText(context, "تعذر حذف بعض الملفات المؤقتة لأنها قيد الاستخدام حالياً ⚠️", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.settings_cache_clear_failed_toast),
+                                            Toast.LENGTH_LONG
+                                        ).show()
                                     }
                                 }
                             }
@@ -752,10 +903,13 @@ fun SettingsScreen(
         }
 
         // -------------------------------------------------------------
-        // SECTION 7: SERVER DIAGNOSTICS & CONNECTION (فحص الخادم)
+        // SECTION 7: SERVER DIAGNOSTICS & CONNECTION
         // -------------------------------------------------------------
         item {
-            SettingsSectionHeader(title = "🌐 فحص الاتصال بالخادم", subtitle = "التأكد من جاهزية السيرفر واستجابة الشبكة")
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_server_section_title),
+                subtitle = stringResource(R.string.settings_server_section_subtitle)
+            )
         }
 
         item {
@@ -767,12 +921,12 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("خادم Cloudflare Workers", fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                            Text(stringResource(R.string.settings_server_workers_title), fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
                             Text("tanweer.magd.workers.dev", fontSize = tanweerTextSize(11f), color = TextSecondary)
                         }
 
                         GlassButton(
-                            text = if (isPingingServer) "جاري الفحص..." else "فحص الاتصال 📡",
+                            text = stringResource(if (isPingingServer) R.string.settings_server_ping_checking else R.string.settings_server_ping_cta),
                             enabled = !isPingingServer,
                             onClick = {
                                 isPingingServer = true
@@ -788,12 +942,15 @@ fun SettingsScreen(
                                         val code = conn.responseCode
                                         val latency = System.currentTimeMillis() - start
                                         if (code == 200) {
-                                            "متصل بالسيرفر بنجاح ✅ (${latency}ms)"
+                                            context.getString(R.string.settings_server_ping_ok, latency)
                                         } else {
-                                            "استجاب السيرفر برمز: $code (${latency}ms)"
+                                            context.getString(R.string.settings_server_ping_code, code, latency)
                                         }
                                     } catch (e: Exception) {
-                                        "تعذر الوصول للسيرفر: ${e.localizedMessage ?: "انقطاع الشبكة"}"
+                                        context.getString(
+                                            R.string.settings_server_ping_error,
+                                            e.localizedMessage ?: context.getString(R.string.settings_server_network_down)
+                                        )
                                     }
                                     withContext(Dispatchers.Main) {
                                         serverPingStatus = statusText
@@ -868,8 +1025,8 @@ fun SettingsScreen(
         // -------------------------------------------------------------
         item {
             SettingsSectionHeader(
-                title = "📱 أجهزتي المسجلة",
-                subtitle = "إدارة الأجهزة المتصلة بحسابك (بحد أقصى ثلاثة أجهزة نشطة)"
+                title = stringResource(R.string.settings_devices_section_title),
+                subtitle = stringResource(R.string.settings_devices_section_subtitle)
             )
         }
 
@@ -886,13 +1043,13 @@ fun SettingsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "الأجهزة النشطة: $activeDevicesCount / $maxActiveDevices",
+                                text = stringResource(R.string.settings_devices_active_count, activeDevicesCount, maxActiveDevices),
                                 fontSize = tanweerTextSize(14f),
                                 fontWeight = FontWeight.Bold,
                                 color = if (activeDevicesCount >= maxActiveDevices) WarmAmber else CyanAccent
                             )
                             Text(
-                                text = "يمكنك إزالة جهاز قديم لإضافة جهاز جديد. إعادة الدخول من الجهاز نفسه لا تستهلك خانة إضافية.",
+                                text = stringResource(R.string.settings_devices_hint),
                                 fontSize = tanweerTextSize(10f),
                                 color = TextSecondary
                             )
@@ -901,7 +1058,11 @@ fun SettingsScreen(
                             onClick = { coroutineScope.launch { reloadRegisteredDevices() } },
                             enabled = !isLoadingDevices
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "تحديث الأجهزة", tint = CyanAccent)
+                            Icon(
+                                Icons.Default.Refresh,
+                                contentDescription = stringResource(R.string.settings_devices_refresh_cd),
+                                tint = CyanAccent
+                            )
                         }
                     }
 
@@ -917,21 +1078,21 @@ fun SettingsScreen(
                                 color = CyanAccent
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("جارٍ تحميل الأجهزة...", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                            Text(stringResource(R.string.settings_devices_loading), fontSize = tanweerTextSize(11f), color = TextSecondary)
                         }
                     } else if (deviceLoadError != null && registeredDevices.isEmpty()) {
                         Text(
-                            text = deviceLoadError ?: "تعذر تحميل الأجهزة",
+                            text = deviceLoadError ?: stringResource(R.string.settings_devices_load_failed),
                             fontSize = tanweerTextSize(11f),
                             color = RubyRed
                         )
                         GlassOutlinedButton(
-                            text = "إعادة المحاولة",
+                            text = stringResource(R.string.settings_devices_retry),
                             onClick = { coroutineScope.launch { reloadRegisteredDevices() } }
                         )
                     } else if (registeredDevices.isEmpty()) {
                         Text(
-                            text = "لا توجد أجهزة نشطة مسجلة لهذا الحساب.",
+                            text = stringResource(R.string.settings_devices_empty),
                             fontSize = tanweerTextSize(11f),
                             color = TextSecondary
                         )
@@ -961,17 +1122,24 @@ fun SettingsScreen(
                                         color = TextPrimary
                                     )
                                     Text(
-                                        text = if (device.appVersion.isBlank()) "إصدار التطبيق غير محدد" else "الإصدار ${device.appVersion}",
+                                        text = if (device.appVersion.isBlank()) {
+                                            stringResource(R.string.settings_devices_version_unknown)
+                                        } else {
+                                            stringResource(R.string.settings_devices_version_format, device.appVersion)
+                                        },
                                         fontSize = tanweerTextSize(10f),
                                         color = TextSecondary
                                     )
+                                    val lastSeenText = if (device.lastSeen > 0L) {
+                                        java.text.SimpleDateFormat(
+                                            "yyyy-MM-dd  HH:mm",
+                                            java.util.Locale.getDefault()
+                                        ).format(java.util.Date(device.lastSeen))
+                                    } else {
+                                        stringResource(R.string.settings_devices_unknown_date)
+                                    }
                                     Text(
-                                        text = "آخر تسجيل دخول: " + if (device.lastSeen > 0L) {
-                                            java.text.SimpleDateFormat(
-                                                "yyyy-MM-dd  HH:mm",
-                                                java.util.Locale.getDefault()
-                                            ).format(java.util.Date(device.lastSeen))
-                                        } else "غير معروف",
+                                        text = stringResource(R.string.settings_devices_last_seen, lastSeenText),
                                         fontSize = tanweerTextSize(9f),
                                         color = TextMuted
                                     )
@@ -979,7 +1147,7 @@ fun SettingsScreen(
 
                                 if (device.isCurrent) {
                                     GlassPill(
-                                        text = "هذا الجهاز",
+                                        text = stringResource(R.string.settings_devices_current_badge),
                                         color = CyanAccent,
                                         bgColor = CyanAccent.copy(alpha = 0.14f)
                                     )
@@ -988,7 +1156,12 @@ fun SettingsScreen(
                                         onClick = { deviceToRemove = device },
                                         enabled = !isRemovingDevice
                                     ) {
-                                        Text("إزالة", color = RubyRed, fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold)
+                                        Text(
+                                            stringResource(R.string.settings_devices_remove),
+                                            color = RubyRed,
+                                            fontSize = tanweerTextSize(11f),
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                 }
                             }
@@ -1002,7 +1175,10 @@ fun SettingsScreen(
         // SECTION 9: APP VERSION & UPDATE CHECK
         // -------------------------------------------------------------
         item {
-            SettingsSectionHeader(title = "🚀 التحديثات والإصدار", subtitle = "التحقق من حالة النسخة وسجل التحسينات")
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_version_section_title),
+                subtitle = stringResource(R.string.settings_version_section_subtitle)
+            )
         }
 
         item {
@@ -1018,11 +1194,24 @@ fun SettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("🚀", fontSize = tanweerTextSize(22f))
                         Column {
-                            Text("فحص التحديثات والإصدار (${BuildConfig.VERSION_NAME})", fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                            Text("التحقق من توافق النسخة مع الخادم وما الجديد", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                            Text(
+                                stringResource(R.string.settings_version_title, BuildConfig.VERSION_NAME),
+                                fontSize = tanweerTextSize(13f),
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                stringResource(R.string.settings_version_subtitle),
+                                fontSize = tanweerTextSize(11f),
+                                color = TextSecondary
+                            )
                         }
                     }
-                    GlassPill(text = "محدث ✓", color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.15f))
+                    GlassPill(
+                        text = stringResource(R.string.settings_version_badge),
+                        color = EmeraldGreen,
+                        bgColor = EmeraldGreen.copy(alpha = 0.15f)
+                    )
                 }
             }
         }
@@ -1059,11 +1248,11 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { if (!isRemovingDevice) deviceToRemove = null },
             title = {
-                Text("إزالة الجهاز؟", color = RubyRed, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.settings_devices_remove_dialog_title), color = RubyRed, fontWeight = FontWeight.Bold)
             },
             text = {
                 Text(
-                    "سيتم إنهاء جلسات هذا الجهاز وإزالته من حسابك. يمكنك تسجيل الدخول منه مجدداً بعد توفر خانة نشطة.",
+                    stringResource(R.string.settings_devices_remove_dialog_body),
                     color = TextPrimary,
                     fontSize = tanweerTextSize(13f)
                 )
@@ -1077,12 +1266,12 @@ fun SettingsScreen(
                             val result = viewModel.repository.revokeRegisteredDevice(selectedDevice.deviceId)
                             result.onSuccess {
                                 deviceToRemove = null
-                                Toast.makeText(context, "تمت إزالة الجهاز بنجاح ✓", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.settings_devices_removed_toast), Toast.LENGTH_SHORT).show()
                                 reloadRegisteredDevices()
                             }.onFailure { error ->
                                 Toast.makeText(
                                     context,
-                                    error.message ?: "تعذر إزالة الجهاز",
+                                    error.message ?: context.getString(R.string.settings_devices_remove_failed),
                                     Toast.LENGTH_LONG
                                 ).show()
                             }
@@ -1090,7 +1279,10 @@ fun SettingsScreen(
                         }
                     }
                 ) {
-                    Text(if (isRemovingDevice) "جارٍ الإزالة..." else "إزالة الجهاز", color = RubyRed)
+                    Text(
+                        stringResource(if (isRemovingDevice) R.string.settings_devices_removing else R.string.settings_devices_remove_confirm),
+                        color = RubyRed
+                    )
                 }
             },
             dismissButton = {
@@ -1098,7 +1290,7 @@ fun SettingsScreen(
                     enabled = !isRemovingDevice,
                     onClick = { deviceToRemove = null }
                 ) {
-                    Text("إلغاء", color = TextSecondary)
+                    Text(stringResource(R.string.settings_devices_cancel), color = TextSecondary)
                 }
             },
             containerColor = MidnightSurface
@@ -1111,7 +1303,7 @@ fun SettingsScreen(
             onDismissRequest = { syncReportDialog = null },
             title = {
                 Text(
-                    text = if (report.isAllSucceeded) "تقرير المزامنة الشاملة ✅" else "نتيجة المزامنة الشاملة ⚠️",
+                    text = stringResource(if (report.isAllSucceeded) R.string.settings_sync_report_ok_title else R.string.settings_sync_report_warn_title),
                     fontSize = tanweerTextSize(17f),
                     color = if (report.isAllSucceeded) EmeraldGreen else WarmAmber,
                     fontWeight = FontWeight.Bold
@@ -1127,7 +1319,7 @@ fun SettingsScreen(
                     HorizontalDivider(color = GlassBorderSubtle)
                     if (report.succeededSections.isNotEmpty()) {
                         Text(
-                            text = "الأقسام المكتملة بنجاح (${report.succeededSections.size}):",
+                            text = stringResource(R.string.settings_sync_report_succeeded, report.succeededSections.size),
                             fontSize = tanweerTextSize(12f),
                             fontWeight = FontWeight.Bold,
                             color = EmeraldGreen
@@ -1140,7 +1332,7 @@ fun SettingsScreen(
                     }
                     if (report.failedSections.isNotEmpty()) {
                         Text(
-                            text = "الأقسام المتعذرة (${report.failedSections.size}):",
+                            text = stringResource(R.string.settings_sync_report_failed, report.failedSections.size),
                             fontSize = tanweerTextSize(12f),
                             fontWeight = FontWeight.Bold,
                             color = RubyRed
@@ -1155,7 +1347,7 @@ fun SettingsScreen(
                     }
                     if (report.offlineSections.isNotEmpty()) {
                         Text(
-                            text = "أقسام تعمل بالوضع المحلي المؤقت (${report.offlineSections.size}):",
+                            text = stringResource(R.string.settings_sync_report_offline, report.offlineSections.size),
                             fontSize = tanweerTextSize(12f),
                             fontWeight = FontWeight.Bold,
                             color = WarmAmber
@@ -1168,21 +1360,21 @@ fun SettingsScreen(
                     }
                     if (report.processedOutboxCount > 0) {
                         Text(
-                            text = "تم رفع ومعالجة ${report.processedOutboxCount} عمليات كانت معلقة في الطابور بنجاح ✓",
+                            text = stringResource(R.string.settings_sync_report_outbox_ok, report.processedOutboxCount),
                             fontSize = tanweerTextSize(11f),
                             color = EmeraldGreen
                         )
                     }
                     if (report.outboxError != null) {
                         Text(
-                            text = "تعذر رفع بعض عمليات الطابور: ${report.outboxError}",
+                            text = stringResource(R.string.settings_sync_report_outbox_err, report.outboxError),
                             fontSize = tanweerTextSize(11f),
                             color = RubyRed
                         )
                     }
                     if (report.pendingOutboxCount > 0) {
                         Text(
-                            text = "عمليات محفوظة في جهازك بانتظار الرفع: ${report.pendingOutboxCount}",
+                            text = stringResource(R.string.settings_sync_report_outbox_pending, report.pendingOutboxCount),
                             fontSize = tanweerTextSize(11f),
                             color = WarmAmber
                         )
@@ -1191,7 +1383,7 @@ fun SettingsScreen(
             },
             confirmButton = {
                 GlassButton(
-                    text = "حسناً",
+                    text = stringResource(R.string.settings_sync_report_ok_cta),
                     onClick = { syncReportDialog = null }
                 )
             },

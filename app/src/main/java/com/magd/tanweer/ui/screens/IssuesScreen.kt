@@ -118,19 +118,23 @@ fun IssuesScreen(
                 ) {
                     Column {
                         Text(
-                            text = "❓ الاستفسارات الدراسية",
+                            text = stringResource(R.string.issue_screen_title),
                             fontSize = tanweerTextSize(20f),
                             fontWeight = FontWeight.Black,
                             color = CyanAccent
                         )
                         Text(
-                            text = if (hasIssuesSnapshot) "${issues.size} استفسار • نقاشات وحلول المنهج" else "جارٍ التحقق من الاستفسارات...",
+                            text = if (hasIssuesSnapshot) {
+                                stringResource(R.string.issue_screen_subtitle_count, issues.size)
+                            } else {
+                                stringResource(R.string.issue_screen_subtitle_checking)
+                            },
                             fontSize = tanweerTextSize(12f),
                             color = TextSecondary
                         )
                     }
                     GlassButton(
-                        text = "طرح استفسار",
+                        text = stringResource(R.string.issue_screen_ask_btn),
                         icon = Icons.Default.Add,
                         onClick = { isAddModalOpen = true },
                         modifier = Modifier.height(40.dp)
@@ -196,16 +200,25 @@ fun IssuesScreen(
                 item {
                     if (hasIssuesSnapshot) {
                         EmptyStateGlass(
-                            title = if (issues.isEmpty()) "لا توجد استفسارات هنا" else "لا توجد استفسارات تطابق هذا التصنيف",
-                            subtitle = "اطرح سؤالك أو غيّر التصنيف لعرض نقاشات أخرى.",
+                            title = stringResource(
+                                if (issues.isEmpty()) R.string.issue_screen_empty_title
+                                else R.string.issue_screen_filter_empty_title
+                            ),
+                            subtitle = stringResource(R.string.issue_screen_empty_subtitle),
                             icon = "❓",
-                            actionButtonText = if (issues.isEmpty()) "طرح استفسار جديد" else "عرض الكل",
+                            actionButtonText = stringResource(
+                                if (issues.isEmpty()) R.string.issue_screen_empty_cta
+                                else R.string.issue_screen_show_all_cta
+                            ),
                             onActionClick = {
                                 if (issues.isEmpty()) isAddModalOpen = true else selectedFilter = IssueFilter.ALL
                             }
                         )
                     } else {
-                        PendingSyncEmptyState(dataLabel = "الاستفسارات", syncState = scopedIssuesSyncState)
+                        PendingSyncEmptyState(
+                            dataLabel = stringResource(R.string.issue_screen_pending_label),
+                            syncState = scopedIssuesSyncState
+                        )
                     }
                 }
             } else {
@@ -231,10 +244,10 @@ fun IssuesScreen(
                     ) { res ->
                         if (res.isSuccess) {
                             val outcome = res.getOrNull()
-                            val msg = outcome?.message ?: "تم تسجيل الاستفسار بنجاح ❓"
+                            val msg = outcome?.message ?: context.getString(R.string.issue_add_success_toast)
                             Toast.makeText(context, msg, if (outcome?.isSynced == true) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
                         } else {
-                            Toast.makeText(context, res.exceptionOrNull()?.message ?: "فشل طرح الاستفسار", Toast.LENGTH_LONG).show()
+                            Toast.makeText(context, res.exceptionOrNull()?.message ?: context.getString(R.string.issue_add_failed_toast), Toast.LENGTH_LONG).show()
                         }
                     }
                     isAddModalOpen = false
@@ -303,7 +316,7 @@ fun IssueListItemCard(
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        text = "${issue.commentsCount} إجابة",
+                        text = stringResource(R.string.issue_card_answers_count, issue.commentsCount),
                         fontSize = tanweerTextSize(11f),
                         fontWeight = FontWeight.Bold,
                         color = if (issue.commentsCount > 0) CyanAccent else TextMuted
@@ -364,7 +377,7 @@ fun IssueListItemCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "عرض الإجابات والمناقشة",
+                        text = stringResource(R.string.issue_card_view_answers),
                         fontSize = tanweerTextSize(12f),
                         fontWeight = FontWeight.Bold,
                         color = CyanAccent
@@ -472,12 +485,12 @@ fun IssueDetailView(
                     IconButton(onClick = onBack) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "العودة",
+                            contentDescription = stringResource(R.string.issue_detail_back_cd),
                             tint = CyanAccent
                         )
                     }
                     Text(
-                        text = "تفاصيل الاستفسار",
+                        text = stringResource(R.string.issue_detail_title),
                         fontSize = tanweerTextSize(18f),
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
@@ -574,7 +587,7 @@ fun IssueDetailView(
                                         color = TextMuted
                                     )
                                     Text(
-                                        text = "${comments.size} إجابات مسجلة",
+                                        text = stringResource(R.string.issue_registered_answers_count, comments.size),
                                         fontSize = tanweerTextSize(11f),
                                         fontWeight = FontWeight.Bold,
                                         color = CyanAccent
@@ -596,7 +609,7 @@ fun IssueDetailView(
                             ) {
                                 Icon(Icons.Default.Star, contentDescription = null, tint = WarmAmber, modifier = Modifier.size(18.dp))
                                 Text(
-                                    text = "الإجابة النموذجية المعتمدة 🏆",
+                                    text = stringResource(R.string.issue_best_answer_heading),
                                     fontSize = tanweerTextSize(14f),
                                     fontWeight = FontWeight.Black,
                                     color = WarmAmber
@@ -621,7 +634,7 @@ fun IssueDetailView(
                                             color = WarmAmber
                                         )
                                         GlassPill(
-                                            text = "الحل المعتمد ✓",
+                                            text = stringResource(R.string.issue_best_answer_badge),
                                             color = EmeraldGreen,
                                             bgColor = EmeraldGreen.copy(alpha = 0.15f)
                                         )
@@ -660,7 +673,11 @@ fun IssueDetailView(
                 // Other Answers
                 item {
                     Text(
-                        text = if (bestComment != null) "بقية الإجابات والمناقشات (${otherComments.size}):" else "الإجابات والمناقشات (${comments.size}):",
+                        text = if (bestComment != null) {
+                            stringResource(R.string.issue_detail_other_answers, otherComments.size)
+                        } else {
+                            stringResource(R.string.issue_detail_all_answers, comments.size)
+                        },
                         fontSize = tanweerTextSize(13f),
                         fontWeight = FontWeight.Bold,
                         color = TextSecondary,
@@ -731,10 +748,10 @@ fun IssueDetailView(
                                             onClick = {
                                                 viewModel.markBestAnswer(issueId, comment.id) { res ->
                                                     if (res.isFailure) {
-                                                        val err = res.exceptionOrNull()?.message ?: "تعذر اعتماد أفضل إجابة"
+                                                        val err = res.exceptionOrNull()?.message ?: context.getString(R.string.issue_best_approve_err)
                                                         Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
                                                     } else {
-                                                        Toast.makeText(context, "تم اعتماد أفضل إجابة بنجاح ⭐", Toast.LENGTH_SHORT).show()
+                                                        Toast.makeText(context, context.getString(R.string.issue_best_approve_ok), Toast.LENGTH_SHORT).show()
                                                     }
                                                 }
                                             },
@@ -746,7 +763,7 @@ fun IssueDetailView(
                                         ) {
                                             Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(12.dp))
                                             Spacer(modifier = Modifier.width(4.dp))
-                                            Text("اعتماد كحل ⭐", fontSize = tanweerTextSize(10f), fontWeight = FontWeight.Bold)
+                                            Text(stringResource(R.string.issue_best_approve_btn), fontSize = tanweerTextSize(10f), fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
@@ -776,13 +793,16 @@ fun IssueDetailView(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = if (comment.syncStatus == "FAILED") "⚠️ لم يتم الإرسال للسيرفر (محلي)" else "🔄 جاري الإرسال...",
+                                            text = stringResource(
+                                                if (comment.syncStatus == "FAILED") R.string.issue_comment_sync_failed
+                                                else R.string.issue_comment_sync_sending
+                                            ),
                                             fontSize = tanweerTextSize(10f),
                                             color = if (comment.syncStatus == "FAILED") Color(0xFFFF8A80) else CyanAccent
                                         )
                                         if (comment.syncStatus == "FAILED") {
                                             Text(
-                                                text = "إعادة المحاولة 🔁",
+                                                text = stringResource(R.string.issue_comment_retry),
                                                 fontSize = tanweerTextSize(10f),
                                                 fontWeight = FontWeight.Bold,
                                                 color = CyanAccent,
@@ -811,7 +831,7 @@ fun IssueDetailView(
                     value = replyText,
                     onValueChange = { replyText = it },
                     label = "",
-                    placeholder = "اكتب إجابتك أو شرحك للحل النموذجي...",
+                    placeholder = stringResource(R.string.issue_reply_placeholder),
                     modifier = Modifier.weight(1f)
                 )
 
@@ -823,11 +843,11 @@ fun IssueDetailView(
                                 if (res.isSuccess) {
                                     replyText = ""
                                     val commentResult = res.getOrNull()
-                                    val msg = commentResult?.message ?: "تم تسجيل تعليقك بنجاح ✨"
+                                    val msg = commentResult?.message ?: context.getString(R.string.issue_reply_success_toast)
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 } else {
-                                    val err = res.exceptionOrNull()?.message ?: "فشل إرسال التعليق"
-                                    Toast.makeText(context, "❌ تعذر إرسال التعليق: $err", Toast.LENGTH_LONG).show()
+                                    val err = res.exceptionOrNull()?.message ?: context.getString(R.string.issue_reply_failed_default)
+                                    Toast.makeText(context, context.getString(R.string.issue_reply_failed_toast, err), Toast.LENGTH_LONG).show()
                                 }
                             }
                         }
@@ -837,7 +857,7 @@ fun IssueDetailView(
                         .clip(CircleShape)
                         .background(CyanAccent)
                 ) {
-                    Icon(Icons.Default.Send, contentDescription = "إرسال الإجابة", tint = TextOnAccent)
+                    Icon(Icons.Default.Send, contentDescription = stringResource(R.string.issue_reply_send_cd), tint = TextOnAccent)
                 }
             }
         }
@@ -892,7 +912,7 @@ fun AddIssueDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "طرح استفسار دراسي ❓",
+                text = stringResource(R.string.issue_add_dialog_title),
                 color = CyanAccent,
                 fontWeight = FontWeight.Bold,
                 fontSize = tanweerTextSize(18f)
@@ -905,7 +925,7 @@ fun AddIssueDialog(
                     .padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("المادة المرتبطة (اختياري):", fontSize = tanweerTextSize(12f), color = TextSecondary)
+                Text(stringResource(R.string.issue_add_subject_label), fontSize = tanweerTextSize(12f), color = TextSecondary)
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -934,21 +954,21 @@ fun AddIssueDialog(
                 GlassTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = "عنوان السؤال أو الاستفسار *",
-                    placeholder = "مثال: ما الفرق بين الحركة الدائرية والاهتزازية؟"
+                    label = stringResource(R.string.issue_add_title_label),
+                    placeholder = stringResource(R.string.issue_add_title_placeholder)
                 )
 
                 GlassTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = "تفاصيل وتوضيح السؤال",
-                    placeholder = "اشرح بالتفصيل ما الذي لم تفهمه..."
+                    label = stringResource(R.string.issue_add_desc_label),
+                    placeholder = stringResource(R.string.issue_add_desc_placeholder)
                 )
             }
         },
         confirmButton = {
             GlassButton(
-                text = "نشر الاستفسار",
+                text = stringResource(R.string.issue_add_submit_btn),
                 enabled = title.isNotBlank(),
                 onClick = {
                     if (title.isNotBlank()) {
@@ -958,7 +978,7 @@ fun AddIssueDialog(
             )
         },
         dismissButton = {
-            GlassOutlinedButton(text = "إلغاء", onClick = onDismiss)
+            GlassOutlinedButton(text = stringResource(R.string.common_cancel), onClick = onDismiss)
         },
         containerColor = MidnightSurface,
         shape = RoundedCornerShape(20.dp)

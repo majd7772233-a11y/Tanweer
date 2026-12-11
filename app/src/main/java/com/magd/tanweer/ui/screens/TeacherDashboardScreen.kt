@@ -20,11 +20,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.ExamItem
 import com.magd.tanweer.data.model.HomeworkItem
 import com.magd.tanweer.ui.NavigationTab
@@ -90,20 +92,20 @@ fun TeacherDashboardScreen(
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = dashboardData?.teacher?.fullName ?: currentUser?.fullName ?: "الأستاذ المعتمد",
+                                        text = dashboardData?.teacher?.fullName ?: currentUser?.fullName ?: stringResource(R.string.teacher_default_name),
                                         fontSize = tanweerTextSize(17f),
                                         fontWeight = FontWeight.Bold,
                                         color = TextPrimary
                                     )
                                     GlassPill(
-                                        text = "أستاذ معتمد ✅",
+                                        text = stringResource(R.string.teacher_verified_badge),
                                         color = EmeraldGreen,
                                         bgColor = EmeraldGreen.copy(alpha = 0.15f)
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "مركز التعليم وإدارة المحتوى الأكاديمي الرسمي",
+                                    text = stringResource(R.string.teacher_subtitle),
                                     fontSize = tanweerTextSize(12f),
                                     color = TextSecondary
                                 )
@@ -121,7 +123,7 @@ fun TeacherDashboardScreen(
                             if (isLoading) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = CyanAccent)
                             } else {
-                                Icon(Icons.Default.Refresh, contentDescription = "تحديث بيانات مركز المعلم", tint = CyanAccent, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.teacher_refresh_cd), tint = CyanAccent, modifier = Modifier.size(20.dp))
                             }
                         }
                     }
@@ -136,21 +138,21 @@ fun TeacherDashboardScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             TeacherStatCard(
-                                title = "واجبات رسمية",
+                                title = stringResource(R.string.teacher_stat_homeworks),
                                 count = formatVerifiedCount(stats?.officialHomeworksCount, stats != null),
                                 icon = "📝",
                                 color = CyanAccent,
                                 modifier = Modifier.weight(1f)
                             )
                             TeacherStatCard(
-                                title = "اختبارات رسمية",
+                                title = stringResource(R.string.teacher_stat_exams),
                                 count = formatVerifiedCount(stats?.officialExamsCount, stats != null),
                                 icon = "📑",
                                 color = WarmAmber,
                                 modifier = Modifier.weight(1f)
                             )
                             TeacherStatCard(
-                                title = "إجابات معتمدة",
+                                title = stringResource(R.string.teacher_stat_answers),
                                 count = formatVerifiedCount(stats?.teacherAnswersCount, stats != null),
                                 icon = "⭐",
                                 color = EmeraldGreen,
@@ -165,7 +167,7 @@ fun TeacherDashboardScreen(
         if (dashboardData == null && isLoading) {
             item {
                 GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
-                    Text("جارٍ تحميل بيانات مركز المعلم...", color = TextSecondary, modifier = Modifier.padding(12.dp))
+                    Text(stringResource(R.string.teacher_loading), color = TextSecondary, modifier = Modifier.padding(12.dp))
                 }
             }
         }
@@ -173,9 +175,9 @@ fun TeacherDashboardScreen(
             item {
                 GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = WarmAmber.copy(alpha = 0.55f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("تعذر تحديث بيانات مركز المعلم", color = WarmAmber, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.teacher_load_error), color = WarmAmber, fontWeight = FontWeight.Bold)
                         Text(dashboardError ?: "", color = TextSecondary, fontSize = tanweerTextSize(11f))
-                        GlassButton(text = "إعادة المحاولة", color = CyanAccent, textColor = TextOnAccent, onClick = { viewModel.loadTeacherDashboard() })
+                        GlassButton(text = stringResource(R.string.common_retry), color = CyanAccent, textColor = TextOnAccent, onClick = { viewModel.loadTeacherDashboard() })
                     }
                 }
             }
@@ -194,14 +196,14 @@ fun TeacherDashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     GlassButton(
-                        text = "إضافة واجب رسمي 📝",
+                        text = stringResource(R.string.teacher_add_hw_btn),
                         color = CyanAccent,
                         textColor = TextOnAccent,
                         onClick = { viewModel.openHomeworkComposer() },
                         modifier = Modifier.weight(1f)
                     )
                     GlassButton(
-                        text = "إضافة اختبار رسمي 📑",
+                        text = stringResource(R.string.teacher_add_exam_btn),
                         color = WarmAmber,
                         textColor = TextOnAccent,
                         onClick = { showCreateOfficialExamSheet = true },
@@ -209,7 +211,7 @@ fun TeacherDashboardScreen(
                     )
                 }
                 GlassOutlinedButton(
-                    text = "التقارير والتحليلات وإدارة التسليمات 📊",
+                    text = stringResource(R.string.teacher_reports_btn),
                     borderColor = EmeraldGreen,
                     textColor = EmeraldGreen,
                     onClick = { viewModel.openTeacherReports() },
@@ -228,7 +230,11 @@ fun TeacherDashboardScreen(
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                listOf("نظرة عامة 📊", "الواجبات الرسمية 📝", "الاختبارات الرسمية 📑").forEachIndexed { index, title ->
+                listOf(
+                    stringResource(R.string.teacher_tab_overview),
+                    stringResource(R.string.teacher_tab_homeworks),
+                    stringResource(R.string.teacher_tab_exams)
+                ).forEachIndexed { index, title ->
                     val isSelected = selectedTab == index
                     Box(
                         modifier = Modifier
@@ -262,30 +268,30 @@ fun TeacherDashboardScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                text = "💡 سلطات وصلاحيات الأستاذ في المنظومة:",
+                                text = stringResource(R.string.teacher_guidelines_header),
                                 fontSize = tanweerTextSize(14f),
                                 fontWeight = FontWeight.Bold,
                                 color = WarmAmber
                             )
                             TeacherGuidelineItem(
                                 icon = "📌",
-                                title = "الواجبات والاختبارات الرسمية",
-                                desc = "أي واجب أو اختبار تنشئه يحمل تلقائياً وسام (معتمد من الأستاذ) وتكون له الأولوية في جداول الطلاب وتنبيهاتهم."
+                                title = stringResource(R.string.teacher_guide_1_title),
+                                desc = stringResource(R.string.teacher_guide_1_desc)
                             )
                             TeacherGuidelineItem(
                                 icon = "💬",
-                                title = "إجابات الأسئلة المعتمدة",
-                                desc = "إجابتك على أي استفسار في قسم الاستفسارات تُعتمد فورياً كـ (Teacher Answer) وتُثبت في أعلى النقاش."
+                                title = stringResource(R.string.teacher_guide_2_title),
+                                desc = stringResource(R.string.teacher_guide_2_desc)
                             )
                             TeacherGuidelineItem(
                                 icon = "📅",
-                                title = "إدارة وتعديل الجدول المدرسي",
-                                desc = "يمكنك تعديل وتثبيت الجدول مباشرة دون الحاجة لفتح تصويت عام، أو اعتماد مقترحات الطلاب بضغطة زر."
+                                title = stringResource(R.string.teacher_guide_3_title),
+                                desc = stringResource(R.string.teacher_guide_3_desc)
                             )
                             TeacherGuidelineItem(
                                 icon = "✍️",
-                                title = "مراجعة وتصويب الدروس",
-                                desc = "لديك الصلاحية الكاملة لاعتماد وتصويب شروحات وتلاخيص الطلاب المرفوعة في المنظومة."
+                                title = stringResource(R.string.teacher_guide_4_title),
+                                desc = stringResource(R.string.teacher_guide_4_desc)
                             )
                         }
                     }
@@ -293,7 +299,7 @@ fun TeacherDashboardScreen(
 
                 item {
                     Text(
-                        text = "آخر الواجبات الرسمية المسجلة:",
+                        text = stringResource(R.string.teacher_recent_hw_header),
                         fontSize = tanweerTextSize(14f),
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
@@ -305,7 +311,7 @@ fun TeacherDashboardScreen(
                     item {
                         GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
                             Text(
-                                text = "لم تقم بإضافة واجبات بعد، اضغط على زر إضافة واجب للبدء.",
+                                text = stringResource(R.string.teacher_empty_hw_overview),
                                 fontSize = tanweerTextSize(12f),
                                 color = TextMuted,
                                 textAlign = TextAlign.Center,
@@ -327,7 +333,7 @@ fun TeacherDashboardScreen(
                     item {
                         GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
                             Text(
-                                text = "لا توجد واجبات رسمية مضافة حالياً.",
+                                text = stringResource(R.string.teacher_empty_hw_tab),
                                 fontSize = tanweerTextSize(13f),
                                 color = TextMuted,
                                 textAlign = TextAlign.Center,
@@ -349,7 +355,7 @@ fun TeacherDashboardScreen(
                     item {
                         GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
                             Text(
-                                text = "لا توجد اختبارات رسمية مسجلة حالياً.",
+                                text = stringResource(R.string.teacher_empty_exam_tab),
                                 fontSize = tanweerTextSize(13f),
                                 color = TextMuted,
                                 textAlign = TextAlign.Center,
@@ -450,14 +456,14 @@ fun OfficialHomeworkCard(hw: HomeworkItem) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(hw.subjectIcon, fontSize = tanweerTextSize(18f))
                     Text(
-                        text = hw.subjectName.ifBlank { "واجب مدرسي" },
+                        text = hw.subjectName.ifBlank { stringResource(R.string.teacher_hw_subject_fallback) },
                         fontSize = tanweerTextSize(14f),
                         fontWeight = FontWeight.Bold,
                         color = CyanAccent
                     )
                 }
                 GlassPill(
-                    text = "واجب رسمي معتمد 🎓",
+                    text = stringResource(R.string.teacher_hw_official_badge),
                     color = EmeraldGreen,
                     bgColor = EmeraldGreen.copy(alpha = 0.15f)
                 )
@@ -484,13 +490,13 @@ fun OfficialHomeworkCard(hw: HomeworkItem) {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "📅 التسليم: ${hw.dueDate}",
+                    text = stringResource(R.string.teacher_hw_due, hw.dueDate),
                     fontSize = tanweerTextSize(10f),
                     color = WarmAmber
                 )
                 if (!hw.pageNumbers.isNullOrBlank()) {
                     Text(
-                        text = "📖 ص: ${hw.pageNumbers}",
+                        text = stringResource(R.string.teacher_hw_pages, hw.pageNumbers),
                         fontSize = tanweerTextSize(10f),
                         color = TextMuted
                     )
@@ -516,14 +522,14 @@ fun OfficialExamCard(exam: ExamItem) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(exam.subjectIcon, fontSize = tanweerTextSize(18f))
                     Text(
-                        text = exam.subjectName.ifBlank { "اختبار رسمي" },
+                        text = exam.subjectName.ifBlank { stringResource(R.string.teacher_exam_subject_fallback) },
                         fontSize = tanweerTextSize(14f),
                         fontWeight = FontWeight.Bold,
                         color = WarmAmber
                     )
                 }
                 GlassPill(
-                    text = "اختبار رسمي معتمد 🎓",
+                    text = stringResource(R.string.teacher_exam_official_badge),
                     color = EmeraldGreen,
                     bgColor = EmeraldGreen.copy(alpha = 0.15f)
                 )
@@ -538,7 +544,7 @@ fun OfficialExamCard(exam: ExamItem) {
 
             if (!exam.requiredChapters.isNullOrBlank()) {
                 Text(
-                    text = "📚 الفصول المطلوبة: ${localizedChapterListLabel(exam.requiredChapters)}",
+                    text = stringResource(R.string.teacher_exam_chapters, localizedChapterListLabel(exam.requiredChapters)),
                     fontSize = tanweerTextSize(11f),
                     color = TextSecondary,
                     lineHeight = tanweerLineHeight(15f)
@@ -546,7 +552,7 @@ fun OfficialExamCard(exam: ExamItem) {
             }
 
             Text(
-                text = "📅 الموعد: ${exam.examDate}",
+                text = stringResource(R.string.teacher_exam_date, exam.examDate),
                 fontSize = tanweerTextSize(10f),
                 color = CyanAccent
             )
@@ -579,10 +585,10 @@ fun CreateOfficialExamSheet(
     var isSubmitting by remember { mutableStateOf(false) }
 
     val examTypes = listOf(
-        Pair("MONTHLY", "اختبار شهري 📑"),
-        Pair("ORAL", "اختبار شفهي 🗣️"),
-        Pair("MIDTERM", "اختبار نصفي 🏛️"),
-        Pair("FINAL", "اختبار نهائي 🎓")
+        Pair("MONTHLY", stringResource(R.string.teacher_exam_type_monthly)),
+        Pair("ORAL", stringResource(R.string.teacher_exam_type_oral)),
+        Pair("MIDTERM", stringResource(R.string.teacher_exam_type_midterm)),
+        Pair("FINAL", stringResource(R.string.teacher_exam_type_final))
     )
 
     AlertDialog(
@@ -591,7 +597,7 @@ fun CreateOfficialExamSheet(
             Button(
                 onClick = {
                     if (title.isBlank()) {
-                        android.widget.Toast.makeText(context, "يرجى كتابة عنوان الاختبار الرسمي", android.widget.Toast.LENGTH_SHORT).show()
+                        android.widget.Toast.makeText(context, context.getString(R.string.teacher_exam_title_required), android.widget.Toast.LENGTH_SHORT).show()
                         return@Button
                     }
                     isSubmitting = true
@@ -606,10 +612,10 @@ fun CreateOfficialExamSheet(
                         onResult = { res ->
                             isSubmitting = false
                             if (res.isSuccess) {
-                                android.widget.Toast.makeText(context, "تم إدراج الاختبار الرسمي بنجاح 📑", android.widget.Toast.LENGTH_LONG).show()
+                                android.widget.Toast.makeText(context, context.getString(R.string.teacher_exam_created_toast), android.widget.Toast.LENGTH_LONG).show()
                                 onCreated()
                             } else {
-                                android.widget.Toast.makeText(context, res.exceptionOrNull()?.message ?: "تعذر حفظ الاختبار", android.widget.Toast.LENGTH_SHORT).show()
+                                android.widget.Toast.makeText(context, res.exceptionOrNull()?.message ?: context.getString(R.string.teacher_exam_save_error), android.widget.Toast.LENGTH_SHORT).show()
                             }
                         }
                     )
@@ -617,20 +623,20 @@ fun CreateOfficialExamSheet(
                 colors = ButtonDefaults.buttonColors(containerColor = WarmAmber),
                 enabled = !isSubmitting
             ) {
-                Text(if (isSubmitting) "جاري الإدراج..." else "إدراج كاختبار رسمي 📑", color = TextOnAccent, fontWeight = FontWeight.Bold)
+                Text(stringResource(if (isSubmitting) R.string.teacher_exam_inserting else R.string.teacher_exam_insert_btn), color = TextOnAccent, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !isSubmitting) {
-                Text("إلغاء", color = TextSecondary)
+                Text(stringResource(R.string.common_cancel), color = TextSecondary)
             }
         },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("📑", fontSize = tanweerTextSize(22f))
                 Column {
-                    Text("إدراج اختبار رسمي معتمد", fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                    Text("تثبيت الاختبار في جدول التقييمات للشعبة", fontSize = tanweerTextSize(11f), color = WarmAmber)
+                    Text(stringResource(R.string.teacher_exam_sheet_title), fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text(stringResource(R.string.teacher_exam_sheet_subtitle), fontSize = tanweerTextSize(11f), color = WarmAmber)
                 }
             }
         },
@@ -642,7 +648,7 @@ fun CreateOfficialExamSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Subject selector
-                Text("اختر المادة:", fontSize = tanweerTextSize(12f), color = TextMuted)
+                Text(stringResource(R.string.teacher_exam_choose_subject), fontSize = tanweerTextSize(12f), color = TextMuted)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -669,7 +675,7 @@ fun CreateOfficialExamSheet(
                 }
 
                 // Exam Type Selector
-                Text("نوع الاختبار:", fontSize = tanweerTextSize(12f), color = TextMuted)
+                Text(stringResource(R.string.teacher_exam_choose_type), fontSize = tanweerTextSize(12f), color = TextMuted)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -698,8 +704,8 @@ fun CreateOfficialExamSheet(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("عنوان الاختبار الرسمي") },
-                    placeholder = { Text("مثال: الاختبار الشهري الأول") },
+                    label = { Text(stringResource(R.string.teacher_exam_title_label)) },
+                    placeholder = { Text(stringResource(R.string.teacher_exam_title_placeholder)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -707,7 +713,7 @@ fun CreateOfficialExamSheet(
                 OutlinedTextField(
                     value = examDate,
                     onValueChange = { examDate = it },
-                    label = { Text("تاريخ الاختبار (YYYY-MM-DD)") },
+                    label = { Text(stringResource(R.string.teacher_exam_date_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -715,8 +721,8 @@ fun CreateOfficialExamSheet(
                 OutlinedTextField(
                     value = requiredChapters,
                     onValueChange = { requiredChapters = it },
-                    label = { Text("المنهج والفصول المطلوبة") },
-                    placeholder = { Text("مثال: الباب الأول كاملاً ص 1-35") },
+                    label = { Text(stringResource(R.string.teacher_exam_chapters_label)) },
+                    placeholder = { Text(stringResource(R.string.teacher_exam_chapters_placeholder)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -724,7 +730,7 @@ fun CreateOfficialExamSheet(
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("تعليمات وملاحظات للأستاذ") },
+                    label = { Text(stringResource(R.string.teacher_exam_notes_label)) },
                     minLines = 2,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth()

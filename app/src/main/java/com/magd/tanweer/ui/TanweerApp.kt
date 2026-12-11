@@ -177,7 +177,7 @@ fun TanweerApp(
                     )
                 }
                 Text(
-                    text = "تنوير",
+                    text = stringResource(R.string.shell_splash_name),
                     fontSize = tanweerTextSize(22f),
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
@@ -249,7 +249,11 @@ fun TanweerApp(
                             .size(56.dp)
                             .border(2.dp, CyanGlow, CircleShape)
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "إضافة وتوثيق", modifier = Modifier.size(28.dp))
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = stringResource(R.string.shell_fab_add_cd),
+                            modifier = Modifier.size(28.dp)
+                        )
                     }
                 }
             },
@@ -295,7 +299,7 @@ fun TanweerApp(
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                        contentDescription = "رجوع",
+                                        contentDescription = stringResource(R.string.shell_back_cd),
                                         tint = CyanAccent
                                     )
                                 }
@@ -303,28 +307,29 @@ fun TanweerApp(
                                 Text(
                                     text = when (subScreen) {
                                         SubScreen.PRIVATE_CHATS -> context.getString(R.string.private_chats_title)
-                                        SubScreen.GROUPS -> "المجموعات والشعب"
-                                        SubScreen.LIBRARY -> "مكتبة المناهج والكتب"
-                                        SubScreen.SCHEDULE -> "جدول الحصص المدرسي"
-                                        SubScreen.TIMELINE -> "رحلة المادة"
-                                        SubScreen.PROFILE -> "ملف الطالب والمساهمات"
+                                        SubScreen.GROUPS -> context.getString(R.string.shell_title_groups)
+                                        SubScreen.LIBRARY -> context.getString(R.string.shell_title_library)
+                                        SubScreen.SCHEDULE -> context.getString(R.string.shell_title_schedule)
+                                        SubScreen.TIMELINE -> context.getString(R.string.shell_title_timeline)
+                                        SubScreen.PROFILE -> context.getString(R.string.shell_title_profile)
                                         SubScreen.BUG_REPORT -> context.getString(R.string.bug_report_title)
                                         SubScreen.ATTENDANCE -> context.getString(R.string.attendance_title)
                                         SubScreen.NOTIFICATIONS -> context.getString(R.string.notifications_title)
-                                        SubScreen.SETTINGS -> "إعدادات التطبيق"
+                                        SubScreen.SETTINGS -> context.getString(R.string.shell_title_settings)
                                         SubScreen.ABOUT -> context.getString(R.string.about_title)
                                         SubScreen.PRIVACY -> context.getString(R.string.privacy_title)
-                                        SubScreen.WHAT_DID_I_MISS -> "ماذا فاتني؟"
-                                        SubScreen.SEARCH -> "البحث الشامل"
-                                        SubScreen.SUBJECT_KNOWLEDGE_BASE -> "مساحة المادة الموحدة"
-                                        SubScreen.ACADEMIC_HISTORY -> "الأرشيف الأكاديمي"
-                                        SubScreen.TEACHER_DASHBOARD -> "مركز التعليم للأستاذ 🎓"
-                                        SubScreen.MODERATOR_DASHBOARD -> "مركز إشراف الشعبة 🛡️"
-                                        SubScreen.ADMIN_DASHBOARD -> "إدارة المدرسة 👑"
-                                        SubScreen.COMMUNITY_DECISIONS -> "القرارات والتصويتات الجماعية 🗳️"
-                                        SubScreen.EVENTS -> "الفعاليات والأنشطة المدرسية 🎪"
-                                        SubScreen.VERSION_CHECK -> "فحص التحديثات والإصدار 🚀"
-                                        SubScreen.STORAGE_MANAGER -> "إدارة تخزين ومساحة الكتب 💾"
+                                        SubScreen.WHAT_DID_I_MISS -> context.getString(R.string.shell_title_what_did_i_miss)
+                                        SubScreen.SEARCH -> context.getString(R.string.shell_title_search)
+                                        SubScreen.SUBJECT_KNOWLEDGE_BASE -> context.getString(R.string.shell_title_knowledge_base)
+                                        SubScreen.ACADEMIC_HISTORY -> context.getString(R.string.shell_title_academic_history)
+                                        SubScreen.TEACHER_DASHBOARD -> context.getString(R.string.shell_title_teacher_dashboard)
+                                        SubScreen.MODERATOR_DASHBOARD -> context.getString(R.string.shell_title_moderator_dashboard)
+                                        SubScreen.ADMIN_DASHBOARD -> context.getString(R.string.shell_title_admin_dashboard)
+                                        SubScreen.COMMUNITY_DECISIONS -> context.getString(R.string.shell_title_community_decisions)
+                                        SubScreen.EVENTS -> context.getString(R.string.shell_title_events)
+                                        SubScreen.VERSION_CHECK -> context.getString(R.string.shell_title_version_check)
+                                        SubScreen.STORAGE_MANAGER -> context.getString(R.string.shell_title_storage_manager)
+                                        SubScreen.SIMULATIONS -> context.getString(R.string.shell_title_simulations)
                                         SubScreen.CONNECTION_HELP -> context.getString(R.string.conn_help_title)
                                         else -> ""
                                     },
@@ -419,7 +424,7 @@ fun TanweerApp(
                         onDismissRequest = { viewModel.dismissRecoveryDialog() },
                         title = {
                             Text(
-                                text = "🔑 رقمك السري ورمز الاسترداد (هام جداً)",
+                                text = stringResource(R.string.recovery_dialog_title),
                                 color = WarmAmber,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = tanweerTextSize(17f)
@@ -428,7 +433,7 @@ fun TanweerApp(
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
-                                    text = "احتفظ بهذا الرقم السري! يمكنك استخدامه لتسجيل الدخول مباشرة إلى حسابك من أي مكان، أو استعادة حسابك إذا نسيت كلمة المرور:",
+                                    text = stringResource(R.string.recovery_dialog_body),
                                     fontSize = tanweerTextSize(13f),
                                     color = TextSecondary
                                 )
@@ -451,7 +456,7 @@ fun TanweerApp(
                                 }
 
                                 GlassOutlinedButton(
-                                    text = "📋 نسخ الرقم السري إلى الحافظة",
+                                    text = stringResource(R.string.recovery_copy_cta),
                                     icon = Icons.Default.ContentCopy,
                                     borderColor = WarmAmber,
                                     textColor = WarmAmber,
@@ -459,7 +464,7 @@ fun TanweerApp(
                                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                         val clip = ClipData.newPlainText("Tanweer Secret Code", codeToCopy)
                                         clipboard.setPrimaryClip(clip)
-                                        Toast.makeText(context, "تم نسخ الرقم السري بنجاح 📋", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, context.getString(R.string.recovery_copied_toast), Toast.LENGTH_SHORT).show()
                                     },
                                     modifier = Modifier.fillMaxWidth().height(42.dp)
                                 )
@@ -467,7 +472,7 @@ fun TanweerApp(
                         },
                         confirmButton = {
                             GlassButton(
-                                text = "تم الحفظ بنجاح والبدء ✨",
+                                text = stringResource(R.string.recovery_done_cta),
                                 color = WarmAmber,
                                 textColor = TextOnAccent,
                                 onClick = { viewModel.dismissRecoveryDialog() }
@@ -492,30 +497,32 @@ fun GlassBottomNavigationBar(
 
     // Compute dynamic label & icon for the 6th tab (clean text and icon without emojis)
     val (moreLabel, moreIcon) = when (subScreen) {
-        SubScreen.LIBRARY -> "المكتبة" to Icons.Default.LocalLibrary
-        SubScreen.COMMUNITY_DECISIONS -> "القرارات" to Icons.Default.HowToVote
-        SubScreen.EVENTS -> "الفعاليات" to Icons.Default.Event
-        SubScreen.GROUPS -> "الشعب" to Icons.Default.Groups
-        SubScreen.SCHEDULE -> "الجدول" to Icons.Default.Schedule
-        SubScreen.TIMELINE -> "الرحلة" to Icons.Default.Timeline
-        SubScreen.WHAT_DID_I_MISS -> "ماذا فاتني" to Icons.Default.WorkHistory
-        SubScreen.SEARCH -> "البحث" to Icons.Default.Search
-        SubScreen.TEACHER_DASHBOARD -> "الأستاذ" to Icons.Default.School
-        SubScreen.MODERATOR_DASHBOARD -> "الإشراف" to Icons.Default.Shield
-        SubScreen.ADMIN_DASHBOARD -> "الإدارة" to Icons.Default.AdminPanelSettings
-        SubScreen.PROFILE -> "الملف الشخصي" to Icons.Default.Person
+        SubScreen.LIBRARY -> stringResource(R.string.nav_more_library) to Icons.Default.LocalLibrary
+        SubScreen.COMMUNITY_DECISIONS -> stringResource(R.string.nav_more_decisions) to Icons.Default.HowToVote
+        SubScreen.EVENTS -> stringResource(R.string.nav_more_events) to Icons.Default.Event
+        SubScreen.GROUPS -> stringResource(R.string.nav_more_groups) to Icons.Default.Groups
+        SubScreen.PRIVATE_CHATS -> stringResource(R.string.nav_more_private_chats) to Icons.Default.Chat
+        SubScreen.SCHEDULE -> stringResource(R.string.nav_more_schedule) to Icons.Default.Schedule
+        SubScreen.TIMELINE -> stringResource(R.string.nav_more_timeline) to Icons.Default.Timeline
+        SubScreen.WHAT_DID_I_MISS -> stringResource(R.string.nav_more_what_missed) to Icons.Default.WorkHistory
+        SubScreen.SEARCH -> stringResource(R.string.nav_more_search) to Icons.Default.Search
+        SubScreen.TEACHER_DASHBOARD -> stringResource(R.string.nav_more_teacher) to Icons.Default.School
+        SubScreen.MODERATOR_DASHBOARD -> stringResource(R.string.nav_more_moderator) to Icons.Default.Shield
+        SubScreen.ADMIN_DASHBOARD -> stringResource(R.string.nav_more_admin) to Icons.Default.AdminPanelSettings
+        SubScreen.PROFILE -> stringResource(R.string.nav_more_profile) to Icons.Default.Person
         SubScreen.BUG_REPORT -> stringResource(R.string.bug_report_nav_label) to Icons.Default.BugReport
-        SubScreen.NOTIFICATIONS -> "الإشعارات" to Icons.Default.Notifications
-        SubScreen.SETTINGS -> "الإعدادات" to Icons.Default.Settings
+        SubScreen.NOTIFICATIONS -> stringResource(R.string.nav_more_notifications) to Icons.Default.Notifications
+        SubScreen.SETTINGS -> stringResource(R.string.nav_more_settings) to Icons.Default.Settings
         SubScreen.ABOUT -> stringResource(R.string.about_title) to Icons.Default.Info
         SubScreen.PRIVACY -> stringResource(R.string.privacy_title) to Icons.Default.Policy
-        SubScreen.ACADEMIC_HISTORY -> "الأرشيف" to Icons.Default.Archive
-        SubScreen.SUBJECT_KNOWLEDGE_BASE -> "المادة" to Icons.Default.MenuBook
-        SubScreen.VERSION_CHECK -> "التحديثات" to Icons.Default.SystemUpdate
-        SubScreen.STORAGE_MANAGER -> "التخزين" to Icons.Default.SdCard
+        SubScreen.ACADEMIC_HISTORY -> stringResource(R.string.nav_more_archive) to Icons.Default.Archive
+        SubScreen.SUBJECT_KNOWLEDGE_BASE -> stringResource(R.string.nav_more_subject) to Icons.Default.MenuBook
+        SubScreen.VERSION_CHECK -> stringResource(R.string.nav_more_updates) to Icons.Default.SystemUpdate
+        SubScreen.STORAGE_MANAGER -> stringResource(R.string.nav_more_storage) to Icons.Default.SdCard
+        SubScreen.SIMULATIONS -> stringResource(R.string.nav_more_simulations) to Icons.Default.Science
         SubScreen.CONNECTION_HELP -> stringResource(R.string.conn_help_nav_label) to Icons.Default.NetworkCheck
-        SubScreen.EXTRA_SECTIONS_HUB, SubScreen.NONE, SubScreen.PDF_VIEWER -> "الأقسام" to Icons.Default.DashboardCustomize
-        else -> "الأقسام" to Icons.Default.DashboardCustomize
+        SubScreen.EXTRA_SECTIONS_HUB, SubScreen.NONE, SubScreen.PDF_VIEWER -> stringResource(R.string.nav_tab_sections) to Icons.Default.DashboardCustomize
+        else -> stringResource(R.string.nav_tab_sections) to Icons.Default.DashboardCustomize
     }
 
     NavigationBar(
@@ -528,11 +535,11 @@ fun GlassBottomNavigationBar(
             .border(BorderStroke(0.5.dp, GlassBorder))
     ) {
         val staticNavItems = listOf(
-            Triple(NavigationTab.TODAY, "اليوم", Icons.Default.Today),
-            Triple(NavigationTab.CALENDAR, "التقويم", Icons.Default.CalendarMonth),
-            Triple(NavigationTab.HOMEWORK, "الواجبات", Icons.Default.Assignment),
-            Triple(NavigationTab.EXAMS, "الاختبارات", Icons.Default.Science),
-            Triple(NavigationTab.ISSUES, "استفسارات", Icons.Default.HelpOutline)
+            Triple(NavigationTab.TODAY, stringResource(R.string.nav_tab_today), Icons.Default.Today),
+            Triple(NavigationTab.CALENDAR, stringResource(R.string.nav_tab_calendar), Icons.Default.CalendarMonth),
+            Triple(NavigationTab.HOMEWORK, stringResource(R.string.nav_tab_homework), Icons.Default.Assignment),
+            Triple(NavigationTab.EXAMS, stringResource(R.string.nav_tab_exams), Icons.Default.Science),
+            Triple(NavigationTab.ISSUES, stringResource(R.string.nav_tab_issues), Icons.Default.HelpOutline)
         )
 
         staticNavItems.forEach { (tab, label, icon) ->

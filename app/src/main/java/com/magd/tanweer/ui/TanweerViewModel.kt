@@ -7,8 +7,10 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.magd.tanweer.R
 import com.magd.tanweer.data.local.TanweerDatabase
 import com.magd.tanweer.data.model.*
+import com.magd.tanweer.util.AppLocaleManager
 import com.magd.tanweer.data.network.*
 import com.magd.tanweer.data.remote.ConnectionStatus
 import com.magd.tanweer.data.remote.NetworkModule
@@ -162,6 +164,11 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     private val _appTheme = MutableStateFlow(prefs.getString("app_theme", "DARK") ?: "DARK")
     val appTheme: StateFlow<String> = _appTheme.asStateFlow()
 
+    private val _appLanguage = MutableStateFlow(
+        com.magd.tanweer.util.AppLocaleManager.getLanguage(application)
+    )
+    val appLanguage: StateFlow<String> = _appLanguage.asStateFlow()
+
     private val _autoSyncEnabled = MutableStateFlow(prefs.getBoolean("auto_sync_enabled", true))
     val autoSyncEnabled: StateFlow<Boolean> = _autoSyncEnabled.asStateFlow()
 
@@ -310,6 +317,16 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     fun setAppTheme(theme: String) {
         _appTheme.value = theme
         prefs.edit().putString("app_theme", theme).apply()
+    }
+
+    fun setAppLanguage(languageCode: String): Boolean {
+        val previous = _appLanguage.value
+        val updated = com.magd.tanweer.util.AppLocaleManager.setLanguage(
+            getApplication<Application>(),
+            languageCode
+        )
+        _appLanguage.value = updated
+        return updated != previous
     }
 
     fun setAutoSyncEnabled(enabled: Boolean) {
@@ -479,9 +496,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val res = repository.submitCorrection(contentId, groupId, fieldName, originalValue, proposedValue, reason)
             if (res.isSuccess) {
-                onResult(true, "تم تقديم اقتراح التصحيح بنجاح! وهو قيد المراجعة 📩")
+                onResult(true, AppLocaleManager.str(R.string.vm_corr_submit_ok, "تم تقديم اقتراح التصحيح بنجاح! وهو قيد المراجعة 📩"))
             } else {
-                onResult(false, res.exceptionOrNull()?.localizedMessage ?: "تعذر إرسال التصحيح")
+                onResult(false, res.exceptionOrNull()?.localizedMessage ?: AppLocaleManager.str(R.string.vm_corr_submit_err, "تعذر إرسال التصحيح"))
             }
         }
     }
@@ -718,7 +735,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                         } catch (e: Exception) {
                             android.util.Log.e("TanweerViewModel", "Startup server reconciliation failed", e)
                             applyStartupSyncResult(
-                                SyncResult.Offline("تعذر الاتصال بالخادم؛ يتم عرض النسخة المحفوظة محليًا"),
+                                SyncResult.Offline(AppLocaleManager.str(R.string.vm_startup_offline, "تعذر الاتصال بالخادم؛ يتم عرض النسخة المحفوظة محليًا")),
                                 getActiveGroupId().ifBlank { user.defaultGroupId },
                                 user.gradeId
                             )
@@ -763,6 +780,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                         if (hasStalledState) {
                             syncCurrentDestinationOnEntry()
                         }
+                        flushPendingHomeworkSubmissions()
                     }
                 }
         }
@@ -1022,6 +1040,11 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         _moderatorDashboardError.value = null
         _adminDashboard.value = null
         _adminDashboardError.value = null
+        _adminTaMeta.value = null
+        _adminTeacherAssignments.value = emptyList()
+        _adminTaAuditReport.value = null
+        _adminTaError.value = null
+        _isAdminTaLoading.value = false
         attendanceStatusRequestGeneration++
         attendanceCheckInRequestGeneration++
         attendanceGroupsRequestGeneration++
@@ -1102,19 +1125,19 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                                 if (data.success) {
                                     _groupMembersState.value = data
                                     _groupMembersSnapshotGroupId.value = groupId
-                                } else _groupMembersError.value = "تعذر تحميل قائمة أعضاء المجموعة من الخادم."
+                                } else _groupMembersError.value = AppLocaleManager.str(R.string.vm_group_members_server_err, "تعذر تحميل قائمة أعضاء المجموعة من الخادم.")
                             }
                         }
                         .onFailure { error ->
                             if (membersRequestId == groupMembersRequestGeneration && getActiveGroupId() == groupId) {
-                                _groupMembersError.value = error.message ?: "تعذر تحميل أعضاء المجموعة."
+                                _groupMembersError.value = error.message ?: AppLocaleManager.str(R.string.vm_group_members_load_err, "تعذر تحميل أعضاء المجموعة.")
                             }
                         }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
                     if (membersRequestId == groupMembersRequestGeneration && getActiveGroupId() == groupId) {
-                        _groupMembersError.value = error.message ?: "تعذر تحميل أعضاء المجموعة."
+                        _groupMembersError.value = error.message ?: AppLocaleManager.str(R.string.vm_group_members_load_err, "تعذر تحميل أعضاء المجموعة.")
                     }
                 } finally {
                     if (membersRequestId == groupMembersRequestGeneration) _isGroupMembersLoading.value = false
@@ -1148,14 +1171,14 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                         }
                         .onFailure { error ->
                             if (correctionsRequestId == groupCorrectionsRequestGeneration && getActiveGroupId() == groupId) {
-                                _groupCorrectionsError.value = error.message ?: "تعذر تحميل طلبات التصويب"
+                                _groupCorrectionsError.value = error.message ?: AppLocaleManager.str(R.string.vm_group_corr_load_err, "تعذر تحميل طلبات التصويب")
                             }
                         }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
                     if (correctionsRequestId == groupCorrectionsRequestGeneration && getActiveGroupId() == groupId) {
-                        _groupCorrectionsError.value = error.message ?: "تعذر تحميل طلبات التصويب"
+                        _groupCorrectionsError.value = error.message ?: AppLocaleManager.str(R.string.vm_group_corr_load_err, "تعذر تحميل طلبات التصويب")
                     }
                 } finally {
                     if (correctionsRequestId == groupCorrectionsRequestGeneration) _isGroupCorrectionsLoading.value = false
@@ -1180,14 +1203,14 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                         }
                         .onFailure { error ->
                             if (decisionsRequestId == communityDecisionsRequestGeneration && getActiveGroupId() == groupId) {
-                                _communityDecisionsError.value = error.message ?: "تعذر تحميل القرارات الجماعية"
+                                _communityDecisionsError.value = error.message ?: AppLocaleManager.str(R.string.vm_decisions_load_err, "تعذر تحميل القرارات الجماعية")
                             }
                         }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
                     if (decisionsRequestId == communityDecisionsRequestGeneration && getActiveGroupId() == groupId) {
-                        _communityDecisionsError.value = error.message ?: "تعذر تحميل القرارات الجماعية"
+                        _communityDecisionsError.value = error.message ?: AppLocaleManager.str(R.string.vm_decisions_load_err, "تعذر تحميل القرارات الجماعية")
                     }
                 } finally {
                     if (decisionsRequestId == communityDecisionsRequestGeneration) _isCommunityDecisionsLoading.value = false
@@ -1413,16 +1436,30 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         groupsReturnDestination = null
         val currentScreen = _subScreen.value
         if (screen != currentScreen) {
-            if (SectionNavigationPolicy.isManagedDestination(screen)) {
-                SectionNavigationPolicy.createReturnDestination(
-                    openedScreen = screen,
-                    originSubScreen = currentScreen,
-                    currentTab = _currentTab.value,
-                    selectedGroupId = _selectedGroupId.value,
-                    knowledgeBaseSubjectId = _selectedKnowledgeBaseSubjectId.value
-                )?.let(sectionNavigationBackStack::add)
-            } else {
-                sectionNavigationBackStack.clear()
+            when {
+                SubScreenBackStackPolicy.shouldClearOnTarget(screen) -> {
+                    sectionNavigationBackStack.clear()
+                }
+                else -> {
+                    // Collapse direct two-step ping-pong cycles (e.g., About <-> Privacy) if user toggles back via card.
+                    val last = sectionNavigationBackStack.lastOrNull()
+                    if (last != null && last.openedScreen == currentScreen && last.originSubScreen == screen) {
+                        sectionNavigationBackStack.removeAt(sectionNavigationBackStack.lastIndex)
+                    } else {
+                        SubScreenBackStackPolicy.createReturnDestination(
+                            openedScreen = screen,
+                            originSubScreen = currentScreen,
+                            currentTab = _currentTab.value,
+                            selectedGroupId = _selectedGroupId.value,
+                            knowledgeBaseSubjectId = _selectedKnowledgeBaseSubjectId.value
+                        )?.let { entry ->
+                            sectionNavigationBackStack.add(entry)
+                            if (sectionNavigationBackStack.size > 24) {
+                                sectionNavigationBackStack.removeAt(0)
+                            }
+                        }
+                    }
+                }
             }
         }
         navigateToSubScreen(screen)
@@ -1436,7 +1473,6 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             gradeId = resolvedGradeId,
             subjectId = subjectId?.trim()?.takeIf { it.isNotEmpty() }
         )
-        _currentTab.value = NavigationTab.MORE
         setSubScreen(SubScreen.LIBRARY)
     }
 
@@ -1469,7 +1505,37 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         val previousScreen = _subScreen.value
-        val sectionReturnDestination = SectionNavigationPolicy.resolve(
+        if (previousScreen == SubScreen.CONNECTION_HELP) {
+            connectionRetryContext = null
+            _canRetryConnectionOperation.value = false
+            val returnDest = connectionHelpReturnDestination
+            connectionHelpReturnDestination = null
+            if (returnDest != null) {
+                _currentTab.value = returnDest.first
+                _subScreen.value = returnDest.second
+            } else {
+                _subScreen.value = SubScreen.SETTINGS
+            }
+            if (_subScreen.value != previousScreen) {
+                syncCurrentDestinationOnEntry()
+            }
+            return
+        }
+        if (previousScreen == SubScreen.GROUPS && groupsReturnDestination?.subScreen == SubScreen.MODERATOR_DASHBOARD) {
+            val returnDestination = GroupsNavigationPolicy.resolve(
+                origin = groupsReturnDestination,
+                fallbackTab = _currentTab.value
+            )
+            groupsReturnDestination = null
+            _currentTab.value = returnDestination.currentTab
+            _subScreen.value = returnDestination.subScreen
+            if (_subScreen.value != previousScreen) {
+                syncCurrentDestinationOnEntry()
+            }
+            return
+        }
+
+        val sectionReturnDestination = SubScreenBackStackPolicy.resolve(
             candidate = sectionNavigationBackStack.lastOrNull(),
             currentScreen = previousScreen
         )
@@ -1484,9 +1550,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             _selectedKnowledgeBaseSubjectId.value = sectionReturnDestination.knowledgeBaseSubjectId
             _subScreen.value = sectionReturnDestination.originSubScreen
         } else {
-            if (SectionNavigationPolicy.isManagedDestination(previousScreen) &&
-                sectionNavigationBackStack.isNotEmpty()
-            ) {
+            if (sectionNavigationBackStack.isNotEmpty()) {
                 // Discard stale or mismatched route entries instead of creating a loop.
                 sectionNavigationBackStack.clear()
             }
@@ -1540,16 +1604,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     _subScreen.value = SubScreen.SETTINGS
                 }
                 SubScreen.CONNECTION_HELP -> {
-                    connectionRetryContext = null
-                    _canRetryConnectionOperation.value = false
-                    val returnDest = connectionHelpReturnDestination
-                    connectionHelpReturnDestination = null
-                    if (returnDest != null) {
-                        _currentTab.value = returnDest.first
-                        _subScreen.value = returnDest.second
-                    } else {
-                        _subScreen.value = SubScreen.SETTINGS
-                    }
+                    _subScreen.value = SubScreen.SETTINGS
                 }
                 SubScreen.LIBRARY,
                 SubScreen.SCHEDULE,
@@ -1703,9 +1758,8 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     fun recordLessonProgress(
         contentId: String,
         groupId: String,
-        viewedPagesCount: Int,
-        totalPagesCount: Int,
-        markCompleted: Boolean = false
+        viewedPageIds: List<String> = emptyList(),
+        totalPagesCount: Int = 0
     ) {
         val studentId = currentUser.value?.id?.takeIf { it.isNotBlank() } ?: return
         viewModelScope.launch {
@@ -1713,10 +1767,34 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 contentId = contentId,
                 studentId = studentId,
                 groupId = groupId,
-                viewedPagesCount = viewedPagesCount,
-                totalPagesCount = totalPagesCount,
-                markCompleted = markCompleted
+                viewedPageIds = viewedPageIds,
+                totalPagesCount = totalPagesCount
             )
+        }
+    }
+
+    fun recordLessonPageView(
+        contentId: String,
+        pageId: String,
+        groupId: String,
+        totalPagesCountHint: Int = 0
+    ) {
+        val studentId = currentUser.value?.id?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            homeworkV2Repository.recordLessonPageView(
+                contentId = contentId,
+                pageId = pageId,
+                studentId = studentId,
+                groupId = groupId,
+                totalPagesCountHint = totalPagesCountHint
+            )
+        }
+    }
+
+    fun flushPendingHomeworkSubmissions() {
+        val studentId = currentUser.value?.id?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            homeworkV2Repository.flushPendingSubmissions(studentId)
         }
     }
 
@@ -1783,7 +1861,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
 
         val requestId = beginGroupSync(source, groupId)
         if (groupId.isBlank()) {
-            state.value = SyncState.Error("لا توجد شعبة نشطة لمزامنة $dataLabel", false)
+            state.value = SyncState.Error(AppLocaleManager.str(R.string.vm_no_active_group_sync, "لا توجد شعبة نشطة لمزامنة %1\$s", dataLabel), false)
             return
         }
 
@@ -1801,7 +1879,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 throw error
             } catch (error: Exception) {
                 if (isCurrentGroupSync(source, groupId, requestId)) {
-                    state.value = SyncState.Error(error.message ?: "تعذر مزامنة $dataLabel", false)
+                    state.value = SyncState.Error(error.message ?: AppLocaleManager.str(R.string.vm_sync_failed_label, "تعذر مزامنة %1\$s", dataLabel), false)
                 }
             }
         }
@@ -1817,7 +1895,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             groupId = groupId,
             state = _sectionContentsSyncState,
             isRefresh = isRefresh,
-            dataLabel = "الدروس"
+            dataLabel = AppLocaleManager.str(R.string.vm_label_lessons, "الدروس")
         ) { repository.syncContents(groupId) }
     }
 
@@ -1844,8 +1922,8 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         val homeRequestId = beginGroupSync(GroupSyncSource.HOME, groupId)
         val scheduleRequestId = beginGroupSync(GroupSyncSource.SCHEDULE, groupId)
         if (groupId.isBlank()) {
-            _homeSyncState.value = SyncState.Error("لا توجد شعبة نشطة لمزامنة بيانات اليوم", false)
-            _scheduleSyncState.value = SyncState.Error("لا توجد شعبة نشطة لمزامنة الجدول", false)
+            _homeSyncState.value = SyncState.Error(AppLocaleManager.str(R.string.vm_no_active_group_today, "لا توجد شعبة نشطة لمزامنة بيانات اليوم"), false)
+            _scheduleSyncState.value = SyncState.Error(AppLocaleManager.str(R.string.vm_no_active_group_schedule, "لا توجد شعبة نشطة لمزامنة الجدول"), false)
             return
         }
         _homeSyncState.value = SyncState.Loading
@@ -1882,10 +1960,10 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 throw error
             } catch (error: Exception) {
                 if (isCurrentGroupSync(GroupSyncSource.HOME, groupId, homeRequestId)) {
-                    _homeSyncState.value = SyncState.Error(error.message ?: "تعذر مزامنة بيانات اليوم", false)
+                    _homeSyncState.value = SyncState.Error(error.message ?: AppLocaleManager.str(R.string.vm_today_sync_failed, "تعذر مزامنة بيانات اليوم"), false)
                 }
                 if (isCurrentGroupSync(GroupSyncSource.SCHEDULE, groupId, scheduleRequestId)) {
-                    _scheduleSyncState.value = SyncState.Error(error.message ?: "تعذر مزامنة الجدول", false)
+                    _scheduleSyncState.value = SyncState.Error(error.message ?: AppLocaleManager.str(R.string.vm_schedule_sync_failed, "تعذر مزامنة الجدول"), false)
                 }
             }
         }
@@ -1897,7 +1975,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             groupId = groupId,
             state = _homeSyncState,
             isRefresh = isRefresh,
-            dataLabel = "بيانات اليوم"
+            dataLabel = AppLocaleManager.str(R.string.vm_label_today, "بيانات اليوم")
         ) { repository.syncDay(groupId, date) }
     }
 
@@ -1907,7 +1985,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             groupId = groupId,
             state = _scheduleSyncState,
             isRefresh = isRefresh,
-            dataLabel = "الجدول"
+            dataLabel = AppLocaleManager.str(R.string.vm_label_schedule, "الجدول")
         ) { repository.syncSchedule(groupId) }
     }
 
@@ -1917,7 +1995,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             groupId = groupId,
             state = _homeworkSyncState,
             isRefresh = isRefresh,
-            dataLabel = "الواجبات"
+            dataLabel = AppLocaleManager.str(R.string.vm_label_homeworks, "الواجبات")
         ) { repository.syncHomeworks(groupId) }
     }
 
@@ -1927,7 +2005,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             groupId = groupId,
             state = _examsSyncState,
             isRefresh = isRefresh,
-            dataLabel = "الاختبارات"
+            dataLabel = AppLocaleManager.str(R.string.vm_label_exams, "الاختبارات")
         ) { repository.syncExams(groupId) }
     }
 
@@ -1955,7 +2033,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             groupId = groupId,
             state = _calendarSyncState,
             isRefresh = isRefresh,
-            dataLabel = "التقويم"
+            dataLabel = AppLocaleManager.str(R.string.vm_label_calendar, "التقويم")
         ) { repository.syncCalendarMonth(groupId, requestedMonth) }
     }
 
@@ -2014,7 +2092,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             groupId = groupId,
             state = _issuesSyncState,
             isRefresh = isRefresh,
-            dataLabel = "الاستفسارات"
+            dataLabel = AppLocaleManager.str(R.string.vm_label_issues, "الاستفسارات")
         ) { repository.syncIssues(groupId) }
     }
 
@@ -2024,7 +2102,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             groupId = groupId,
             state = _eventsSyncState,
             isRefresh = isRefresh,
-            dataLabel = "الفعاليات"
+            dataLabel = AppLocaleManager.str(R.string.vm_label_events, "الفعاليات")
         ) { repository.syncEvents(groupId) }
     }
 
@@ -2051,11 +2129,11 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 when (val result = repository.syncBooks(targetGrade, forceRefresh = isRefresh)) {
                     is SyncResult.Success -> if (requestId == librarySyncRequestGeneration) {
                         _librarySyncState.value = SyncState.Success()
-                        onResult?.invoke(true, "تمت مزامنة الكتب الدراسية بنجاح ✨")
+                        onResult?.invoke(true, AppLocaleManager.str(R.string.vm_books_synced_ok, "تمت مزامنة الكتب الدراسية بنجاح ✨"))
                     }
                     is SyncResult.Offline -> if (requestId == librarySyncRequestGeneration) {
                         _librarySyncState.value = SyncState.OfflineCached()
-                        onResult?.invoke(true, "عرض الكتب المحفوظة أوفلاين")
+                        onResult?.invoke(true, AppLocaleManager.str(R.string.vm_books_offline, "عرض الكتب المحفوظة أوفلاين"))
                     }
                     is SyncResult.Error -> if (requestId == librarySyncRequestGeneration) {
                         _librarySyncState.value = SyncState.Error(result.message, result.isNetworkError)
@@ -2066,7 +2144,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 throw error
             } catch (error: Exception) {
                 if (requestId == librarySyncRequestGeneration) {
-                    val message = error.message ?: "تعذر مزامنة كتب هذا الصف"
+                    val message = error.message ?: AppLocaleManager.str(R.string.vm_books_sync_err, "تعذر مزامنة كتب هذا الصف")
                     _librarySyncState.value = SyncState.Error(message, false)
                     onResult?.invoke(false, message)
                 }
@@ -2111,7 +2189,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 senderId = senderId,
                 fromTimestamp = fromTimestamp,
                 toTimestamp = toTimestamp,
-                error = "اكتب حرفين على الأقل للبحث."
+                error = AppLocaleManager.str(R.string.repo_chat_search_min_chars, "اكتب حرفين على الأقل للبحث.")
             )
             return
         }
@@ -2153,7 +2231,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 if (requestId == groupChatSearchRequestGeneration && getActiveGroupId() == targetGroupId) {
                     _groupChatSearchState.value = _groupChatSearchState.value.copy(
                         isLoading = false,
-                        error = error.message ?: "تعذر البحث داخل محادثة المجموعة."
+                        error = error.message ?: AppLocaleManager.str(R.string.vm_chat_search_err, "تعذر البحث داخل محادثة المجموعة.")
                     )
                 }
             }
@@ -2196,7 +2274,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 if (requestId == groupChatSearchRequestGeneration && _groupChatSearchState.value.groupId == groupId) {
                     _groupChatSearchState.value = _groupChatSearchState.value.copy(
                         isLoadingMore = false,
-                        error = error.message ?: "تعذر تحميل بقية نتائج البحث."
+                        error = error.message ?: AppLocaleManager.str(R.string.vm_search_more_err, "تعذر تحميل بقية نتائج البحث.")
                     )
                 }
             }
@@ -2349,7 +2427,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     }
                 },
                 onFailure = { err ->
-                    _scheduleSyncState.value = SyncState.Error(err.message ?: "فشل حفظ الحصة في الخادم", false)
+                    _scheduleSyncState.value = SyncState.Error(err.message ?: AppLocaleManager.str(R.string.vm_slot_save_err, "فشل حفظ الحصة في الخادم"), false)
                 }
             )
             onResult?.invoke(res)
@@ -2382,7 +2460,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 },
                 onFailure = { err ->
                     triggerHaptic(com.magd.tanweer.util.TanweerHapticManager.HapticType.ERROR)
-                    _scheduleSyncState.value = SyncState.Error(err.message ?: "تعذر حذف الحصة من الخادم", false)
+                    _scheduleSyncState.value = SyncState.Error(err.message ?: AppLocaleManager.str(R.string.vm_slot_delete_err, "تعذر حذف الحصة من الخادم"), false)
                 }
             )
             onResult?.invoke(res)
@@ -2450,6 +2528,17 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     val adminDashboard: StateFlow<AdminDashboardResponse?> = _adminDashboard.asStateFlow()
     private val _adminDashboardError = MutableStateFlow<String?>(null)
     val adminDashboardError: StateFlow<String?> = _adminDashboardError.asStateFlow()
+
+    private val _adminTaMeta = MutableStateFlow<AdminTeacherAssignmentsMetaResponse?>(null)
+    val adminTaMeta: StateFlow<AdminTeacherAssignmentsMetaResponse?> = _adminTaMeta.asStateFlow()
+    private val _adminTeacherAssignments = MutableStateFlow<List<TeacherAssignmentItem>>(emptyList())
+    val adminTeacherAssignments: StateFlow<List<TeacherAssignmentItem>> = _adminTeacherAssignments.asStateFlow()
+    private val _adminTaAuditReport = MutableStateFlow<TeacherAssignmentsAuditReport?>(null)
+    val adminTaAuditReport: StateFlow<TeacherAssignmentsAuditReport?> = _adminTaAuditReport.asStateFlow()
+    private val _isAdminTaLoading = MutableStateFlow(false)
+    val isAdminTaLoading: StateFlow<Boolean> = _isAdminTaLoading.asStateFlow()
+    private val _adminTaError = MutableStateFlow<String?>(null)
+    val adminTaError: StateFlow<String?> = _adminTaError.asStateFlow()
 
     // Attendance state is account-scoped; each request validates the active user before publishing.
     @Volatile private var attendanceStatusRequestGeneration = 0
@@ -2564,12 +2653,12 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             repository.getTeacherDashboard()
                 .onSuccess { data -> if (isCurrent()) _teacherDashboard.value = data }
                 .onFailure { error ->
-                    if (isCurrent()) _teacherDashboardError.value = error.message ?: "تعذر تحميل بيانات مركز المعلم"
+                    if (isCurrent()) _teacherDashboardError.value = error.message ?: AppLocaleManager.str(R.string.vm_teacher_dash_err, "تعذر تحميل بيانات مركز المعلم")
                 }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            if (isCurrent()) _teacherDashboardError.value = error.message ?: "تعذر تحميل بيانات مركز المعلم"
+            if (isCurrent()) _teacherDashboardError.value = error.message ?: AppLocaleManager.str(R.string.vm_teacher_dash_err, "تعذر تحميل بيانات مركز المعلم")
         } finally {
             if (requestId == teacherDashboardRequestGeneration) _isTeacherDashboardLoading.value = false
         }
@@ -2605,12 +2694,12 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             repository.getModeratorDashboard()
                 .onSuccess { data -> if (isCurrent()) _moderatorDashboard.value = data }
                 .onFailure { error ->
-                    if (isCurrent()) _moderatorDashboardError.value = error.message ?: "تعذر تحميل بيانات مركز الإشراف"
+                    if (isCurrent()) _moderatorDashboardError.value = error.message ?: AppLocaleManager.str(R.string.vm_moderator_dash_err, "تعذر تحميل بيانات مركز الإشراف")
                 }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            if (isCurrent()) _moderatorDashboardError.value = error.message ?: "تعذر تحميل بيانات مركز الإشراف"
+            if (isCurrent()) _moderatorDashboardError.value = error.message ?: AppLocaleManager.str(R.string.vm_moderator_dash_err, "تعذر تحميل بيانات مركز الإشراف")
         } finally {
             if (requestId == moderatorDashboardRequestGeneration) _isModeratorDashboardLoading.value = false
         }
@@ -2625,6 +2714,79 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             _adminDashboardError.value = null
 
             runAdminDashboardRequest(user, requestId)
+        }
+        loadAdminTeacherAssignments()
+    }
+
+    fun loadAdminTeacherAssignments() {
+        viewModelScope.launch {
+            val user = currentUser.value ?: return@launch
+            if (!user.role.equals("ADMIN", ignoreCase = true) &&
+                !user.role.equals("MODERATOR", ignoreCase = true)
+            ) return@launch
+            if (_isAdminTaLoading.value) return@launch
+            _isAdminTaLoading.value = true
+            _adminTaError.value = null
+            try {
+                val metaRes = homeworkV2Repository.getAdminTeacherAssignmentsMeta()
+                val listRes = homeworkV2Repository.listAdminTeacherAssignments()
+                val auditRes = homeworkV2Repository.getTeacherAssignmentsAuditReport()
+                metaRes.onSuccess { _adminTaMeta.value = it }
+                listRes.onSuccess { _adminTeacherAssignments.value = it.assignments }
+                auditRes.onSuccess { _adminTaAuditReport.value = it.auditReport }
+                val firstErr = metaRes.exceptionOrNull()?.message
+                    ?: listRes.exceptionOrNull()?.message
+                    ?: auditRes.exceptionOrNull()?.message
+                if (firstErr != null) _adminTaError.value = firstErr
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _adminTaError.value = e.message ?: AppLocaleManager.str(R.string.vm_ta_load_err, "تعذر تحميل إسنادات المعلمين")
+            } finally {
+                _isAdminTaLoading.value = false
+            }
+        }
+    }
+
+    fun createAdminTeacherAssignment(
+        teacherId: String,
+        groupId: String,
+        subjectId: String,
+        reason: String? = null,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            homeworkV2Repository.createAdminTeacherAssignment(
+                com.magd.tanweer.data.model.CreateTeacherAssignmentRequest(
+                    teacherId = teacherId,
+                    groupId = groupId,
+                    subjectId = subjectId,
+                    reason = reason
+                )
+            )
+                .onSuccess {
+                    loadAdminTeacherAssignments()
+                    onResult(true, AppLocaleManager.str(R.string.vm_ta_save_ok, "تم إسناد المعلم للمادة والشعبة بنجاح"))
+                }
+                .onFailure { err ->
+                    onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_ta_save_err, "تعذر حفظ الإسناد"))
+                }
+        }
+    }
+
+    fun deleteAdminTeacherAssignment(
+        assignmentId: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            homeworkV2Repository.deleteAdminTeacherAssignment(assignmentId)
+                .onSuccess {
+                    loadAdminTeacherAssignments()
+                    onResult(true, AppLocaleManager.str(R.string.vm_ta_remove_ok, "تمت إزالة إسناد المعلم"))
+                }
+                .onFailure { err ->
+                    onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_ta_remove_err, "تعذر إزالة الإسناد"))
+                }
         }
     }
 
@@ -2651,14 +2813,14 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                             _adminDashboard.value = data
                         } else {
                             _adminDashboard.value = null
-                            _adminDashboardError.value = "رد الخادم لم يؤكد صلاحية بيانات لوحة الإدارة"
+                            _adminDashboardError.value = AppLocaleManager.str(R.string.vm_admin_dash_unconfirmed, "رد الخادم لم يؤكد صلاحية بيانات لوحة الإدارة")
                         }
                     }
                 }
                 .onFailure { error ->
                     if (isCurrent()) {
                         _adminDashboard.value = null
-                        _adminDashboardError.value = error.message ?: "تعذر تحميل بيانات لوحة الإدارة"
+                        _adminDashboardError.value = error.message ?: AppLocaleManager.str(R.string.vm_admin_dash_err, "تعذر تحميل بيانات لوحة الإدارة")
                     }
                 }
         } catch (error: CancellationException) {
@@ -2666,7 +2828,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         } catch (error: Exception) {
             if (isCurrent()) {
                 _adminDashboard.value = null
-                _adminDashboardError.value = error.message ?: "تعذر تحميل بيانات لوحة الإدارة"
+                _adminDashboardError.value = error.message ?: AppLocaleManager.str(R.string.vm_admin_dash_err, "تعذر تحميل بيانات لوحة الإدارة")
             }
         } finally {
             if (requestId == adminDashboardRequestGeneration) _isAdminDashboardLoading.value = false
@@ -2684,7 +2846,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     loadAdminDashboard()
                     onResult(true, message)
                 }
-                .onFailure { error -> onResult(false, error.message ?: "تعذر تحديث حساب الطالب") }
+                .onFailure { error -> onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_student_status_err, "تعذر تحديث حساب الطالب")) }
         }
     }
 
@@ -2698,7 +2860,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     loadAdminDashboard()
                     onResult(true, message)
                 }
-                .onFailure { error -> onResult(false, error.message ?: "تعذر فصل الطالب من شعبته") }
+                .onFailure { error -> onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_student_remove_err, "تعذر فصل الطالب من شعبته")) }
         }
     }
     fun loadMyNotifications(archived: Boolean = false) {
@@ -2743,7 +2905,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     }
                     if (currentUser.value?.id == accountId && currentRequest) {
                         val failure = SyncState.Error(
-                            error.message ?: "تعذر جلب الإشعارات الخاصة",
+                            error.message ?: AppLocaleManager.str(R.string.vm_notif_load_err, "تعذر جلب الإشعارات الخاصة"),
                             isOffline = false
                         )
                         if (archived) _myArchivedNotificationsSyncState.value = failure
@@ -2760,7 +2922,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     ) {
         val accountId = currentUser.value?.id
         if (accountId.isNullOrBlank()) {
-            onResult(false, "يجب تسجيل الدخول أولاً.")
+            onResult(false, AppLocaleManager.str(R.string.vm_login_required_dot, "يجب تسجيل الدخول أولاً."))
             return
         }
         viewModelScope.launch {
@@ -2774,11 +2936,11 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     _myArchivedNotifications.update { list ->
                         list.map { if (it.id == notificationId) it.copy(readAt = readAt) else it }
                     }
-                    onResult(true, "تم تحديد الإشعار كمقروء.")
+                    onResult(true, AppLocaleManager.str(R.string.vm_notif_read_ok, "تم تحديد الإشعار كمقروء."))
                 }
                 .onFailure { error ->
                     if (currentUser.value?.id == accountId) {
-                        onResult(false, error.message ?: "تعذر تحديث الإشعار.")
+                        onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_notif_update_err, "تعذر تحديث الإشعار."))
                     }
                 }
         }
@@ -2790,7 +2952,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     ) {
         val accountId = currentUser.value?.id
         if (accountId.isNullOrBlank()) {
-            onResult(false, "يجب تسجيل الدخول أولاً.")
+            onResult(false, AppLocaleManager.str(R.string.vm_login_required_dot, "يجب تسجيل الدخول أولاً."))
             return
         }
         viewModelScope.launch {
@@ -2812,11 +2974,11 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     } else {
                         loadMyNotifications(archived = true)
                     }
-                    onResult(true, "نُقل الإشعار إلى الأرشيف.")
+                    onResult(true, AppLocaleManager.str(R.string.vm_notif_archive_ok, "نُقل الإشعار إلى الأرشيف."))
                 }
                 .onFailure { error ->
                     if (currentUser.value?.id == accountId) {
-                        onResult(false, error.message ?: "تعذرت أرشفة الإشعار.")
+                        onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_notif_archive_err, "تعذرت أرشفة الإشعار."))
                     }
                 }
         }
@@ -2828,7 +2990,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     ) {
         val accountId = currentUser.value?.id
         if (accountId.isNullOrBlank()) {
-            onResult(false, "يجب تسجيل الدخول أولاً.")
+            onResult(false, AppLocaleManager.str(R.string.vm_login_required_dot, "يجب تسجيل الدخول أولاً."))
             return
         }
         viewModelScope.launch {
@@ -2848,11 +3010,11 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     } else {
                         loadMyNotifications()
                     }
-                    onResult(true, "أُعيد الإشعار إلى الوارد.")
+                    onResult(true, AppLocaleManager.str(R.string.vm_notif_restore_ok, "أُعيد الإشعار إلى الوارد."))
                 }
                 .onFailure { error ->
                     if (currentUser.value?.id == accountId) {
-                        onResult(false, error.message ?: "تعذرت استعادة الإشعار.")
+                        onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_notif_restore_err, "تعذرت استعادة الإشعار."))
                     }
                 }
         }
@@ -2865,7 +3027,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 loadMyNotifications()
                 onResult(true, code)
             }.onFailure { error ->
-                onResult(false, error.message ?: "تعذر تغيير رمز الاسترداد")
+                onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_recovery_change_err, "تعذر تغيير رمز الاسترداد"))
             }
         }
     }
@@ -2876,7 +3038,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             groupCorrectionsSourceGroupId = null
             _groupCorrections.value = emptyList()
             _groupCorrectionsSnapshotGroupId.value = null
-            _groupCorrectionsError.value = "لا توجد شعبة نشطة لعرض طلبات التصويب."
+            _groupCorrectionsError.value = AppLocaleManager.str(R.string.vm_corr_no_active_group, "لا توجد شعبة نشطة لعرض طلبات التصويب.")
             _isGroupCorrectionsLoading.value = false
             return
         }
@@ -2899,14 +3061,14 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     }
                     .onFailure { error ->
                         if (requestId == groupCorrectionsRequestGeneration) {
-                            _groupCorrectionsError.value = error.message ?: "تعذر تحميل طلبات التصويب"
+                            _groupCorrectionsError.value = error.message ?: AppLocaleManager.str(R.string.vm_group_corr_load_err, "تعذر تحميل طلبات التصويب")
                         }
                     }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 if (requestId == groupCorrectionsRequestGeneration) {
-                    _groupCorrectionsError.value = error.message ?: "تعذر تحميل طلبات التصويب"
+                    _groupCorrectionsError.value = error.message ?: AppLocaleManager.str(R.string.vm_group_corr_load_err, "تعذر تحميل طلبات التصويب")
                 }
             } finally {
                 if (requestId == groupCorrectionsRequestGeneration) _isGroupCorrectionsLoading.value = false
@@ -2928,7 +3090,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 loadGroupCorrections()
                 onResult(true, msg)
             }.onFailure { err ->
-                onResult(false, err.message ?: "فشل إرسال طلب التصحيح")
+                onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_corr_send_err, "فشل إرسال طلب التصحيح"))
             }
         }
     }
@@ -2944,7 +3106,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 loadModeratorDashboard()
                 onResult(true, msg)
             }.onFailure { err ->
-                onResult(false, err.message ?: "تعذر اعتماد التصحيح")
+                onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_corr_approve_err, "تعذر اعتماد التصحيح"))
             }
         }
     }
@@ -2960,7 +3122,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 loadModeratorDashboard()
                 onResult(true, msg)
             }.onFailure { err ->
-                onResult(false, err.message ?: "تعذر رفض التصحيح")
+                onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_corr_reject_err, "تعذر رفض التصحيح"))
             }
         }
     }
@@ -2971,7 +3133,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             communityDecisionsSourceGroupId = null
             _communityDecisionsSnapshotGroupId.value = null
             _communityDecisions.value = emptyList()
-            _communityDecisionsError.value = "لا توجد شعبة نشطة لعرض القرارات الجماعية."
+            _communityDecisionsError.value = AppLocaleManager.str(R.string.vm_decisions_no_active_group, "لا توجد شعبة نشطة لعرض القرارات الجماعية.")
             _isCommunityDecisionsLoading.value = false
             return
         }
@@ -2994,14 +3156,14 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     }
                     .onFailure { error ->
                         if (requestId == communityDecisionsRequestGeneration) {
-                            _communityDecisionsError.value = error.message ?: "تعذر تحميل القرارات الجماعية"
+                            _communityDecisionsError.value = error.message ?: AppLocaleManager.str(R.string.vm_decisions_load_err, "تعذر تحميل القرارات الجماعية")
                         }
                     }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 if (requestId == communityDecisionsRequestGeneration) {
-                    _communityDecisionsError.value = error.message ?: "تعذر تحميل القرارات الجماعية"
+                    _communityDecisionsError.value = error.message ?: AppLocaleManager.str(R.string.vm_decisions_load_err, "تعذر تحميل القرارات الجماعية")
                 }
             } finally {
                 if (requestId == communityDecisionsRequestGeneration) _isCommunityDecisionsLoading.value = false
@@ -3028,7 +3190,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 // Refresh to display its authoritative terminal state immediately.
                 loadCommunityDecisions()
                 loadScheduleData()
-                onResult(false, err.message ?: "تعذر تسجيل التصويت")
+                onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_vote_err, "تعذر تسجيل التصويت"))
             }
         }
     }
@@ -3072,13 +3234,13 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                         _scheduleMetaSyncState.value = SyncState.Success()
                     } else {
                         _scheduleMetaSyncState.value = SyncState.Error(
-                            "رد الخادم لم يؤكد بيانات صلاحيات الجدول لهذه الشعبة",
+                            AppLocaleManager.str(R.string.vm_schedule_perms_unconfirmed, "رد الخادم لم يؤكد بيانات صلاحيات الجدول لهذه الشعبة"),
                             false
                         )
                     }
                 }.onFailure { error ->
                     _scheduleMetaSyncState.value = SyncState.Error(
-                        error.message ?: "تعذر تحميل إعدادات الجدول",
+                        error.message ?: AppLocaleManager.str(R.string.vm_schedule_settings_err, "تعذر تحميل إعدادات الجدول"),
                         false
                     )
                 }
@@ -3087,7 +3249,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             } catch (error: Exception) {
                 if (requestId == scheduleMetaRequestGeneration && scheduleMetaSourceGroupId == groupId) {
                     _scheduleMetaSyncState.value = SyncState.Error(
-                        error.message ?: "تعذر تحميل إعدادات الجدول",
+                        error.message ?: AppLocaleManager.str(R.string.vm_schedule_settings_err, "تعذر تحميل إعدادات الجدول"),
                         false
                     )
                 }
@@ -3131,7 +3293,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     _scheduleProposalsSyncState.value = SyncState.Success()
                 }.onFailure { error ->
                     _scheduleProposalsSyncState.value = SyncState.Error(
-                        error.message ?: "تعذر تحميل مقترحات الجدول",
+                        error.message ?: AppLocaleManager.str(R.string.vm_schedule_proposals_err, "تعذر تحميل مقترحات الجدول"),
                         false
                     )
                 }
@@ -3140,7 +3302,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             } catch (error: Exception) {
                 if (requestId == scheduleProposalsRequestGeneration && scheduleProposalsSourceGroupId == groupId) {
                     _scheduleProposalsSyncState.value = SyncState.Error(
-                        error.message ?: "تعذر تحميل مقترحات الجدول",
+                        error.message ?: AppLocaleManager.str(R.string.vm_schedule_proposals_err, "تعذر تحميل مقترحات الجدول"),
                         false
                     )
                 }
@@ -3159,7 +3321,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 if (getActiveGroupId().ifBlank { currentUser.value?.defaultGroupId.orEmpty() } == groupId) loadScheduleData(groupId)
                 onResult(true, msg)
             }.onFailure { err ->
-                onResult(false, err.message ?: "تعذر حفظ الجدول")
+                onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_schedule_save_err, "تعذر حفظ الجدول"))
             }
         }
     }
@@ -3176,7 +3338,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 if (getActiveGroupId().ifBlank { currentUser.value?.defaultGroupId.orEmpty() } == groupId) loadScheduleData(groupId)
                 onResult(true, msg)
             }.onFailure { err ->
-                onResult(false, err.message ?: "تعذر التصويت")
+                onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_schedule_vote_err, "تعذر التصويت"))
             }
         }
     }
@@ -3186,7 +3348,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         onResult: (Boolean, String) -> Unit = { _, _ -> }
     ) {
         if (!canManageSchedule()) {
-            onResult(false, "عذراً، اعتماد مقترحات الجدول محصور بالمعلمين وإدارة المدرسة")
+            onResult(false, AppLocaleManager.str(R.string.vm_schedule_approve_restricted, "عذراً، اعتماد مقترحات الجدول محصور بالمعلمين وإدارة المدرسة"))
             return
         }
         val groupId = getActiveGroupId().ifBlank { currentUser.value?.defaultGroupId.orEmpty() }
@@ -3196,7 +3358,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 if (getActiveGroupId().ifBlank { currentUser.value?.defaultGroupId.orEmpty() } == groupId) loadScheduleData(groupId)
                 onResult(true, msg)
             }.onFailure { err ->
-                onResult(false, err.message ?: "تعذر اعتماد المقترح")
+                onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_schedule_approve_err, "تعذر اعتماد المقترح"))
             }
         }
     }
@@ -3207,7 +3369,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     ) {
         val groupId = getActiveGroupId().ifBlank { currentUser.value?.defaultGroupId.orEmpty() }
         if (!canManageSchedule()) {
-            onResult(false, "عذراً، رفض مقترحات الجدول محصور بالمعلمين وإدارة المدرسة")
+            onResult(false, AppLocaleManager.str(R.string.vm_schedule_reject_restricted, "عذراً، رفض مقترحات الجدول محصور بالمعلمين وإدارة المدرسة"))
             return
         }
         viewModelScope.launch {
@@ -3216,7 +3378,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 if (getActiveGroupId().ifBlank { currentUser.value?.defaultGroupId.orEmpty() } == groupId) loadScheduleProposals(groupId)
                 onResult(true, msg)
             }.onFailure { err ->
-                onResult(false, err.message ?: "تعذر رفض المقترح")
+                onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_schedule_reject_err, "تعذر رفض المقترح"))
             }
         }
     }
@@ -3229,7 +3391,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         onResult: (Boolean, String) -> Unit = { _, _ -> }
     ) {
         if (groupId.isBlank()) {
-            onResult(false, "Invalid group.")
+            onResult(false, AppLocaleManager.str(R.string.vm_invalid_group, "الشعبة غير صالحة."))
             return
         }
         viewModelScope.launch {
@@ -3239,7 +3401,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     onResult(true, message)
                 }
                 .onFailure { error ->
-                    onResult(false, error.message ?: "Unable to update group information.")
+                    onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_group_update_err, "تعذر تحديث بيانات المجموعة."))
                 }
         }
     }
@@ -3250,7 +3412,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             groupMembersSourceGroupId = null
             _groupMembersState.value = null
             _groupMembersSnapshotGroupId.value = null
-            _groupMembersError.value = "لا توجد شعبة نشطة لعرض الأعضاء."
+            _groupMembersError.value = AppLocaleManager.str(R.string.vm_members_no_active_group, "لا توجد شعبة نشطة لعرض الأعضاء.")
             _isGroupMembersLoading.value = false
             return
         }
@@ -3270,19 +3432,19 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                             if (data.success) {
                                 _groupMembersState.value = data
                                 _groupMembersSnapshotGroupId.value = groupId
-                            } else _groupMembersError.value = "تعذر تحميل قائمة أعضاء المجموعة من الخادم."
+                            } else _groupMembersError.value = AppLocaleManager.str(R.string.vm_group_members_server_err, "تعذر تحميل قائمة أعضاء المجموعة من الخادم.")
                         }
                     }
                     .onFailure { error ->
                         if (requestId == groupMembersRequestGeneration) {
-                            _groupMembersError.value = error.message ?: "تعذر تحميل أعضاء المجموعة. تحقق من الاتصال ثم أعد المحاولة."
+                            _groupMembersError.value = error.message ?: AppLocaleManager.str(R.string.vm_group_members_retry_err, "تعذر تحميل أعضاء المجموعة. تحقق من الاتصال ثم أعد المحاولة.")
                         }
                     }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 if (requestId == groupMembersRequestGeneration) {
-                    _groupMembersError.value = error.message ?: "تعذر تحميل أعضاء المجموعة"
+                    _groupMembersError.value = error.message ?: AppLocaleManager.str(R.string.vm_group_members_load_err, "تعذر تحميل أعضاء المجموعة.")
                 }
             } finally {
                 if (requestId == groupMembersRequestGeneration) _isGroupMembersLoading.value = false
@@ -3302,7 +3464,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 loadGroupMembers(groupId)
                 onResult(true, msg)
             }.onFailure { err ->
-                onResult(false, err.message ?: "تعذر تحديث رتبة العضو")
+                onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_member_role_err, "تعذر تحديث رتبة العضو"))
             }
         }
     }
@@ -3319,7 +3481,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 loadGroupMembers(groupId)
                 onResult(true, msg)
             }.onFailure { err ->
-                onResult(false, err.message ?: "تعذر تنفيذ الإجراء")
+                onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_member_action_err, "تعذر تنفيذ الإجراء"))
             }
         }
     }
@@ -3335,7 +3497,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 loadGroupMembers(groupId)
                 onResult(true, msg)
             }.onFailure { err ->
-                onResult(false, err.message ?: "تعذر اعتماد طلب الانضمام")
+                onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_join_approve_err, "تعذر اعتماد طلب الانضمام"))
             }
         }
     }
@@ -3351,7 +3513,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 loadGroupMembers(groupId)
                 onResult(true, msg)
             }.onFailure { err ->
-                onResult(false, err.message ?: "تعذر رفض طلب الانضمام")
+                onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_join_reject_err, "تعذر رفض طلب الانضمام"))
             }
         }
     }
@@ -3388,7 +3550,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 setSubScreen(SubScreen.COMMUNITY_DECISIONS)
                 onResult(true, msg)
             }.onFailure { err ->
-                onResult(false, err.message ?: "تعذر إرسال المقترح")
+                onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_proposal_send_err, "تعذر إرسال المقترح"))
             }
         }
     }
@@ -3426,7 +3588,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 }
                 .onFailure { error ->
                     if (currentUser.value?.id == userId) _profileChangeRequestsError.value =
-                        error.message ?: "???? ????? ????? ????? ????????"
+                        error.message ?: AppLocaleManager.str(R.string.vm_pcr_list_err, "تعذر تحميل طلبات تعديل البيانات")
                 }
             _isProfileChangeRequestsLoading.value = false
         }
@@ -3443,7 +3605,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 }
                 .onFailure { error ->
                     if (currentUser.value?.id == userId) _profileChangeRequestsError.value =
-                        error.message ?: "???? ????? ????? ????????"
+                        error.message ?: AppLocaleManager.str(R.string.vm_pcr_list_err, "تعذر تحميل طلبات تعديل البيانات")
                 }
             _isProfileChangeRequestsLoading.value = false
         }
@@ -3455,7 +3617,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     ) {
         if (_isProfileChangeSubmitting.value) return
         val userId = currentUser.value?.id ?: run {
-            onResult(false, "?? ???? ???? ???")
+            onResult(false, AppLocaleManager.str(R.string.vm_login_required_dot, "يجب تسجيل الدخول أولاً."))
             return
         }
         _isProfileChangeSubmitting.value = true
@@ -3467,13 +3629,13 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                         onResult(
                             true,
                             if (result.status == "PENDING_TEACHER")
-                                "?? ????? ????? ??? ?????? ??????? ???????? ??????"
-                            else "?? ????? ????? ??? ????? ??????? ????????"
+                                AppLocaleManager.str(R.string.vm_pcr_submit_pending_teacher, "تم إرسال الطلب إلى معلم الشعبة للمراجعة والاعتماد")
+                            else AppLocaleManager.str(R.string.vm_pcr_submit_ok, "تم إرسال الطلب إلى إدارة المدرسة بنجاح")
                         )
                     }
                 }
                 .onFailure { error ->
-                    if (currentUser.value?.id == userId) onResult(false, error.message ?: "???? ????? ?????")
+                    if (currentUser.value?.id == userId) onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_pcr_submit_err, "تعذر إرسال الطلب"))
                 }
             _isProfileChangeSubmitting.value = false
         }
@@ -3486,7 +3648,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         onResult: (Boolean, String) -> Unit
     ) {
         val userId = currentUser.value?.id ?: run {
-            onResult(false, "?? ???? ???? ???")
+            onResult(false, AppLocaleManager.str(R.string.vm_login_required_dot, "يجب تسجيل الدخول أولاً."))
             return
         }
         viewModelScope.launch {
@@ -3498,7 +3660,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 .onFailure { error ->
-                    if (currentUser.value?.id == userId) onResult(false, error.message ?: "???? ??? ??????")
+                    if (currentUser.value?.id == userId) onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_pcr_decide_err, "تعذر حفظ القرار"))
                 }
         }
     }
@@ -3526,7 +3688,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 }
                 .onFailure { error ->
                     if (currentUser.value?.id == user.id && requestId == attendanceStatusRequestGeneration) {
-                        _attendanceStatusError.value = error.message ?: "تعذر تحميل حالة الحضور"
+                        _attendanceStatusError.value = error.message ?: AppLocaleManager.str(R.string.vm_att_status_err, "تعذر تحميل حالة الحضور")
                     }
                 }
             if (currentUser.value?.id == user.id && requestId == attendanceStatusRequestGeneration) {
@@ -3552,7 +3714,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 }
                 .onFailure { error ->
                     if (currentUser.value?.id == user.id && requestId == attendanceCheckInRequestGeneration) {
-                        onResult(false, error.message ?: "تعذر تسجيل الحضور")
+                        onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_att_checkin_err, "تعذر تسجيل الحضور"))
                         loadMyAttendanceStatus()
                     }
                 }
@@ -3581,7 +3743,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 }
                 .onFailure { error ->
                     if (currentUser.value?.id == user.id && requestId == attendanceGroupsRequestGeneration) {
-                        _attendanceGroupsError.value = error.message ?: "تعذر تحميل شعب الحضور"
+                        _attendanceGroupsError.value = error.message ?: AppLocaleManager.str(R.string.vm_att_groups_err, "تعذر تحميل شعب الحضور")
                     }
                 }
             if (currentUser.value?.id == user.id && requestId == attendanceGroupsRequestGeneration) {
@@ -3656,7 +3818,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 }
                 .onFailure { error ->
                     if (currentUser.value?.id == user.id && requestId == attendanceMutationRequestGeneration) {
-                        onResult(false, error.message ?: "تعذر تحديث إعداد الحضور")
+                        onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_att_setting_err, "تعذر تحديث إعداد الحضور"))
                     }
                 }
             if (currentUser.value?.id == user.id && requestId == attendanceMutationRequestGeneration) {
@@ -3700,7 +3862,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 }
                 .onFailure { error ->
                     if (currentUser.value?.id == user.id && requestId == attendanceMutationRequestGeneration) {
-                        onResult(false, error.message ?: "تعذر تصحيح سجل الحضور")
+                        onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_att_correct_err, "تعذر تصحيح سجل الحضور"))
                     }
                 }
             if (currentUser.value?.id == user.id && requestId == attendanceMutationRequestGeneration) {
@@ -3720,7 +3882,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 }
                 .onFailure { error ->
                     if (currentUser.value?.id == userId) _bugReportsError.value =
-                        error.message ?: "???? ????? ?????? ???????"
+                        error.message ?: AppLocaleManager.str(R.string.vm_bug_load_err, "تعذر تحميل بلاغات الأعطال")
                 }
             _isBugReportsLoading.value = false
         }
@@ -3733,7 +3895,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     ) {
         if (_isBugReportSubmitting.value) return
         val userId = currentUser.value?.id ?: run {
-            onResult(false, "?? ???? ???? ???")
+            onResult(false, AppLocaleManager.str(R.string.vm_login_required_dot, "يجب تسجيل الدخول أولاً."))
             return
         }
         _isBugReportSubmitting.value = true
@@ -3742,13 +3904,13 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 .onSuccess { response ->
                     if (currentUser.value?.id == userId) {
                         loadMyBugReports()
-                        onResult(true, response.message ?: "?? ?????? ?????")
+                        onResult(true, response.message ?: AppLocaleManager.str(R.string.vm_bug_submit_ok, "تم إرسال البلاغ بنجاح"))
                     }
                 }
                 .onFailure { error ->
                     if (currentUser.value?.id == userId) onResult(
                         false,
-                        error.message ?: "???? ????? ???? ?????"
+                        error.message ?: AppLocaleManager.str(R.string.vm_bug_submit_err, "تعذر إرسال بلاغ العطل")
                     )
                 }
             _isBugReportSubmitting.value = false
@@ -3775,9 +3937,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             )
             res.onSuccess { resp ->
                 loadMyRoleRequests()
-                onResult(true, resp, resp.message ?: "تم إرسال طلب الترقية بنجاح")
+                onResult(true, resp, resp.message ?: AppLocaleManager.str(R.string.vm_role_req_ok, "تم إرسال طلب الترقية بنجاح"))
             }.onFailure { err ->
-                onResult(false, null, err.message ?: "فشل إرسال طلب الترقية")
+                onResult(false, null, err.message ?: AppLocaleManager.str(R.string.vm_role_req_err, "فشل إرسال طلب الترقية"))
             }
         }
     }
@@ -3791,9 +3953,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             res.onSuccess { resp ->
                 loadMyRoleRequests()
                 repository.syncProfile()
-                onResult(true, resp.message ?: "تم تفعيل الرتبة بنجاح 🎉")
+                onResult(true, resp.message ?: AppLocaleManager.str(R.string.vm_role_redeem_ok, "تم تفعيل الرتبة بنجاح 🎉"))
             }.onFailure { err ->
-                onResult(false, err.message ?: "رمز التفعيل غير صالح أو منتهي الصلاحية")
+                onResult(false, err.message ?: AppLocaleManager.str(R.string.vm_role_redeem_err, "رمز التفعيل غير صالح أو منتهي الصلاحية"))
             }
         }
     }
@@ -3807,8 +3969,8 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         val gradeId = currentUser.value?.gradeId ?: 10
         val baseSubjects = SchoolHierarchy.getSubjectsForGrade(gradeId)
             .filter { it.id != "computer" && !it.name.contains("حاسوب") }
-        val peSubject = SubjectItem("pe", "التربية الرياضية", "🏃‍♂️", "#FF5252")
-        val activitySubject = SubjectItem("activity", "النشاط اللاصفي", "🎨", "#AB47BC")
+        val peSubject = SubjectItem("pe", AppLocaleManager.str(R.string.vm_subject_pe, "التربية الرياضية"), "🏃‍♂️", "#FF5252")
+        val activitySubject = SubjectItem("activity", AppLocaleManager.str(R.string.vm_subject_activity, "النشاط اللاصفي"), "🎨", "#AB47BC")
         val list = baseSubjects.toMutableList()
         if (list.none { it.id == "pe" }) {
             list.add(peSubject)
@@ -4061,7 +4223,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 onSuccess()
             }.onFailure { err ->
                 val classified = (err as? TanweerNetworkException)?.classifiedError
-                val message = err.message ?: "فشل إنشاء الحساب"
+                val message = err.message ?: AppLocaleManager.str(R.string.vm_register_err, "فشل إنشاء الحساب")
                 if (isPermanentRegisterRejection(classified)) {
                     networkRecoveryCenter.clearRegisterIdempotencyKey()
                 }
@@ -4136,7 +4298,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 onSuccess()
             }.onFailure { err ->
                 val classified = (err as? TanweerNetworkException)?.classifiedError
-                val message = err.message ?: "فشل تسجيل الدخول"
+                val message = err.message ?: AppLocaleManager.str(R.string.vm_login_err, "فشل تسجيل الدخول")
                 val canRetry = classified == null || classified.isRetryable
                 pendingAuthRetry = if (canRetry) {
                     PendingAuthRetry(
@@ -4207,7 +4369,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 onSuccess()
             }.onFailure { err ->
                 val classified = (err as? TanweerNetworkException)?.classifiedError
-                val message = err.message ?: "فشل تسجيل الدخول بالرقم السري"
+                val message = err.message ?: AppLocaleManager.str(R.string.vm_recovery_login_err, "فشل تسجيل الدخول بالرقم السري")
                 val canRetry = classified == null || classified.isRetryable
                 pendingAuthRetry = if (canRetry) {
                     PendingAuthRetry(
@@ -4315,7 +4477,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 syncInitialData(getActiveGroupId(), _selectedDate.value, isExplicitAction = true)
                 onSuccess()
             }.onFailure { err ->
-                onError(err.message ?: "فشل تحديث البيانات")
+                onError(err.message ?: AppLocaleManager.str(R.string.vm_profile_update_err, "فشل تحديث البيانات"))
             }
         }
     }
@@ -4357,12 +4519,12 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         expectedAccountId: String? = null
     ): Result<PublicationResult> {
         val user = currentUser.value
-            ?: return Result.failure(Exception("لم يتم تسجيل الدخول"))
+            ?: return Result.failure(Exception(AppLocaleManager.str(R.string.vm_not_logged_in, "لم يتم تسجيل الدخول")))
         val groupId = getActiveGroupId()
         if (expectedAccountId != null && (user.id != expectedAccountId || currentUser.value?.id != expectedAccountId)) {
-            return Result.failure(IllegalStateException("The active account changed before publication"))
+            return Result.failure(IllegalStateException(AppLocaleManager.str(R.string.vm_account_changed_before_pub, "تغير الحساب النشط قبل إتمام النشر")))
         }
-        val gradeName = user.gradeId?.let { SchoolHierarchy.getGradeName(it) } ?: "الإدارة المدرسية"
+        val gradeName = user.gradeId?.let { SchoolHierarchy.getGradeName(it) } ?: AppLocaleManager.str(R.string.repo_school_admin_label, "إدارة المدرسة")
         val secAr = user.sectionId?.let { SchoolHierarchy.getSectionArabicName(it) } ?: ""
         val res = repository.addLessonWithPages(
             groupId = groupId,
@@ -4658,7 +4820,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         onResult: ((Result<Unit>) -> Unit)? = null
     ) {
         if (currentUser.value == null) {
-            onResult?.invoke(Result.failure(IllegalStateException("يلزم تسجيل الدخول لتعديل الفعالية")))
+            onResult?.invoke(Result.failure(IllegalStateException(AppLocaleManager.str(R.string.vm_event_edit_login_required, "يلزم تسجيل الدخول لتعديل الفعالية"))))
             return
         }
         val syncScopeId = getActiveGroupId()
@@ -4690,7 +4852,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         onResult: ((Result<Unit>) -> Unit)? = null
     ) {
         if (currentUser.value == null) {
-            onResult?.invoke(Result.failure(IllegalStateException("يلزم تسجيل الدخول لحذف الفعالية")))
+            onResult?.invoke(Result.failure(IllegalStateException(AppLocaleManager.str(R.string.vm_event_delete_login_required, "يلزم تسجيل الدخول لحذف الفعالية"))))
             return
         }
         val syncScopeId = getActiveGroupId()
@@ -4746,25 +4908,25 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
 
-            processResult("الملف الشخصي", repository.syncProfile())
-            processResult("الشُعب المدرسية", repository.syncGroups())
+            processResult(AppLocaleManager.str(R.string.vm_sync_sec_profile, "الملف الشخصي"), repository.syncProfile())
+            processResult(AppLocaleManager.str(R.string.vm_sync_sec_groups, "الشُعب المدرسية"), repository.syncGroups())
 
             if (groupId.isNotBlank()) {
-                processResult("الجدول المدرسي", repository.syncSchedule(groupId))
-                processResult("دروس اليوم", repository.syncDay(groupId, _selectedDate.value))
-                processResult("الواجبات المنزلية", repository.syncHomeworks(groupId))
-                processResult("جدول الاختبارات", repository.syncExams(groupId))
-                processResult("استفسارات الشعبة", repository.syncIssues(groupId))
-                processResult("الفعاليات المدرسية", repository.syncEvents(groupId))
+                processResult(AppLocaleManager.str(R.string.vm_sync_sec_schedule, "الجدول المدرسي"), repository.syncSchedule(groupId))
+                processResult(AppLocaleManager.str(R.string.vm_sync_sec_day, "دروس اليوم"), repository.syncDay(groupId, _selectedDate.value))
+                processResult(AppLocaleManager.str(R.string.vm_sync_sec_homeworks, "الواجبات المنزلية"), repository.syncHomeworks(groupId))
+                processResult(AppLocaleManager.str(R.string.vm_sync_sec_exams, "جدول الاختبارات"), repository.syncExams(groupId))
+                processResult(AppLocaleManager.str(R.string.vm_sync_sec_issues, "استفسارات الشعبة"), repository.syncIssues(groupId))
+                processResult(AppLocaleManager.str(R.string.vm_sync_sec_events, "الفعاليات المدرسية"), repository.syncEvents(groupId))
                 if (user != null && user.gradeId != null) {
-                    processResult("المناهج والكتب", repository.syncBooks(user.gradeId))
+                    processResult(AppLocaleManager.str(R.string.vm_sync_sec_books, "المناهج والكتب"), repository.syncBooks(user.gradeId))
                 }
             } else {
-                offline.add("أقسام الشعبة والجدول (لم يتم تحديد شعبة دراسية مفعلة بعد)")
+                offline.add(AppLocaleManager.str(R.string.vm_sync_sec_no_group, "أقسام الشعبة والجدول (لم يتم تحديد شعبة دراسية مفعلة بعد)"))
             }
 
             // Sync multi-group academic archive to preserve complete student history across groups as an independent section
-            processResult("الأرشيف الأكاديمي التاريخي الشامل", repository.syncStudentAcademicArchive())
+            processResult(AppLocaleManager.str(R.string.vm_sync_sec_archive, "الأرشيف الأكاديمي التاريخي الشامل"), repository.syncStudentAcademicArchive())
 
             // Flush offline outbox queue with precise tracking
             val outboxResult = try {
@@ -4775,23 +4937,29 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             val processedOutbox = outboxResult.getOrDefault(0)
             val outboxErr = outboxResult.exceptionOrNull()?.message
             if (outboxErr != null) {
-                failed.add("طابور العمليات غير المتصلة" to outboxErr)
+                failed.add(AppLocaleManager.str(R.string.vm_sync_outbox_failed, "طابور العمليات غير المتصلة") to outboxErr)
             } else if (processedOutbox > 0) {
-                succeeded.add("طابور العمليات غير المتصلة (تم رفع $processedOutbox عمليات بنجاح)")
+                succeeded.add(AppLocaleManager.str(R.string.vm_sync_outbox_ok, "طابور العمليات غير المتصلة (تم رفع %1\$d عمليات بنجاح)", processedOutbox))
             }
 
             val remainingPending = repository.getPendingOutboxCountSync()
+            if (user != null) {
+                val flushedHw = homeworkV2Repository.flushPendingSubmissions(user.id)
+                if (flushedHw > 0) {
+                    succeeded.add(AppLocaleManager.str(R.string.vm_sync_hw_subs_ok, "تسليمات الواجبات المحفوظة محلياً (تم إرسال %1\$d)", flushedHw))
+                }
+            }
 
             val isAllOk = failed.isEmpty() && offline.isEmpty() && remainingPending == 0 && outboxErr == null
             val summary = when {
                 isAllOk ->
-                    "اكتملت مزامنة جميع الأقسام وتأكيدها مع الخادم بنجاح (${succeeded.size} أقسام) ✓"
+                    AppLocaleManager.str(R.string.vm_sync_all_ok, "اكتملت مزامنة جميع الأقسام وتأكيدها مع الخادم بنجاح (%1\$d أقسام) ✓", succeeded.size)
                 failed.isEmpty() && (offline.isNotEmpty() || remainingPending > 0) ->
-                    "تم تحديث الأقسام (${succeeded.size} ناجحة). يوجد ${offline.size} أقسام معتمدة على التخزين المؤقت، و$remainingPending عمليات محفوظة بانتظار الرفع ⏳"
+                    AppLocaleManager.str(R.string.vm_sync_partial_offline, "تم تحديث الأقسام (%1\$d ناجحة). يوجد %2\$d أقسام معتمدة على التخزين المؤقت، و%3\$d عمليات محفوظة بانتظار الرفع ⏳", succeeded.size, offline.size, remainingPending)
                 failed.isNotEmpty() && succeeded.isNotEmpty() ->
-                    "اكتملت ${succeeded.size} أقسام، وتعذرت مزامنة ${failed.size} أقسام (${failed.joinToString { it.first }}). المعلق محلياً: $remainingPending"
+                    AppLocaleManager.str(R.string.vm_sync_partial_failed, "اكتملت %1\$d أقسام، وتعذرت مزامنة %2\$d أقسام (%3\$s). المعلق محلياً: %4\$d", succeeded.size, failed.size, failed.joinToString { it.first }, remainingPending)
                 else ->
-                    "تعذر الاتصال بالخادم. بياناتك محفوظة في جهازك وستُزامن تلقائياً فور توفر الإنترنت ⏳"
+                    AppLocaleManager.str(R.string.vm_sync_all_offline, "تعذر الاتصال بالخادم. بياناتك محفوظة في جهازك وستُزامن تلقائياً فور توفر الإنترنت ⏳")
             }
 
             triggerHaptic(if (isAllOk) com.magd.tanweer.util.TanweerHapticManager.HapticType.SUCCESS else com.magd.tanweer.util.TanweerHapticManager.HapticType.WARNING)
@@ -4882,10 +5050,10 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             result.onSuccess { response ->
                 syncGroups(isRefresh = true)
                 val status = response.status ?: "ACTIVE"
-                val msg = response.message ?: if (status == "ACTIVE") "تم الانضمام إلى المجموعة بنجاح" else "تم إرسال طلب الانضمام، بانتظار موافقة المشرف"
+                val msg = response.message ?: if (status == "ACTIVE") AppLocaleManager.str(R.string.vm_join_active_ok, "تم الانضمام إلى المجموعة بنجاح") else AppLocaleManager.str(R.string.vm_join_pending_ok, "تم إرسال طلب الانضمام، بانتظار موافقة المشرف")
                 onResult(true, status, msg)
             }.onFailure {
-                onResult(false, "ERROR", it.message ?: "فشل الانضمام للمجموعة")
+                onResult(false, "ERROR", it.message ?: AppLocaleManager.str(R.string.vm_join_err, "فشل الانضمام للمجموعة"))
             }
         }
     }
@@ -4902,9 +5070,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             val res = repository.createPublicGroup(name, description, icon, visibility, chatPolicy)
             res.onSuccess {
                 syncGroups(isRefresh = true)
-                onResult(true, it.message ?: "تم إنشاء المجموعة بنجاح")
+                onResult(true, it.message ?: AppLocaleManager.str(R.string.vm_group_create_ok, "تم إنشاء المجموعة بنجاح"))
             }.onFailure {
-                onResult(false, it.message ?: "تعذر إنشاء المجموعة")
+                onResult(false, it.message ?: AppLocaleManager.str(R.string.vm_group_create_err, "تعذر إنشاء المجموعة"))
             }
         }
     }
@@ -4922,7 +5090,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     onResult(true, message)
                 }
                 .onFailure { error ->
-                    onResult(false, error.message ?: "تعذر مغادرة المجموعة")
+                    onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_group_leave_err, "تعذر مغادرة المجموعة"))
                 }
         }
     }
@@ -4933,8 +5101,8 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     ) {
         viewModelScope.launch {
             repository.dismissSchoolAnnouncement(eventId)
-                .onSuccess { onResult(true, "تم إخفاء التعميم من هذا الحساب فقط") }
-                .onFailure { error -> onResult(false, error.message ?: "تعذر إخفاء التعميم") }
+                .onSuccess { onResult(true, AppLocaleManager.str(R.string.vm_announcement_dismiss_ok, "تم إخفاء التعميم من هذا الحساب فقط")) }
+                .onFailure { error -> onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_announcement_dismiss_err, "تعذر إخفاء التعميم")) }
         }
     }
     fun publishSchoolAnnouncement(
@@ -4955,9 +5123,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             result.onSuccess {
                 val groupId = getActiveGroupId()
                 if (groupId.isNotBlank()) repository.syncEvents(groupId)
-                onResult(true, "تم نشر التعميم رسمياً، وسيظهر في الصفحة الرئيسية والفعاليات لجميع أعضاء المدرسة.")
+                onResult(true, AppLocaleManager.str(R.string.vm_announcement_publish_ok, "تم نشر التعميم رسمياً، وسيظهر في الصفحة الرئيسية والفعاليات لجميع أعضاء المدرسة."))
             }.onFailure { error ->
-                onResult(false, error.message ?: "تعذر نشر التعميم المدرسي")
+                onResult(false, error.message ?: AppLocaleManager.str(R.string.vm_announcement_publish_err, "تعذر نشر التعميم المدرسي"))
             }
         }
     }
@@ -4969,6 +5137,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             requestId = ++privateChatNavigationSequence,
             conversationId = target
         )
+        sectionNavigationBackStack.clear()
         _currentTab.value = NavigationTab.MORE
         setSubScreen(SubScreen.PRIVATE_CHATS)
     }
@@ -5194,7 +5363,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         val cleanText = text.trim()
         if (cleanText.isBlank() || groupId.isBlank()) return false
         return try {
-            val gradeName = user.gradeId?.let { SchoolHierarchy.getGradeName(it) } ?: "الإدارة المدرسية"
+            val gradeName = user.gradeId?.let { SchoolHierarchy.getGradeName(it) } ?: AppLocaleManager.str(R.string.repo_school_admin_label, "إدارة المدرسة")
             val secAr = user.sectionId?.let { SchoolHierarchy.getSectionArabicName(it) } ?: ""
             repository.sendChatMessage(
                 groupId = groupId,
@@ -5435,14 +5604,14 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
 
         fun getNextSchoolDayName(calendar: Calendar = Calendar.getInstance()): String {
             return when (calendar.get(Calendar.DAY_OF_WEEK)) {
-                Calendar.THURSDAY -> "الأحد القادم (تخطي عطلة الجمعة والسبت)"
-                Calendar.FRIDAY -> "الأحد الدراسي القادم"
-                Calendar.SATURDAY -> "غدًا الأحد"
-                Calendar.SUNDAY -> "غدًا الإثنين"
-                Calendar.MONDAY -> "غدًا الثلاثاء"
-                Calendar.TUESDAY -> "غدًا الأربعاء"
-                Calendar.WEDNESDAY -> "غدًا الخميس"
-                else -> "اليوم الدراسي القادم"
+                Calendar.THURSDAY -> AppLocaleManager.str(R.string.date_next_school_thursday, "الأحد القادم (تخطي عطلة الجمعة والسبت)")
+                Calendar.FRIDAY -> AppLocaleManager.str(R.string.date_next_school_friday, "الأحد الدراسي القادم")
+                Calendar.SATURDAY -> AppLocaleManager.str(R.string.date_next_school_saturday, "غدًا الأحد")
+                Calendar.SUNDAY -> AppLocaleManager.str(R.string.date_next_school_sunday, "غدًا الإثنين")
+                Calendar.MONDAY -> AppLocaleManager.str(R.string.date_next_school_monday, "غدًا الثلاثاء")
+                Calendar.TUESDAY -> AppLocaleManager.str(R.string.date_next_school_tuesday, "غدًا الأربعاء")
+                Calendar.WEDNESDAY -> AppLocaleManager.str(R.string.date_next_school_wednesday, "غدًا الخميس")
+                else -> AppLocaleManager.str(R.string.date_next_school_default, "اليوم الدراسي القادم")
             }
         }
 
@@ -5452,28 +5621,28 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 val d = sdf.parse(dateStr) ?: return dateStr
                 val cal = Calendar.getInstance().apply { time = d }
                 val dayName = when (cal.get(Calendar.DAY_OF_WEEK)) {
-                    Calendar.SUNDAY -> "الأحد"
-                    Calendar.MONDAY -> "الإثنين"
-                    Calendar.TUESDAY -> "الثلاثاء"
-                    Calendar.WEDNESDAY -> "الأربعاء"
-                    Calendar.THURSDAY -> "الخميس"
-                    Calendar.FRIDAY -> "الجمعة"
-                    Calendar.SATURDAY -> "السبت"
+                    Calendar.SUNDAY -> AppLocaleManager.str(R.string.date_day_sunday, "الأحد")
+                    Calendar.MONDAY -> AppLocaleManager.str(R.string.date_day_monday, "الإثنين")
+                    Calendar.TUESDAY -> AppLocaleManager.str(R.string.date_day_tuesday, "الثلاثاء")
+                    Calendar.WEDNESDAY -> AppLocaleManager.str(R.string.date_day_wednesday, "الأربعاء")
+                    Calendar.THURSDAY -> AppLocaleManager.str(R.string.date_day_thursday, "الخميس")
+                    Calendar.FRIDAY -> AppLocaleManager.str(R.string.date_day_friday, "الجمعة")
+                    Calendar.SATURDAY -> AppLocaleManager.str(R.string.date_day_saturday, "السبت")
                     else -> ""
                 }
                 val monthName = when (cal.get(Calendar.MONTH)) {
-                    Calendar.JANUARY -> "يناير"
-                    Calendar.FEBRUARY -> "فبراير"
-                    Calendar.MARCH -> "مارس"
-                    Calendar.APRIL -> "أبريل"
-                    Calendar.MAY -> "مايو"
-                    Calendar.JUNE -> "يونيو"
-                    Calendar.JULY -> "يوليو"
-                    Calendar.AUGUST -> "أغسطس"
-                    Calendar.SEPTEMBER -> "سبتمبر"
-                    Calendar.OCTOBER -> "أكتوبر"
-                    Calendar.NOVEMBER -> "نوفمبر"
-                    Calendar.DECEMBER -> "ديسمبر"
+                    Calendar.JANUARY -> AppLocaleManager.str(R.string.date_month_january, "يناير")
+                    Calendar.FEBRUARY -> AppLocaleManager.str(R.string.date_month_february, "فبراير")
+                    Calendar.MARCH -> AppLocaleManager.str(R.string.date_month_march, "مارس")
+                    Calendar.APRIL -> AppLocaleManager.str(R.string.date_month_april, "أبريل")
+                    Calendar.MAY -> AppLocaleManager.str(R.string.date_month_may, "مايو")
+                    Calendar.JUNE -> AppLocaleManager.str(R.string.date_month_june, "يونيو")
+                    Calendar.JULY -> AppLocaleManager.str(R.string.date_month_july, "يوليو")
+                    Calendar.AUGUST -> AppLocaleManager.str(R.string.date_month_august, "أغسطس")
+                    Calendar.SEPTEMBER -> AppLocaleManager.str(R.string.date_month_september, "سبتمبر")
+                    Calendar.OCTOBER -> AppLocaleManager.str(R.string.date_month_october, "أكتوبر")
+                    Calendar.NOVEMBER -> AppLocaleManager.str(R.string.date_month_november, "نوفمبر")
+                    Calendar.DECEMBER -> AppLocaleManager.str(R.string.date_month_december, "ديسمبر")
                     else -> ""
                 }
                 return "$dayName ${cal.get(Calendar.DAY_OF_MONTH)} $monthName ${cal.get(Calendar.YEAR)}"

@@ -30,11 +30,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.BookItem
 import com.magd.tanweer.ui.theme.*
 
@@ -274,7 +276,7 @@ fun Canvas3DBookCard(
 
                     if (isDownloaded) {
                         GlassPill(
-                            text = "محمل أوفلاين ✅",
+                            text = stringResource(R.string.canvas_book_downloaded_pill),
                             color = EmeraldGreen,
                             bgColor = EmeraldGreen.copy(alpha = 0.2f)
                         )
@@ -300,7 +302,7 @@ fun Canvas3DBookCard(
                 )
 
                 Text(
-                    text = book.edition ?: "إصدار رسمي - تنوير",
+                    text = book.edition ?: stringResource(R.string.canvas_book_official_edition),
                     fontSize = tanweerTextSize(12f),
                     color = TextMuted,
                     modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
@@ -308,7 +310,7 @@ fun Canvas3DBookCard(
 
                 // Open Book in Internal Reader Button
                 GlassButton(
-                    text = if (isDownloaded) "فتح ومطالعة مباشرة 📖" else "تحميل ومطالعة الكتاب 📖",
+                    text = if (isDownloaded) stringResource(R.string.canvas_book_open_btn) else stringResource(R.string.canvas_book_download_btn),
                     icon = if (isDownloaded) Icons.Default.MenuBook else Icons.Default.CloudDownload,
                     color = if (isDownloaded) EmeraldGreen else primaryColor,
                     textColor = TextOnAccent,
@@ -427,7 +429,13 @@ fun CanvasBookshelfSpine(
                 )
 
                 Text(
-                    text = if (book.title.contains("2") || book.title.contains("ثاني")) "جـ2" else if (book.title.contains("1") || book.title.contains("أول")) "جـ1" else "كتاب",
+                    text = if (book.title.contains("2") || book.title.contains("ثاني")) {
+                        stringResource(R.string.canvas_book_part_2)
+                    } else if (book.title.contains("1") || book.title.contains("أول")) {
+                        stringResource(R.string.canvas_book_part_1)
+                    } else {
+                        stringResource(R.string.canvas_book_generic_label)
+                    },
                     color = accentGold,
                     fontSize = tanweerTextSize(10f),
                     fontWeight = FontWeight.Bold

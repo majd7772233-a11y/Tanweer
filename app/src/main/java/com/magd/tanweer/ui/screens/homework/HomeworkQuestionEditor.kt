@@ -18,21 +18,25 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.*
 import com.magd.tanweer.ui.components.GlassButton
 import com.magd.tanweer.ui.components.GlassCard
 import com.magd.tanweer.ui.components.GlassOutlinedButton
 import com.magd.tanweer.ui.components.GlassPill
 import com.magd.tanweer.ui.theme.*
+import com.magd.tanweer.util.AppLocaleManager
 import java.util.UUID
 
 fun defaultQuestionAuthorInput(type: HomeworkV2QuestionType): QuestionAuthorInput {
-    val optA = QuestionOptionAuthorInput(id = "opt_${UUID.randomUUID().toString().take(8)}", text = "الخيار الأول")
-    val optB = QuestionOptionAuthorInput(id = "opt_${UUID.randomUUID().toString().take(8)}", text = "الخيار الثاني")
+    val optA = QuestionOptionAuthorInput(id = "opt_${UUID.randomUUID().toString().take(8)}", text = AppLocaleManager.str(R.string.hw_editor_default_opt_1, "الخيار الأول"))
+    val optB = QuestionOptionAuthorInput(id = "opt_${UUID.randomUUID().toString().take(8)}", text = AppLocaleManager.str(R.string.hw_editor_default_opt_2, "الخيار الثاني"))
     return when (type) {
         HomeworkV2QuestionType.TRUE_FALSE -> QuestionAuthorInput(
             id = "q_${UUID.randomUUID().toString().take(8)}",
@@ -54,7 +58,7 @@ fun defaultQuestionAuthorInput(type: HomeworkV2QuestionType): QuestionAuthorInpu
         HomeworkV2QuestionType.FILL_BLANK -> QuestionAuthorInput(
             id = "q_${UUID.randomUUID().toString().take(8)}",
             questionType = type.apiValue,
-            promptText = "أكمل الفراغ: _____",
+            promptText = AppLocaleManager.str(R.string.hw_editor_default_fill_prompt, "أكمل الفراغ: _____"),
             points = 1.0,
             answerMode = "BLANKS",
             answerKey = AnswerKeyAuthorInput(blanks = listOf(listOf("")))
@@ -67,7 +71,7 @@ fun defaultQuestionAuthorInput(type: HomeworkV2QuestionType): QuestionAuthorInpu
             QuestionAuthorInput(
                 id = "q_${UUID.randomUUID().toString().take(8)}",
                 questionType = type.apiValue,
-                promptText = "صل كل عنصر بما يناسبه:",
+                promptText = AppLocaleManager.str(R.string.hw_editor_default_match_prompt, "صل كل عنصر بما يناسبه:"),
                 points = 2.0,
                 options = listOf(
                     QuestionOptionAuthorInput(id = left1, text = "", rightId = right1, rightText = ""),
@@ -88,7 +92,7 @@ fun defaultQuestionAuthorInput(type: HomeworkV2QuestionType): QuestionAuthorInpu
             QuestionAuthorInput(
                 id = "q_${UUID.randomUUID().toString().take(8)}",
                 questionType = type.apiValue,
-                promptText = "رتب الخطوات التالية بالترتيب الصحيح:",
+                promptText = AppLocaleManager.str(R.string.hw_editor_default_order_prompt, "رتب الخطوات التالية بالترتيب الصحيح:"),
                 points = 2.0,
                 orderingItems = listOf(item1, item2),
                 answerMode = "ORDERED_LIST",
@@ -112,7 +116,7 @@ fun defaultQuestionAuthorInput(type: HomeworkV2QuestionType): QuestionAuthorInpu
             points = 2.0,
             answerMode = "TEXT_RUBRIC",
             answerKey = AnswerKeyAuthorInput(acceptedTexts = listOf("")),
-            rubricPoints = listOf(RubricPointInput(id = "rb_${UUID.randomUUID().toString().take(6)}", label = "الفكرة الأساسية", keywords = emptyList(), points = 2.0))
+            rubricPoints = listOf(RubricPointInput(id = "rb_${UUID.randomUUID().toString().take(6)}", label = AppLocaleManager.str(R.string.hw_editor_default_rubric_label, "الفكرة الأساسية"), keywords = emptyList(), points = 2.0))
         )
     }
 }
@@ -135,7 +139,7 @@ fun HomeworkQuestionsStepEditor(
         GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = CyanAccent.copy(alpha = 0.45f)) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "إضافة سؤال جديد (مخصص لمادة ${subjectId.removePrefix("sub_")})",
+                    text = stringResource(R.string.hw_editor_add_header, subjectId.removePrefix("sub_")),
                     color = CyanAccent,
                     fontWeight = FontWeight.Bold,
                     fontSize = tanweerTextSize(13f)
@@ -181,7 +185,7 @@ fun HomeworkQuestionsStepEditor(
         if (questions.isEmpty()) {
             GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
                 Text(
-                    text = "لم تتم إضافة أسئلة بعد. اختر نوع السؤال أعلاه لبناء الأسئلة التفاعلية.",
+                    text = stringResource(R.string.hw_editor_empty),
                     color = TextSecondary,
                     fontSize = tanweerTextSize(13f)
                 )
@@ -241,6 +245,7 @@ private fun HomeworkQuestionCardEditor(
     onDelete: () -> Unit,
     onPreview: () -> Unit
 ) {
+    val context = LocalContext.current
     val qType = HomeworkV2QuestionType.fromApi(question.questionType)
     var pointsText by remember(question.id, question.points) {
         mutableStateOf(
@@ -264,26 +269,26 @@ private fun HomeworkQuestionCardEditor(
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     GlassPill(
-                        text = "س${index + 1} • ${qType.icon} ${qType.labelAr}",
+                        text = stringResource(R.string.hw_quiz_q_header, index + 1, qType.icon, qType.labelAr),
                         color = CyanAccent,
                         bgColor = CyanAccent.copy(alpha = 0.14f)
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onPreview, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.Default.Visibility, contentDescription = "معاينة السؤال", tint = ElectricBlue)
+                        Icon(Icons.Default.Visibility, contentDescription = stringResource(R.string.hw_editor_preview_cd), tint = ElectricBlue)
                     }
                     IconButton(onClick = onMoveUp, enabled = index > 0, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.Default.ArrowUpward, contentDescription = "رفع السؤال", tint = TextSecondary)
+                        Icon(Icons.Default.ArrowUpward, contentDescription = stringResource(R.string.hw_editor_up_cd), tint = TextSecondary)
                     }
                     IconButton(onClick = onMoveDown, enabled = index < totalCount - 1, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.Default.ArrowDownward, contentDescription = "خفض السؤال", tint = TextSecondary)
+                        Icon(Icons.Default.ArrowDownward, contentDescription = stringResource(R.string.hw_editor_down_cd), tint = TextSecondary)
                     }
                     IconButton(onClick = onDuplicate, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "نسخ السؤال", tint = WarmAmber)
+                        Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.hw_editor_copy_cd), tint = WarmAmber)
                     }
                     IconButton(onClick = onDelete, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.Default.Delete, contentDescription = "حذف السؤال", tint = RubyRed)
+                        Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.hw_editor_delete_cd), tint = RubyRed)
                     }
                 }
             }
@@ -291,7 +296,7 @@ private fun HomeworkQuestionCardEditor(
             OutlinedTextField(
                 value = question.promptText,
                 onValueChange = { onUpdate(question.copy(promptText = it)) },
-                label = { Text("نص السؤال *") },
+                label = { Text(stringResource(R.string.hw_editor_prompt_label)) },
                 minLines = 2,
                 maxLines = 4,
                 modifier = Modifier
@@ -313,7 +318,7 @@ private fun HomeworkQuestionCardEditor(
                             onUpdate(question.copy(points = parsed))
                         }
                     },
-                    label = { Text("الدرجة") },
+                    label = { Text(stringResource(R.string.hw_editor_points_label)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.width(110.dp)
@@ -329,7 +334,7 @@ private fun HomeworkQuestionCardEditor(
                         checked = question.isRequired,
                         onCheckedChange = { onUpdate(question.copy(isRequired = it)) }
                     )
-                    Text("إلزامي", color = TextPrimary, fontSize = tanweerTextSize(12f))
+                    Text(stringResource(R.string.hw_editor_required_label), color = TextPrimary, fontSize = tanweerTextSize(12f))
                 }
             }
 
@@ -337,14 +342,14 @@ private fun HomeworkQuestionCardEditor(
             when (qType) {
                 HomeworkV2QuestionType.TRUE_FALSE -> {
                     val isTrue = question.answerKey.booleanValue != false
-                    Text("الإجابة الصحيحة:", color = TextSecondary, fontSize = tanweerTextSize(12f))
+                    Text(stringResource(R.string.hw_editor_correct_answer_label), color = TextSecondary, fontSize = tanweerTextSize(12f))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         FilterChip(
                             selected = isTrue,
                             onClick = {
                                 onUpdate(question.copy(answerKey = question.answerKey.copy(booleanValue = true)))
                             },
-                            label = { Text("صح ✅") },
+                            label = { Text(stringResource(R.string.hw_quiz_tf_true)) },
                             modifier = Modifier.weight(1f)
                         )
                         FilterChip(
@@ -352,7 +357,7 @@ private fun HomeworkQuestionCardEditor(
                             onClick = {
                                 onUpdate(question.copy(answerKey = question.answerKey.copy(booleanValue = false)))
                             },
-                            label = { Text("خطأ ❌") },
+                            label = { Text(stringResource(R.string.hw_quiz_tf_false)) },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -365,7 +370,7 @@ private fun HomeworkQuestionCardEditor(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("الخيارات (حدد الصحيح):", color = TextSecondary, fontSize = tanweerTextSize(12f))
+                        Text(stringResource(R.string.hw_editor_options_label), color = TextSecondary, fontSize = tanweerTextSize(12f))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Switch(
                                 checked = isMulti,
@@ -380,7 +385,7 @@ private fun HomeworkQuestionCardEditor(
                                 }
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("اختيار متعدد", color = TextSecondary, fontSize = tanweerTextSize(11f))
+                            Text(stringResource(R.string.hw_editor_multi_select), color = TextSecondary, fontSize = tanweerTextSize(11f))
                         }
                     }
 
@@ -421,7 +426,7 @@ private fun HomeworkQuestionCardEditor(
                                     }
                                     onUpdate(question.copy(options = nextOpts))
                                 },
-                                label = { Text("خيار ${optIdx + 1}") },
+                                label = { Text(stringResource(R.string.hw_editor_option_label, optIdx + 1)) },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -440,7 +445,7 @@ private fun HomeworkQuestionCardEditor(
                                     },
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = "حذف خيار", tint = RubyRed)
+                                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.hw_editor_delete_option_cd), tint = RubyRed)
                                 }
                             }
                         }
@@ -452,13 +457,13 @@ private fun HomeworkQuestionCardEditor(
                             onUpdate(question.copy(options = question.options + QuestionOptionAuthorInput(id = newId, text = "")))
                         }
                     ) {
-                        Text("+ إضافة خيار", color = CyanAccent)
+                        Text(stringResource(R.string.hw_editor_add_option), color = CyanAccent)
                     }
                 }
 
                 HomeworkV2QuestionType.FILL_BLANK -> {
                     val blanks = question.answerKey.blanks.ifEmpty { listOf(listOf("")) }
-                    Text("ملاحظة: استخدم _____ في نص السؤال لتحديد موضع كل فراغ.", color = TextMuted, fontSize = tanweerTextSize(11f))
+                    Text(stringResource(R.string.hw_editor_fill_blank_hint), color = TextMuted, fontSize = tanweerTextSize(11f))
                     blanks.forEachIndexed { bIdx, acceptedList ->
                         val joined = acceptedList.joinToString(" | ")
                         Row(
@@ -475,7 +480,7 @@ private fun HomeworkQuestionCardEditor(
                                     }
                                     onUpdate(question.copy(answerKey = question.answerKey.copy(blanks = nextBlanks)))
                                 },
-                                label = { Text("إجابة الفراغ ${bIdx + 1} (افصل البدائل بـ |)") },
+                                label = { Text(stringResource(R.string.hw_editor_fill_blank_label, bIdx + 1)) },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -492,7 +497,7 @@ private fun HomeworkQuestionCardEditor(
                                     },
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = "حذف فراغ", tint = RubyRed)
+                                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.hw_editor_delete_blank_cd), tint = RubyRed)
                                 }
                             }
                         }
@@ -502,12 +507,12 @@ private fun HomeworkQuestionCardEditor(
                             onUpdate(question.copy(answerKey = question.answerKey.copy(blanks = blanks + listOf(listOf("")))))
                         }
                     ) {
-                        Text("+ إضافة فراغ آخر", color = CyanAccent)
+                        Text(stringResource(R.string.hw_editor_add_blank), color = CyanAccent)
                     }
                 }
 
                 HomeworkV2QuestionType.MATCHING -> {
-                    Text("أزواج التوصيل (العمود الأيمن ↔ المقابل):", color = TextSecondary, fontSize = tanweerTextSize(12f))
+                    Text(stringResource(R.string.hw_editor_matching_header), color = TextSecondary, fontSize = tanweerTextSize(12f))
                     question.options.forEachIndexed { pIdx, item ->
                         val leftId = item.id ?: "l_$pIdx"
                         val rightId = item.rightId ?: "r_$pIdx"
@@ -525,7 +530,7 @@ private fun HomeworkQuestionCardEditor(
                                     val nextPairs = nextOpts.map { mapOf("leftId" to (it.id ?: ""), "rightId" to (it.rightId ?: "")) }
                                     onUpdate(question.copy(options = nextOpts, answerKey = question.answerKey.copy(pairs = nextPairs)))
                                 },
-                                label = { Text("عنصر ${pIdx + 1}") },
+                                label = { Text(stringResource(R.string.hw_editor_matching_left_label, pIdx + 1)) },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -538,7 +543,7 @@ private fun HomeworkQuestionCardEditor(
                                     val nextPairs = nextOpts.map { mapOf("leftId" to (it.id ?: ""), "rightId" to (it.rightId ?: "")) }
                                     onUpdate(question.copy(options = nextOpts, answerKey = question.answerKey.copy(pairs = nextPairs)))
                                 },
-                                label = { Text("المقابل ${pIdx + 1}") },
+                                label = { Text(stringResource(R.string.hw_editor_matching_right_label, pIdx + 1)) },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -551,7 +556,7 @@ private fun HomeworkQuestionCardEditor(
                                     },
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = "حذف زوج", tint = RubyRed)
+                                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.hw_editor_matching_delete_cd), tint = RubyRed)
                                 }
                             }
                         }
@@ -565,12 +570,12 @@ private fun HomeworkQuestionCardEditor(
                             onUpdate(question.copy(options = nextOpts, answerKey = question.answerKey.copy(pairs = nextPairs)))
                         }
                     ) {
-                        Text("+ إضافة زوج جديد", color = CyanAccent)
+                        Text(stringResource(R.string.hw_editor_matching_add), color = CyanAccent)
                     }
                 }
 
                 HomeworkV2QuestionType.ORDERING -> {
-                    Text("أدخل الخطوات بالترتيب الصحيح من الأعلى للأسفل:", color = TextSecondary, fontSize = tanweerTextSize(12f))
+                    Text(stringResource(R.string.hw_editor_ordering_header), color = TextSecondary, fontSize = tanweerTextSize(12f))
                     question.orderingItems.forEachIndexed { oIdx, item ->
                         val itemId = item.id ?: "ord_$oIdx"
                         Row(
@@ -592,7 +597,7 @@ private fun HomeworkQuestionCardEditor(
                                         )
                                     )
                                 },
-                                label = { Text("الخطوة ${oIdx + 1}") },
+                                label = { Text(stringResource(R.string.hw_editor_ordering_step_label, oIdx + 1)) },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -609,7 +614,7 @@ private fun HomeworkQuestionCardEditor(
                                     },
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = "حذف خطوة", tint = RubyRed)
+                                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.hw_editor_ordering_delete_cd), tint = RubyRed)
                                 }
                             }
                         }
@@ -626,7 +631,7 @@ private fun HomeworkQuestionCardEditor(
                             )
                         }
                     ) {
-                        Text("+ إضافة خطوة", color = CyanAccent)
+                        Text(stringResource(R.string.hw_editor_ordering_add), color = CyanAccent)
                     }
                 }
 
@@ -648,7 +653,7 @@ private fun HomeworkQuestionCardEditor(
                                     onUpdate(question.copy(answerKey = question.answerKey.copy(expectedYear = yr)))
                                 }
                             },
-                            label = { Text("السنة المطلوبة *") },
+                            label = { Text(stringResource(R.string.hw_editor_history_year_label)) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier.weight(1f)
@@ -660,20 +665,25 @@ private fun HomeworkQuestionCardEditor(
                                 val tol = raw.toIntOrNull() ?: 0
                                 onUpdate(question.copy(answerKey = question.answerKey.copy(toleranceYears = tol.coerceAtLeast(0))))
                             },
-                            label = { Text("هامش التسامح (سنوات)") },
+                            label = { Text(stringResource(R.string.hw_editor_history_tol_label)) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    val eraLabels = listOf(
+                        "م" to stringResource(R.string.hw_editor_era_ad),
+                        "هـ" to stringResource(R.string.hw_editor_era_ah),
+                        "ق.م" to stringResource(R.string.hw_editor_era_bc)
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("م", "هـ", "ق.م").forEach { era ->
+                        eraLabels.forEach { (era, eraLabel) ->
                             FilterChip(
                                 selected = currentEra == era,
                                 onClick = {
                                     onUpdate(question.copy(answerKey = question.answerKey.copy(era = era)))
                                 },
-                                label = { Text(era) }
+                                label = { Text(eraLabel) }
                             )
                         }
                     }
@@ -695,20 +705,24 @@ private fun HomeworkQuestionCardEditor(
                                 )
                             )
                         },
-                        label = { Text("الإجابة النموذجية والبدائل المقبولة (افصل بـ |)") },
+                        label = { Text(stringResource(R.string.hw_editor_model_answer_label)) },
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
 
                     val rubricJoined = question.rubricPoints
                         .flatMap { it.keywords }
-                        .joinToString("، ")
+                        .joinToString(", ")
                     OutlinedTextField(
                         value = rubricJoined,
                         onValueChange = { raw ->
                             val kws = raw.split("،", ",", "|").map { it.trim() }.filter { it.isNotEmpty() }
                             val firstPoint = question.rubricPoints.firstOrNull()
-                                ?: RubricPointInput(id = "rb_main", label = "معيار التقييم", points = question.points)
+                                ?: RubricPointInput(
+                                    id = "rb_main",
+                                    label = context.getString(R.string.hw_editor_rubric_default_label),
+                                    points = question.points
+                                )
                             onUpdate(
                                 question.copy(
                                     rubricPoints = listOf(
@@ -717,7 +731,7 @@ private fun HomeworkQuestionCardEditor(
                                 )
                             )
                         },
-                        label = { Text("الكلمات المفتاحية لمعيار التصحيح الجزئي (افصل بفاصلة)") },
+                        label = { Text(stringResource(R.string.hw_editor_rubric_keywords_label)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -727,7 +741,7 @@ private fun HomeworkQuestionCardEditor(
             OutlinedTextField(
                 value = question.explanationText.orEmpty(),
                 onValueChange = { onUpdate(question.copy(explanationText = it.ifBlank { null })) },
-                label = { Text("شرح أو تغذية راجعة تُعرض بعد التقييم (اختياري)") },
+                label = { Text(stringResource(R.string.hw_editor_explanation_label)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -746,7 +760,7 @@ fun HomeworkQuestionPreviewDialog(
         containerColor = MidnightSurface,
         title = {
             Text(
-                text = "معاينة الطالب — ${qType.labelAr}",
+                text = stringResource(R.string.hw_editor_preview_title, qType.labelAr),
                 color = CyanAccent,
                 fontWeight = FontWeight.Bold,
                 fontSize = tanweerTextSize(15f)
@@ -760,18 +774,18 @@ fun HomeworkQuestionPreviewDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = question.promptText.ifBlank { "(بدون نص سؤال)" },
+                    text = question.promptText.ifBlank { stringResource(R.string.hw_editor_preview_no_prompt) },
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = tanweerTextSize(14f)
                 )
-                Text("الدرجة: ${question.points} • الإجابة المخفية محجوبة عن الطالب 🔒", color = TextMuted, fontSize = tanweerTextSize(11f))
+                Text(stringResource(R.string.hw_editor_preview_meta, question.points.toString()), color = TextMuted, fontSize = tanweerTextSize(11f))
 
                 when (qType) {
                     HomeworkV2QuestionType.TRUE_FALSE -> {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            GlassPill(text = "صح", color = CyanAccent, bgColor = GlassSurface)
-                            GlassPill(text = "خطأ", color = CyanAccent, bgColor = GlassSurface)
+                            GlassPill(text = stringResource(R.string.hw_editor_preview_tf_true), color = CyanAccent, bgColor = GlassSurface)
+                            GlassPill(text = stringResource(R.string.hw_editor_preview_tf_false), color = CyanAccent, bgColor = GlassSurface)
                         }
                     }
                     HomeworkV2QuestionType.MCQ -> {
@@ -784,7 +798,7 @@ fun HomeworkQuestionPreviewDialog(
                                     .border(1.dp, GlassBorderSubtle, RoundedCornerShape(10.dp))
                                     .padding(10.dp)
                             ) {
-                                Text(opt.text.ifBlank { "خيار" }, color = TextPrimary, fontSize = tanweerTextSize(12f))
+                                Text(opt.text.ifBlank { stringResource(R.string.hw_editor_preview_option_fallback) }, color = TextPrimary, fontSize = tanweerTextSize(12f))
                             }
                         }
                     }
@@ -809,7 +823,7 @@ fun HomeworkQuestionPreviewDialog(
                             value = "",
                             onValueChange = {},
                             enabled = false,
-                            placeholder = { Text("هنا سيكتب الطالب إجابته...") },
+                            placeholder = { Text(stringResource(R.string.hw_editor_preview_student_answer_ph)) },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -818,7 +832,7 @@ fun HomeworkQuestionPreviewDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("إغلاق", color = CyanAccent)
+                Text(stringResource(R.string.common_close), color = CyanAccent)
             }
         }
     )

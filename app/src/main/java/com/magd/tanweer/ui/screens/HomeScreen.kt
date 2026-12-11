@@ -179,9 +179,11 @@ fun HomeScreen(
         }
     }
 
-    val gradeName = currentUser?.gradeId?.let { SchoolHierarchy.getGradeName(it) } ?: "المرحلة الدراسية"
+    val gradeName = currentUser?.gradeId?.let { SchoolHierarchy.getGradeName(it) }
+        ?: stringResource(R.string.home_grade_fallback)
     val sectionAr = currentUser?.sectionId?.let { SchoolHierarchy.getSectionArabicName(it) } ?: ""
-    val studentFirstName = currentUser?.fullName?.split(" ")?.firstOrNull() ?: "طالبنا العزيز"
+    val studentFirstName = currentUser?.fullName?.split(" ")?.firstOrNull()
+        ?: stringResource(R.string.home_student_fallback)
 
     // Time of day dynamic greeting ticker
     var currentTimeMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -198,13 +200,13 @@ fun HomeScreen(
         cal
     }
     val currentHour = remember(currentCalendar) { currentCalendar.get(Calendar.HOUR_OF_DAY) }
-    val greeting = remember(currentHour) {
+    val greeting = stringResource(
         when (currentHour) {
-            in 5..11 -> "صباح الخير"
-            in 12..16 -> "طاب يومك"
-            else -> "مساء الخير"
+            in 5..11 -> R.string.home_greeting_morning
+            in 12..16 -> R.string.home_greeting_afternoon
+            else -> R.string.home_greeting_evening
         }
-    }
+    )
 
     // Determine current & next period dynamically from single source of truth (AcademicTimeEngine)
     val academicStatus = remember(slots, currentCalendar, isWeekend) {
@@ -236,13 +238,17 @@ fun HomeScreen(
                     ) {
                         Column {
                             Text(
-                                text = "$greeting $studentFirstName 👋",
+                                text = stringResource(R.string.home_header_greeting, greeting, studentFirstName),
                                 fontSize = tanweerTextSize(20f),
                                 fontWeight = FontWeight.Black,
                                 color = CyanAccent
                             )
                             Text(
-                                text = "📍 $gradeName — شعبة ($sectionAr)",
+                                text = if (sectionAr.isNotBlank()) {
+                                    stringResource(R.string.home_header_class_with_section, gradeName, sectionAr)
+                                } else {
+                                    stringResource(R.string.home_header_class_no_section, gradeName)
+                                },
                                 fontSize = tanweerTextSize(13f),
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold,
@@ -276,7 +282,7 @@ fun HomeScreen(
                                     // Current Period
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Text("الآن:", fontSize = tanweerTextSize(11f), color = TextMuted, fontWeight = FontWeight.Bold)
+                                            Text(stringResource(R.string.home_status_now), fontSize = tanweerTextSize(11f), color = TextMuted, fontWeight = FontWeight.Bold)
                                             Text(
                                                 text = "${status.activeSlot.subjectIcon} ${status.activeSlot.subjectName}",
                                                 fontSize = tanweerTextSize(14f),
@@ -285,7 +291,7 @@ fun HomeScreen(
                                             )
                                         }
                                         Text(
-                                            text = "الحصة ${status.activeSlot.slotOrder} • ${status.startTime} — ${status.endTime}",
+                                            text = stringResource(R.string.home_status_period_range, status.activeSlot.slotOrder, status.startTime, status.endTime),
                                             fontSize = tanweerTextSize(11f),
                                             color = TextSecondary
                                         )
@@ -306,7 +312,7 @@ fun HomeScreen(
                                         ) {
                                             val (nextStart, _) = com.magd.tanweer.util.AcademicTimeEngine.getSlotEffectiveTimes(status.nextSlot)
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Text("التالي:", fontSize = tanweerTextSize(11f), color = TextMuted, fontWeight = FontWeight.Bold)
+                                                Text(stringResource(R.string.home_status_next), fontSize = tanweerTextSize(11f), color = TextMuted, fontWeight = FontWeight.Bold)
                                                 Text(
                                                     text = "${status.nextSlot.subjectIcon} ${status.nextSlot.subjectName}",
                                                     fontSize = tanweerTextSize(13f),
@@ -315,7 +321,7 @@ fun HomeScreen(
                                                 )
                                             }
                                             Text(
-                                                text = "الحصة ${status.nextSlot.slotOrder} • $nextStart",
+                                                text = stringResource(R.string.home_status_period_start, status.nextSlot.slotOrder, nextStart),
                                                 fontSize = tanweerTextSize(11f),
                                                 color = TextSecondary
                                             )
@@ -340,17 +346,17 @@ fun HomeScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("☕ استراحة بين الحصص", fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = WarmAmber)
-                                        Text("استعد للحصة القادمة", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                                        Text(stringResource(R.string.home_status_break_title), fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = WarmAmber)
+                                        Text(stringResource(R.string.home_status_break_subtitle), fontSize = tanweerTextSize(11f), color = TextSecondary)
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
-                                            text = "الحصة ${status.nextSlot.slotOrder}: ${status.nextSlot.subjectName}",
+                                            text = stringResource(R.string.home_status_break_next_subject, status.nextSlot.slotOrder, status.nextSlot.subjectName),
                                             fontSize = tanweerTextSize(12f),
                                             fontWeight = FontWeight.Bold,
                                             color = TextPrimary
                                         )
-                                        Text("تبدأ الساعة ${status.nextStartTime}", fontSize = tanweerTextSize(11f), color = CyanAccent)
+                                        Text(stringResource(R.string.home_status_break_starts_at, status.nextStartTime), fontSize = tanweerTextSize(11f), color = CyanAccent)
                                     }
                                 }
                             }
@@ -371,11 +377,11 @@ fun HomeScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column {
-                                        Text("🌅 يبدأ الدوام قريبًا", fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                                        Text("الحصة الأولى: ${status.firstSlot.subjectName}", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                                        Text(stringResource(R.string.home_status_before_title), fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                                        Text(stringResource(R.string.home_status_before_first, status.firstSlot.subjectName), fontSize = tanweerTextSize(11f), color = TextSecondary)
                                     }
                                     GlassPill(
-                                        text = "تبدأ ${status.startTime}",
+                                        text = stringResource(R.string.home_status_before_start, status.startTime),
                                         color = CyanAccent,
                                         bgColor = CyanGlow
                                     )
@@ -399,8 +405,8 @@ fun HomeScreen(
                                 ) {
                                     Text("🏁", fontSize = tanweerTextSize(20f))
                                     Column {
-                                        Text("انتهى اليوم الدراسي لهذا اليوم ✓", fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                                        Text("أحسنت! راجع واجباتك ومهامك المدرسية القادمة", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                                        Text(stringResource(R.string.home_status_after_title), fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                                        Text(stringResource(R.string.home_status_after_subtitle), fontSize = tanweerTextSize(11f), color = TextSecondary)
                                     }
                                 }
                             }
@@ -469,10 +475,10 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = if (!hasExamSnapshot) "—" else when (nearestExamDaysLeft) {
-                                null -> "لا اختبارات قادمة"
-                                0 -> "اختبار اليوم!"
-                                1 -> "اختبار غداً"
-                                else -> "بعد $nearestExamDaysLeft أيام"
+                                null -> stringResource(R.string.home_exam_none_upcoming)
+                                0 -> stringResource(R.string.home_exam_today)
+                                1 -> stringResource(R.string.home_exam_tomorrow)
+                                else -> stringResource(R.string.home_exam_in_days, nearestExamDaysLeft)
                             },
                             fontSize = tanweerTextSize(11f),
                             fontWeight = FontWeight.Bold,
@@ -480,7 +486,7 @@ fun HomeScreen(
                             maxLines = 2,
                             softWrap = true
                         )
-                        Text(text = "الاختبارات", fontSize = tanweerTextSize(10f), color = TextMuted)
+                        Text(text = stringResource(R.string.home_exam_card_label), fontSize = tanweerTextSize(10f), color = TextMuted)
                     }
                 }
 
@@ -498,12 +504,17 @@ fun HomeScreen(
                         Text("📷", fontSize = tanweerTextSize(20f))
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = when { !hasDocumentationSnapshot -> "—"; totalSubjectsCount == 0 -> "لا حصص اليوم"; pendingSubjectsMap.isNotEmpty() -> "${pendingSubjectsMap.size} للتوثيق"; else -> "مكتملة ✨" },
+                            text = when {
+                                !hasDocumentationSnapshot -> "—"
+                                totalSubjectsCount == 0 -> stringResource(R.string.home_doc_no_classes)
+                                pendingSubjectsMap.isNotEmpty() -> stringResource(R.string.home_doc_pending_count, pendingSubjectsMap.size)
+                                else -> stringResource(R.string.home_doc_completed)
+                            },
                             fontSize = tanweerTextSize(12f),
                             fontWeight = FontWeight.Bold,
                             color = if (hasDocumentationSnapshot) CyanAccent else TextMuted
                         )
-                        Text(text = "التوثيق", fontSize = tanweerTextSize(10f), color = TextMuted)
+                        Text(text = stringResource(R.string.home_doc_card_label), fontSize = tanweerTextSize(10f), color = TextMuted)
                     }
                 }
             }
@@ -529,19 +540,19 @@ fun HomeScreen(
                                 Text("📢", fontSize = tanweerTextSize(20f))
                                 Column {
                                     Text(
-                                        text = "تعاميم المدرسة الرسمية",
+                                        text = stringResource(R.string.home_announcement_title),
                                         fontSize = tanweerTextSize(14f),
                                         fontWeight = FontWeight.Bold,
                                         color = WarmAmber
                                     )
                                     Text(
-                                        text = "إعلانات صادرة عن إدارة المدرسة",
+                                        text = stringResource(R.string.home_announcement_subtitle),
                                         fontSize = tanweerTextSize(10f),
                                         color = TextSecondary
                                     )
                                 }
                             }
-                            GlassPill(text = "رسمي", color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.12f))
+                            GlassPill(text = stringResource(R.string.home_announcement_official_pill), color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.12f))
                         }
                         schoolAnnouncements.forEachIndexed { index, announcement ->
                             if (index > 0) HorizontalDivider(color = GlassBorderSubtle, thickness = 0.5.dp)
@@ -568,7 +579,7 @@ fun HomeScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Close,
-                                            contentDescription = "إخفاء التعميم من حسابي",
+                                            contentDescription = stringResource(R.string.home_announcement_dismiss_cd),
                                             tint = TextMuted,
                                             modifier = Modifier.size(15.dp)
                                         )
@@ -584,14 +595,18 @@ fun HomeScreen(
                                     )
                                 }
                                 Text(
-                                    text = "${announcement.sourceName ?: "إدارة المدرسة"} • ${announcement.eventDate}",
+                                    text = stringResource(
+                                        R.string.home_announcement_meta,
+                                        announcement.sourceName ?: stringResource(R.string.home_announcement_default_source),
+                                        announcement.eventDate
+                                    ),
                                     fontSize = tanweerTextSize(9f),
                                     color = TextMuted
                                 )
                             }
                         }
                         Text(
-                            text = "عرض جميع التعاميم والفعاليات ←",
+                            text = stringResource(R.string.home_announcement_view_all),
                             fontSize = tanweerTextSize(10f),
                             fontWeight = FontWeight.Bold,
                             color = CyanAccent,
@@ -620,7 +635,7 @@ fun HomeScreen(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("📌", fontSize = tanweerTextSize(18f))
                                 Text(
-                                    text = "خطة إنجاز اليوم (${completedPlanCount}/${dailyPlanItems.size})",
+                                    text = stringResource(R.string.home_plan_title, completedPlanCount, dailyPlanItems.size),
                                     fontSize = tanweerTextSize(15f),
                                     fontWeight = FontWeight.Bold,
                                     color = WarmAmber
@@ -681,7 +696,7 @@ fun HomeScreen(
                                 ) {
                                     Icon(
                                         Icons.Default.Close,
-                                        contentDescription = "حذف من الخطة",
+                                        contentDescription = stringResource(R.string.home_plan_remove_cd),
                                         tint = TextMuted,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -708,13 +723,13 @@ fun HomeScreen(
                             Text(text = "🌴", fontSize = tanweerTextSize(24f))
                             Column {
                                 Text(
-                                    text = "عطلة نهاية الأسبوع — لا توجد حصص اليوم",
+                                    text = stringResource(R.string.home_weekend_title),
                                     fontSize = tanweerTextSize(15f),
                                     fontWeight = FontWeight.Bold,
                                     color = CyanAccent
                                 )
                                 Text(
-                                    text = "استعد لليوم الدراسي القادم: ${TanweerViewModel.getNextSchoolDayName()}",
+                                    text = stringResource(R.string.home_weekend_subtitle, TanweerViewModel.getNextSchoolDayName()),
                                     fontSize = tanweerTextSize(12f),
                                     color = TextSecondary
                                 )
@@ -722,12 +737,12 @@ fun HomeScreen(
                         }
                     } else if (!hasDocumentationSnapshot) {
                         PendingSyncEmptyState(
-                            dataLabel = "الحصص ومواد اليوم",
+                            dataLabel = stringResource(R.string.home_doc_pending_data_label),
                             syncState = aggregateSyncStates(listOf(scopedHomeSyncState, scopedScheduleSyncState))
                         )
                     } else if (totalSubjectsCount == 0) {
                         Text(
-                            text = "لا توجد مواد أكاديمية مجدولة لهذا اليوم.",
+                            text = stringResource(R.string.home_doc_no_academic_subjects),
                             fontSize = tanweerTextSize(12f),
                             color = TextSecondary,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -744,20 +759,20 @@ fun HomeScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column {
                                     Text(
-                                        text = "إنجاز توثيق مواد اليوم الأكاديمية",
+                                        text = stringResource(R.string.home_doc_progress_title),
                                         fontSize = tanweerTextSize(15f),
                                         fontWeight = FontWeight.Bold,
                                         color = TextPrimary
                                     )
                                     Text(
-                                        text = "التوثيق معتمد حسب المادة ($docCount من $totalSubjectsCount مواد) لضمان عدم تكرار الحصص",
+                                        text = stringResource(R.string.home_doc_progress_subtitle, docCount, totalSubjectsCount),
                                         fontSize = tanweerTextSize(11f),
                                         color = TextSecondary
                                     )
                                 }
                             }
                             Text(
-                                text = "${(progressPercent * 100).toInt()}% مكتمل",
+                                text = stringResource(R.string.home_doc_progress_percent, (progressPercent * 100).toInt()),
                                 fontSize = tanweerTextSize(13f),
                                 fontWeight = FontWeight.Bold,
                                 color = if (progressPercent >= 0.8f) EmeraldGreen else WarmAmber
@@ -776,19 +791,19 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "${slots.size} حصص مجدولة • $totalSubjectsCount مواد أصلية",
+                                text = stringResource(R.string.home_doc_slots_summary, slots.size, totalSubjectsCount),
                                 fontSize = tanweerTextSize(11f),
                                 color = TextSecondary
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
-                                    text = "✅ $docCount مواد موثقة",
+                                    text = stringResource(R.string.home_doc_done_badge, docCount),
                                     fontSize = tanweerTextSize(11f),
                                     color = EmeraldGreen,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "🟡 ${pendingSubjectsMap.size} متبقية",
+                                    text = stringResource(R.string.home_doc_remaining_badge, pendingSubjectsMap.size),
                                     fontSize = tanweerTextSize(11f),
                                     color = WarmAmber,
                                     fontWeight = FontWeight.Bold
@@ -822,13 +837,13 @@ fun HomeScreen(
                             Text(text = "🎒", fontSize = tanweerTextSize(22f))
                             Column {
                                 Text(
-                                    text = "ماذا فاتك أثناء الغياب؟",
+                                    text = stringResource(R.string.home_catchup_title),
                                     fontSize = tanweerTextSize(14f),
                                     fontWeight = FontWeight.Bold,
                                     color = CyanAccent
                                 )
                                 Text(
-                                    text = "تصفح ما وثقه زملاؤك منذ $lastOpenDate وحتى اليوم",
+                                    text = stringResource(R.string.home_catchup_subtitle, lastOpenDate ?: ""),
                                     fontSize = tanweerTextSize(11f),
                                     color = TextSecondary
                                 )
@@ -841,14 +856,14 @@ fun HomeScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
-                                    contentDescription = "إخفاء",
+                                    contentDescription = stringResource(R.string.home_catchup_hide_cd),
                                     tint = TextSecondary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = "فتح",
+                                contentDescription = stringResource(R.string.home_catchup_open_cd),
                                 tint = CyanAccent,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -862,7 +877,7 @@ fun HomeScreen(
         if (documentedSubjectsMap.isNotEmpty()) {
             item {
                 Text(
-                    text = "✅ المواد الموثقة اليوم (${documentedSubjectsMap.size} من $totalSubjectsCount مواد أصلية)",
+                    text = stringResource(R.string.home_documented_section_title, documentedSubjectsMap.size, totalSubjectsCount),
                     fontSize = tanweerTextSize(15f),
                     fontWeight = FontWeight.Bold,
                     color = EmeraldGreen,
@@ -871,9 +886,12 @@ fun HomeScreen(
             }
 
             items(documentedSubjectsMap.entries.toList(), key = { it.key }) { (subjectId, slotList) ->
+                val periodsJoiner = stringResource(R.string.home_periods_joiner)
                 val consolidatedSlot = if (slotList.size > 1) {
-                    val orders = slotList.map { it.slotOrder }.sorted().joinToString(" و ")
-                    slotList.first().copy(subjectName = "${slotList.first().subjectName} (الحصص $orders • مادة واحدة)")
+                    val orders = slotList.map { it.slotOrder }.sorted().joinToString(periodsJoiner)
+                    slotList.first().copy(
+                        subjectName = stringResource(R.string.home_documented_consolidated_name, slotList.first().subjectName, orders)
+                    )
                 } else {
                     slotList.first()
                 }
@@ -898,14 +916,14 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "🟡 مواد تحتاج توثيق اليوم",
+                        text = stringResource(R.string.home_pending_section_title),
                         fontSize = tanweerTextSize(15f),
                         fontWeight = FontWeight.Bold,
                         color = WarmAmber
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "(${pendingSubjectsMap.size} مواد)",
+                        text = stringResource(R.string.home_pending_section_count, pendingSubjectsMap.size),
                         fontSize = tanweerTextSize(12f),
                         color = TextMuted
                     )
@@ -913,9 +931,12 @@ fun HomeScreen(
             }
 
             items(pendingSubjectsMap.entries.toList(), key = { it.key }) { (subjectId, slotList) ->
+                val periodsJoiner = stringResource(R.string.home_periods_joiner)
                 val consolidatedPendingSlot = if (slotList.size > 1) {
-                    val orders = slotList.map { it.slotOrder }.sorted().joinToString(" و ")
-                    slotList.first().copy(subjectName = "${slotList.first().subjectName} (الحصص $orders)")
+                    val orders = slotList.map { it.slotOrder }.sorted().joinToString(periodsJoiner)
+                    slotList.first().copy(
+                        subjectName = stringResource(R.string.home_pending_consolidated_name, slotList.first().subjectName, orders)
+                    )
                 } else {
                     slotList.first()
                 }
@@ -1130,7 +1151,11 @@ fun DocumentedSubjectCard(
                             color = TextPrimary
                         )
                         Text(
-                            text = "الحصة ${slot.slotOrder} • ${lessons.size} دروس موثقة (اضغط ${if (expanded) "للإغلاق" else "لفتح الصور"})",
+                            text = stringResource(
+                                if (expanded) R.string.home_lesson_slot_expanded else R.string.home_lesson_slot_collapsed,
+                                slot.slotOrder,
+                                lessons.size
+                            ),
                             fontSize = tanweerTextSize(11f),
                             color = if (expanded) CyanAccent else TextSecondary
                         )
@@ -1141,7 +1166,7 @@ fun DocumentedSubjectCard(
                     IconButton(onClick = onAddMore) {
                         Icon(
                             Icons.Default.Add,
-                            contentDescription = "إضافة صفحة",
+                            contentDescription = stringResource(R.string.home_lesson_add_page_cd),
                             tint = CyanAccent,
                             modifier = Modifier.size(20.dp)
                         )
@@ -1165,14 +1190,14 @@ fun DocumentedSubjectCard(
                 if (lessons.isEmpty()) {
                     if (hasDocumentationSnapshot) {
                         Text(
-                            text = "لا توجد صفحات مسجلة لهذه المادة بعد",
+                            text = stringResource(R.string.home_lesson_empty_pages),
                             fontSize = tanweerTextSize(12f),
                             color = TextMuted,
                             modifier = Modifier.padding(vertical = 4.dp)
                         )
                     } else {
                         PendingSyncEmptyState(
-                            dataLabel = "صفحات ${slot.subjectName}",
+                            dataLabel = stringResource(R.string.home_lesson_pending_pages_label, slot.subjectName),
                             syncState = documentationSyncState
                         )
                     }
@@ -1196,14 +1221,14 @@ fun DocumentedSubjectCard(
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = lesson.title.ifBlank { "درس مادة " + slot.subjectName },
+                                            text = lesson.title.ifBlank { stringResource(R.string.home_lesson_default_title, slot.subjectName) },
                                             fontSize = tanweerTextSize(14f),
                                             fontWeight = FontWeight.SemiBold,
                                             color = TextPrimary
                                         )
                                         if (lesson.authorName.isNotBlank()) {
                                             Text(
-                                                text = "بواسطة: " + lesson.authorName,
+                                                text = stringResource(R.string.home_lesson_author, lesson.authorName),
                                                 fontSize = tanweerTextSize(11f),
                                                 color = TextMuted,
                                                 modifier = Modifier.fillMaxWidth()
@@ -1212,14 +1237,18 @@ fun DocumentedSubjectCard(
                                         GlassMetadataBlock(
                                             badges = {
                                                 GlassPill(
-                                                    text = if (photoCount > 0) "📷 " + photoCount + " صور" else "📝 ملخص",
+                                                    text = if (photoCount > 0) {
+                                                        stringResource(R.string.home_lesson_photos_pill, photoCount)
+                                                    } else {
+                                                        stringResource(R.string.home_lesson_summary_pill)
+                                                    },
                                                     color = if (photoCount > 0) CyanAccent else EmeraldGreen
                                                 )
                                             },
                                             supportingContent = {
                                                 if (lesson.studyDate.isNotBlank()) {
                                                     Text(
-                                                        text = "تاريخ الدرس: " + lesson.studyDate,
+                                                        text = stringResource(R.string.home_lesson_date, lesson.studyDate),
                                                         fontSize = tanweerTextSize(11f),
                                                         color = TextMuted,
                                                         modifier = Modifier.fillMaxWidth()
@@ -1245,7 +1274,7 @@ fun DocumentedSubjectCard(
                                         horizontalArrangement = Arrangement.End
                                     ) {
                                         GlassButton(
-                                            text = "📖 فتح صور السبورة ونقل الدرس للدفتر",
+                                            text = stringResource(R.string.home_lesson_open_board_btn),
                                             onClick = { onViewLesson(lesson) },
                                             color = CyanAccent,
                                             textColor = TextOnAccent,
@@ -1297,7 +1326,7 @@ fun NeedsContributionSubjectCard(
                         color = TextPrimary
                     )
                     Text(
-                        text = "الحصة ${slot.slotOrder} • لم توثق بعد",
+                        text = stringResource(R.string.home_pending_slot_subtitle, slot.slotOrder),
                         fontSize = tanweerTextSize(11f),
                         color = TextSecondary
                     )
@@ -1305,7 +1334,7 @@ fun NeedsContributionSubjectCard(
             }
 
             GlassButton(
-                text = "توثيق 📸",
+                text = stringResource(R.string.home_pending_contribute_btn),
                 onClick = onContribute,
                 modifier = Modifier.height(34.dp),
                 color = CyanAccent

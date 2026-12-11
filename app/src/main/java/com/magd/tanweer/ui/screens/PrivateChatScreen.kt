@@ -1,8 +1,12 @@
 package com.magd.tanweer.ui.screens
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,14 +26,23 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,29 +57,50 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import android.widget.Toast
 import com.magd.tanweer.R
 import com.magd.tanweer.data.local.CachedPrivateConversationEntity
 import com.magd.tanweer.data.local.CachedPrivateMessageEntity
 import com.magd.tanweer.data.remote.PrivateChatContact
 import com.magd.tanweer.ui.TanweerViewModel
+import com.magd.tanweer.ui.components.CanvasCommunityWaveBackdrop
+import com.magd.tanweer.ui.components.CanvasHexMedallion
+import com.magd.tanweer.ui.components.ColorfulGlassCard
+import com.magd.tanweer.ui.components.EmptyStateGlass
+import com.magd.tanweer.ui.components.GlassPill
 import com.magd.tanweer.ui.theme.CyanAccent
+import com.magd.tanweer.ui.theme.ElectricBlue
+import com.magd.tanweer.ui.theme.EmeraldGreen
 import com.magd.tanweer.ui.theme.GlassBorderSubtle
+import com.magd.tanweer.ui.theme.GlassSurface
 import com.magd.tanweer.ui.theme.MidnightBackground
 import com.magd.tanweer.ui.theme.MidnightSurface
+import com.magd.tanweer.ui.theme.PurpleAccent
+import com.magd.tanweer.ui.theme.RubyRed
+import com.magd.tanweer.ui.theme.TextOnAccent
 import com.magd.tanweer.ui.theme.TextPrimary
 import com.magd.tanweer.ui.theme.TextSecondary
+import com.magd.tanweer.ui.theme.WarmAmber
 import com.magd.tanweer.ui.theme.tanweerTextSize
-import kotlinx.coroutines.flow.flowOf
 import java.text.DateFormat
 import java.util.Date
+import kotlin.math.absoluteValue
+import kotlinx.coroutines.flow.flowOf
+
+private val peerPalette = listOf(ElectricBlue, EmeraldGreen, WarmAmber, RubyRed, PurpleAccent, CyanAccent)
+
+private fun peerColor(seed: String): Color {
+    val idx = (seed.hashCode().absoluteValue) % peerPalette.size
+    return peerPalette[idx]
+}
 
 @Composable
 fun PrivateChatScreen(
@@ -190,9 +225,7 @@ fun PrivateChatScreen(
                     contactsLoading = false
                 }
             },
-            onToggleArchived = {
-                showArchived = !showArchived
-            },
+            onToggleArchived = { showArchived = !showArchived },
             onRefresh = { viewModel.refreshPrivateConversations(showArchived) },
             onOpen = { conversation ->
                 activePeerName = conversation.peerName
@@ -202,7 +235,6 @@ fun PrivateChatScreen(
     } else {
         PrivateConversationThread(
             accountId = accountId,
-            conversationId = activeConversationId!!,
             peerName = activeConversation?.peerName ?: activePeerName,
             conversation = activeConversation,
             archived = showArchived,
@@ -280,33 +312,102 @@ private fun PrivateConversationInbox(
     onOpen: (CachedPrivateConversationEntity) -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().background(MidnightBackground).padding(16.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MidnightBackground)
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("?  " + stringResource(R.string.private_chat_back)) }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.private_chat_title), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                Text(stringResource(R.string.private_chat_subtitle), color = TextSecondary, fontSize = tanweerTextSize(10f))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .border(1.dp, PurpleAccent.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+        ) {
+            CanvasCommunityWaveBackdrop(
+                primaryColor = PurpleAccent,
+                secondaryColor = ElectricBlue,
+                accentColor = WarmAmber,
+                modifier = Modifier.matchParentSize()
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.private_chat_back),
+                            tint = CyanAccent
+                        )
+                    }
+                    CanvasHexMedallion(color = PurpleAccent, modifier = Modifier.size(38.dp)) {
+                        Icon(Icons.Default.ChatBubbleOutline, contentDescription = null, tint = PurpleAccent, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.private_chat_title),
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Black,
+                            fontSize = tanweerTextSize(18f)
+                        )
+                        Text(
+                            text = stringResource(R.string.private_chat_subtitle),
+                            color = TextSecondary,
+                            fontSize = tanweerTextSize(11f)
+                        )
+                    }
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = stringResource(R.string.private_chat_refresh),
+                            tint = CyanAccent
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = onNewConversation,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = TextOnAccent)
+                    ) {
+                        Icon(Icons.Default.AddComment, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.private_chat_new), fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onToggleArchived,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, WarmAmber.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = if (archived) stringResource(R.string.private_chat_unarchive) else stringResource(R.string.private_chat_archive),
+                            color = WarmAmber,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
-            TextButton(onClick = onRefresh) { Text(stringResource(R.string.private_chat_refresh)) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Button(
-                onClick = onNewConversation,
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = MidnightBackground)
-            ) { Text("?  " + stringResource(R.string.private_chat_new), fontWeight = FontWeight.Bold) }
-            TextButton(onClick = onToggleArchived) {
-                Text(if (archived) stringResource(R.string.private_chat_unarchive) else stringResource(R.string.private_chat_archive))
-            }
-        }
+
         if (conversations.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    stringResource(R.string.private_chat_empty),
-                    color = TextSecondary,
-                    fontSize = tanweerTextSize(13f)
+                EmptyStateGlass(
+                    title = stringResource(R.string.private_chat_title),
+                    subtitle = stringResource(R.string.private_chat_empty),
+                    icon = "💬"
                 )
             }
         } else {
@@ -316,31 +417,57 @@ private fun PrivateConversationInbox(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(conversations, key = { it.accountId + "_" + it.id }) { conversation ->
-                    Card(
+                    val ringColor = peerColor(conversation.peerUserId.ifBlank { conversation.peerName })
+                    ColorfulGlassCard(
+                        accentColor = ringColor,
                         modifier = Modifier.fillMaxWidth(),
                         onClick = { onOpen(conversation) },
-                        colors = CardDefaults.cardColors(containerColor = MidnightSurface),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderSubtle),
-                        shape = RoundedCornerShape(18.dp)
+                        contentPadding = 14.dp
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
-                                modifier = Modifier.size(42.dp).clip(CircleShape).background(CyanAccent.copy(alpha = 0.14f)),
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(ringColor.copy(alpha = 0.28f), PurpleAccent.copy(alpha = 0.16f))
+                                        )
+                                    )
+                                    .border(1.5.dp, ringColor.copy(alpha = 0.7f), CircleShape),
                                 contentAlignment = Alignment.Center
-                            ) { Text(conversation.peerName.take(1).uppercase(), color = CyanAccent, fontWeight = FontWeight.Bold) }
+                            ) {
+                                Text(
+                                    text = conversation.peerName.take(1).uppercase(),
+                                    color = ringColor,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(conversation.peerName, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                                Text(conversation.lastMessage ?: stringResource(R.string.private_chat_no_messages), color = TextSecondary, fontSize = tanweerTextSize(10f), maxLines = 1)
+                                Text(
+                                    text = conversation.peerName,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = conversation.lastMessage ?: stringResource(R.string.private_chat_no_messages),
+                                    color = TextSecondary,
+                                    fontSize = tanweerTextSize(11f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             if (conversation.unreadCount > 0) {
-                                Surface(shape = CircleShape, color = CyanAccent) {
+                                Surface(shape = CircleShape, color = ringColor) {
                                     Text(
-                                        conversation.unreadCount.coerceAtMost(99).toString(),
-                                        color = MidnightBackground,
+                                        text = conversation.unreadCount.coerceAtMost(99).toString(),
+                                        color = TextOnAccent,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
@@ -359,7 +486,6 @@ private fun PrivateConversationInbox(
 @Composable
 private fun PrivateConversationThread(
     accountId: String,
-    conversationId: String,
     peerName: String,
     conversation: CachedPrivateConversationEntity?,
     archived: Boolean,
@@ -381,52 +507,97 @@ private fun PrivateConversationThread(
 ) {
     val listState = rememberLazyListState()
     val blocked = conversation?.let { it.blockedByMe == 1 || it.blockedByPeer == 1 } ?: false
+    val accent = peerColor(conversation?.peerUserId ?: peerName)
+
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
     }
+
     Column(
-        modifier = Modifier.fillMaxSize().background(MidnightBackground).padding(12.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MidnightBackground)
+            .padding(12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("?") }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(peerName.ifBlank { stringResource(R.string.private_chat_title) }, color = CyanAccent, fontWeight = FontWeight.Bold)
-                if (blocked) Text(stringResource(R.string.private_chat_blocked), color = TextSecondary, fontSize = 10.sp)
-            }
-            TextButton(onClick = onRefresh) { Text("?") }
-            Box {
-                TextButton(onClick = { onMenuChange(true) }) { Text("?", fontSize = 22.sp) }
-                DropdownMenu(expanded = menuExpanded, onDismissRequest = { onMenuChange(false) }) {
-                    DropdownMenuItem(
-                        text = { Text(if (archived) stringResource(R.string.private_chat_unarchive) else stringResource(R.string.private_chat_archive)) },
-                        onClick = { onMenuChange(false); onArchive() }
+        ColorfulGlassCard(
+            accentColor = accent,
+            secondaryColor = ElectricBlue,
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = 10.dp
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.private_chat_back),
+                        tint = CyanAccent
                     )
-                    DropdownMenuItem(
-                        text = { Text(
-                            if (conversation?.notificationsEnabled == 1)
-                                stringResource(R.string.private_chat_notifications_on)
-                            else stringResource(R.string.private_chat_notifications_off)
-                        ) },
-                        onClick = { onMenuChange(false); onNotifications(conversation?.notificationsEnabled != 1) }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = peerName.ifBlank { stringResource(R.string.private_chat_title) },
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.private_chat_settings) + " ? 8h") },
-                        onClick = { onMenuChange(false); onMute() }
+                    if (blocked) {
+                        Text(stringResource(R.string.private_chat_blocked), color = RubyRed, fontSize = 11.sp)
+                    }
+                }
+                IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = stringResource(R.string.private_chat_refresh),
+                        tint = CyanAccent
                     )
-                    DropdownMenuItem(
-                        text = { Text(
-                            if (conversation?.blockedByMe == 1)
-                                stringResource(R.string.private_chat_unblock)
-                            else stringResource(R.string.private_chat_block)
-                        ) },
-                        onClick = {
-                            onMenuChange(false)
-                            if (conversation?.blockedByMe == 1) onUnblock() else onBlock()
-                        }
-                    )
+                }
+                Box {
+                    IconButton(onClick = { onMenuChange(true) }, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = stringResource(R.string.private_chat_settings),
+                            tint = CyanAccent
+                        )
+                    }
+                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { onMenuChange(false) }) {
+                        DropdownMenuItem(
+                            text = { Text(if (archived) stringResource(R.string.private_chat_unarchive) else stringResource(R.string.private_chat_archive)) },
+                            onClick = { onMenuChange(false); onArchive() }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (conversation?.notificationsEnabled == 1)
+                                        stringResource(R.string.private_chat_notifications_on)
+                                    else stringResource(R.string.private_chat_notifications_off)
+                                )
+                            },
+                            onClick = { onMenuChange(false); onNotifications(conversation?.notificationsEnabled != 1) }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.private_chat_mute_8h)) },
+                            onClick = { onMenuChange(false); onMute() }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (conversation?.blockedByMe == 1)
+                                        stringResource(R.string.private_chat_unblock)
+                                    else stringResource(R.string.private_chat_block),
+                                    color = RubyRed
+                                )
+                            },
+                            onClick = {
+                                onMenuChange(false)
+                                if (conversation?.blockedByMe == 1) onUnblock() else onBlock()
+                            }
+                        )
+                    }
                 }
             }
         }
+
         Spacer(Modifier.height(8.dp))
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -447,27 +618,49 @@ private fun PrivateConversationThread(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start
                 ) {
-                    Card(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.86f)
+                            .fillMaxWidth(0.84f)
+                            .clip(
+                                RoundedCornerShape(
+                                    topStart = 18.dp,
+                                    topEnd = 18.dp,
+                                    bottomStart = if (mine) 18.dp else 4.dp,
+                                    bottomEnd = if (mine) 4.dp else 18.dp
+                                )
+                            )
+                            .background(
+                                if (mine) {
+                                    Brush.linearGradient(
+                                        listOf(ElectricBlue.copy(alpha = 0.24f), CyanAccent.copy(alpha = 0.14f))
+                                    )
+                                } else {
+                                    Brush.linearGradient(
+                                        listOf(GlassSurface, MidnightSurface)
+                                    )
+                                }
+                            )
+                            .border(
+                                1.dp,
+                                if (mine) CyanAccent.copy(alpha = 0.42f) else accent.copy(alpha = 0.28f),
+                                RoundedCornerShape(
+                                    topStart = 18.dp,
+                                    topEnd = 18.dp,
+                                    bottomStart = if (mine) 18.dp else 4.dp,
+                                    bottomEnd = if (mine) 4.dp else 18.dp
+                                )
+                            )
                             .combinedClickable(
                                 onClick = {},
                                 onLongClick = { if (!mine) onReportMessage(message.id) }
-                            ),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (mine) CyanAccent.copy(alpha = 0.16f) else MidnightSurface
-                        ),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            if (mine) CyanAccent.copy(alpha = 0.35f) else GlassBorderSubtle
-                        )
+                            )
+                            .padding(12.dp)
                     ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
+                        Column {
                             Text(
-                                if (message.deletedAt != null) stringResource(R.string.private_chat_deleted) else message.body,
+                                text = if (message.deletedAt != null) stringResource(R.string.private_chat_deleted) else message.body,
                                 color = TextPrimary,
-                                fontSize = tanweerTextSize(12f)
+                                fontSize = tanweerTextSize(13f)
                             )
                             Spacer(Modifier.height(4.dp))
                             Row(
@@ -477,16 +670,16 @@ private fun PrivateConversationThread(
                             ) {
                                 if (mine && message.status == "FAILED") {
                                     TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-                                        Text(stringResource(R.string.private_chat_retry), color = Color(0xFFFFB36B), fontSize = 9.sp)
+                                        Text(stringResource(R.string.private_chat_retry), color = WarmAmber, fontSize = 10.sp)
                                     }
                                 } else if (mine && message.status == "SENDING") {
-                                    Text(stringResource(R.string.private_chat_pending), color = TextSecondary, fontSize = 9.sp)
+                                    Text(stringResource(R.string.private_chat_pending), color = TextSecondary, fontSize = 10.sp)
                                 }
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(message.createdAt)),
+                                    text = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(message.createdAt)),
                                     color = TextSecondary,
-                                    fontSize = 9.sp
+                                    fontSize = 10.sp
                                 )
                             }
                         }
@@ -506,15 +699,31 @@ private fun PrivateConversationThread(
                     modifier = Modifier.weight(1f),
                     placeholder = { Text(stringResource(R.string.private_chat_message_hint)) },
                     shape = RoundedCornerShape(20.dp),
-                    maxLines = 4
+                    maxLines = 4,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = CyanAccent,
+                        unfocusedBorderColor = GlassBorderSubtle,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        cursorColor = CyanAccent
+                    )
                 )
-                Button(
+                IconButton(
                     onClick = onSend,
                     enabled = composerText.isNotBlank(),
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = MidnightBackground)
-                ) { Text("?", fontSize = 17.sp) }
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (composerText.isNotBlank()) CyanAccent else CyanAccent.copy(alpha = 0.4f)
+                        )
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Send,
+                        contentDescription = stringResource(R.string.private_chats_send),
+                        tint = TextOnAccent
+                    )
+                }
             }
         }
     }
@@ -548,7 +757,7 @@ private fun PrivateContactsDialog(
                                 val section = listOfNotNull(
                                     contact.gradeId?.toString(),
                                     contact.sectionId?.takeIf { it.isNotBlank() }
-                                ).joinToString(" ? ")
+                                ).joinToString(" • ")
                                 if (section.isNotBlank()) Text(section, color = TextSecondary, fontSize = 10.sp)
                             }
                         }
@@ -557,7 +766,8 @@ private fun PrivateContactsDialog(
             }
         },
         confirmButton = { TextButton(onClick = onRefresh) { Text(stringResource(R.string.private_chat_refresh)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.private_chat_cancel)) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.private_chat_cancel)) } },
+        containerColor = MidnightSurface
     )
 }
 
@@ -603,6 +813,7 @@ private fun PrivateMessageReportDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !sending) { Text(stringResource(R.string.private_chat_cancel)) }
-        }
+        },
+        containerColor = MidnightSurface
     )
 }

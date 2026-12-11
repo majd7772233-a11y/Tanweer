@@ -28,9 +28,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.StudentHomeworkCardV2
 import com.magd.tanweer.data.model.SubmitHandwrittenNotebookResponse
 import com.magd.tanweer.ui.TanweerViewModel
@@ -58,10 +61,16 @@ fun HomeworkSubmissionScreen(
     viewModel: TanweerViewModel,
     homework: StudentHomeworkCardV2,
     returnedReason: String? = null,
+    pagesToRetake: List<Int> = emptyList(),
     onClose: (submitted: Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val studentId = currentUser?.id.orEmpty()
+    val pendingQueue by viewModel.homeworkV2Repository
+        .observeHandwrittenQueueForHomework(studentId, homework.id)
+        .collectAsStateWithLifecycle(initialValue = emptyList())
 
     val pagesSaver = remember(context) {
         scanPageListSaver<HomeworkScanPage>(
@@ -180,7 +189,7 @@ fun HomeworkSubmissionScreen(
             pendingCameraPath = target.file.absolutePath
             cameraLauncher.launch(target.contentUri)
         } else {
-            Toast.makeText(context, "يرجى منح إذن الكاميرا لتصوير صفحات الدفتر", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, context.getString(R.string.hw_notebook_camera_perm_toast), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -200,14 +209,14 @@ fun HomeworkSubmissionScreen(
             GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = EmeraldGreen) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldGreen, modifier = Modifier.size(48.dp))
-                    Text("تم تسليم صفحات الدفتر بنجاح", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = tanweerTextSize(18f))
+                    Text(stringResource(R.string.hw_notebook_success_title), color = TextPrimary, fontWeight = FontWeight.Black, fontSize = tanweerTextSize(18f))
                     Text(
-                        text = "عدد الصفحات المرفوعة: ${receipt!!.pagesCount} • الحالة: بانتظار مراجعة المعلم",
+                        text = stringResource(R.string.hw_notebook_success_meta, receipt!!.pagesCount),
                         color = WarmAmber,
                         fontSize = tanweerTextSize(13f)
                     )
                     GlassButton(
-                        text = "العودة للواجبات",
+                        text = stringResource(R.string.hw_notebook_back_to_list),
                         color = CyanAccent,
                         textColor = TextOnAccent,
                         onClick = { onClose(true) },
@@ -236,10 +245,10 @@ fun HomeworkSubmissionScreen(
                 onClick = { onClose(false) },
                 modifier = Modifier.minimumInteractiveComponentSize()
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = CyanAccent)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back), tint = CyanAccent)
             }
             Column {
-                Text("تسليم حل الدفتر 📓", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(15f))
+                Text(stringResource(R.string.hw_notebook_header_title), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(15f))
                 Text(homework.title, color = TextSecondary, fontSize = tanweerTextSize(12f))
             }
         }
@@ -249,16 +258,85 @@ fun HomeworkSubmissionScreen(
             contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (!returnedReason.isNullOrBlank()) {
+            if (!returnedReason.isNullOrBlank() || pagesToRetake.isNotEmpty()) {
                 item {
                     GlassCard(
                         modifier = Modifier.fillMaxWidth(),
                         backgroundColor = WarmAmber.copy(alpha = 0.14f),
                         borderColor = WarmAmber
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("إعادة تسليم مطلوبة من المعلم:", color = WarmAmber, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(13f))
-                            Text(returnedReason, color = TextPrimary, fontSize = tanweerTextSize(12f))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(stringResource(R.string.hw_notebook_return_required), color = WarmAmber, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(13f))
+                            if (!returnedReason.isNullOrBlank()) {
+                                Text(returnedReason, color = TextPrimary, fontSize = tanweerTextSize(12f))
+                            }
+                            if (pagesToRetake.isNotEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.hw_v2_pages_to_retake_title) + ": " +
+                                        pagesToRetake.joinToString(", ") { context.getString(R.string.hw_notebook_page_item, it) },
+                                    color = WarmAmber,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = tanweerTextSize(11.5f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (pendingQueue.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pendingQueue.forEach { qItem ->
+                            GlassCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("notebook_offline_queue_card"),
+                                backgroundColor = MidnightSurface,
+                                borderColor = WarmAmber.copy(alpha = 0.65f)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.hw_v2_offline_pending_badge),
+                                        color = WarmAmber,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = tanweerTextSize(12f)
+                                    )
+                                    if (!qItem.lastError.isNullOrBlank()) {
+                                        Text(qItem.lastError!!, color = TextSecondary, fontSize = tanweerTextSize(11f))
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        GlassButton(
+                                            text = stringResource(R.string.hw_v2_offline_retry_send),
+                                            color = CyanAccent,
+                                            textColor = TextOnAccent,
+                                            enabled = !isUploading,
+                                            onClick = {
+                                                isUploading = true
+                                                uploadError = null
+                                                scope.launch {
+                                                    val res = viewModel.homeworkV2Repository.retryHandwrittenQueueItem(qItem)
+                                                    isUploading = false
+                                                    res.onSuccess { receipt = it }
+                                                        .onFailure { uploadError = it.message }
+                                                }
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(
+                                            enabled = !isUploading,
+                                            onClick = {
+                                                scope.launch {
+                                                    viewModel.homeworkV2Repository.cancelHandwrittenQueueItem(qItem.idempotencyKey)
+                                                }
+                                            },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Text(stringResource(R.string.common_delete), color = RubyRed)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -270,7 +348,7 @@ fun HomeworkSubmissionScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     GlassOutlinedButton(
-                        text = "تصوير بالكاميرا 📷",
+                        text = stringResource(R.string.hw_notebook_camera_btn),
                         onClick = {
                             val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                                 PackageManager.PERMISSION_GRANTED
@@ -285,7 +363,7 @@ fun HomeworkSubmissionScreen(
                         modifier = Modifier.weight(1f).testTag("notebook_camera_btn")
                     )
                     GlassButton(
-                        text = "اختيار من المعرض 🖼️",
+                        text = stringResource(R.string.hw_notebook_picker_btn),
                         color = CyanAccent,
                         textColor = TextOnAccent,
                         onClick = {
@@ -302,7 +380,7 @@ fun HomeworkSubmissionScreen(
                 OutlinedTextField(
                     value = studentNote,
                     onValueChange = { studentNote = it },
-                    label = { Text("ملاحظة للمعلم (اختياري)") },
+                    label = { Text(stringResource(R.string.hw_notebook_note_label)) },
                     minLines = 2,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth()
@@ -324,8 +402,8 @@ fun HomeworkSubmissionScreen(
             if (pages.isEmpty()) {
                 item {
                     EmptyStateGlass(
-                        title = "لا توجد صفحات مضافة بعد",
-                        subtitle = "صوّر صفحة الدفتر أو اختر الصور من جهازك ثم راجع الترتيب والوضوح قبل الإرسال.",
+                        title = stringResource(R.string.hw_notebook_empty_title),
+                        subtitle = stringResource(R.string.hw_notebook_empty_subtitle),
                         icon = "📓"
                     )
                 }
@@ -338,7 +416,7 @@ fun HomeworkSubmissionScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("صفحة ${idx + 1}", color = CyanAccent, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.hw_notebook_page_item, idx + 1), color = CyanAccent, fontWeight = FontWeight.Bold)
                                 Row {
                                     IconButton(
                                         enabled = idx > 0,
@@ -351,7 +429,7 @@ fun HomeworkSubmissionScreen(
                                         },
                                         modifier = Modifier.minimumInteractiveComponentSize()
                                     ) {
-                                        Icon(Icons.Default.ArrowUpward, contentDescription = "تحريك لأعلى", tint = TextSecondary)
+                                        Icon(Icons.Default.ArrowUpward, contentDescription = stringResource(R.string.hw_notebook_move_up_cd), tint = TextSecondary)
                                     }
                                     IconButton(
                                         enabled = idx < pages.lastIndex,
@@ -364,13 +442,13 @@ fun HomeworkSubmissionScreen(
                                         },
                                         modifier = Modifier.minimumInteractiveComponentSize()
                                     ) {
-                                        Icon(Icons.Default.ArrowDownward, contentDescription = "تحريك لأسفل", tint = TextSecondary)
+                                        Icon(Icons.Default.ArrowDownward, contentDescription = stringResource(R.string.hw_notebook_move_down_cd), tint = TextSecondary)
                                     }
                                     IconButton(
                                         onClick = { reprocessPage(page, (page.rotation + 90f) % 360f, page.autoEnhance) },
                                         modifier = Modifier.minimumInteractiveComponentSize()
                                     ) {
-                                        Icon(Icons.Default.RotateRight, contentDescription = "تدوير الصورة", tint = CyanAccent)
+                                        Icon(Icons.Default.RotateRight, contentDescription = stringResource(R.string.hw_notebook_rotate_cd), tint = CyanAccent)
                                     }
                                     IconButton(
                                         onClick = { reprocessPage(page, page.rotation, !page.autoEnhance) },
@@ -378,7 +456,7 @@ fun HomeworkSubmissionScreen(
                                     ) {
                                         Icon(
                                             Icons.Default.AutoFixHigh,
-                                            contentDescription = "تحسين الوضوح",
+                                            contentDescription = stringResource(R.string.hw_notebook_enhance_cd),
                                             tint = if (page.autoEnhance) EmeraldGreen else TextMuted
                                         )
                                     }
@@ -386,7 +464,7 @@ fun HomeworkSubmissionScreen(
                                         onClick = { pages = pages.filterNot { it.id == page.id } },
                                         modifier = Modifier.minimumInteractiveComponentSize()
                                     ) {
-                                        Icon(Icons.Default.Delete, contentDescription = "حذف الصفحة", tint = RubyRed)
+                                        Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.hw_notebook_delete_page_cd), tint = RubyRed)
                                     }
                                 }
                             }
@@ -398,7 +476,7 @@ fun HomeworkSubmissionScreen(
                             } else if (page.displayBitmap != null) {
                                 Image(
                                     bitmap = page.displayBitmap.asImageBitmap(),
-                                    contentDescription = "معاينة صفحة الدفتر ${idx + 1}",
+                                    contentDescription = stringResource(R.string.hw_notebook_preview_cd, idx + 1),
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -418,40 +496,36 @@ fun HomeworkSubmissionScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MidnightSurface)
+                .navigationBarsPadding()
                 .padding(16.dp)
         ) {
             val readyPages = pages.mapNotNull { it.processedResult?.file }
             GlassButton(
-                text = if (isUploading) "جاري رفع ${pages.size} صفحة..." else "رفع وتسليم الدفتر (${pages.size} صفحات) ✅",
+                text = if (isUploading) stringResource(R.string.hw_notebook_uploading_btn, pages.size) else stringResource(R.string.hw_notebook_submit_btn, pages.size),
                 color = EmeraldGreen,
                 textColor = TextOnAccent,
                 enabled = !isUploading && readyPages.isNotEmpty() && pages.none { it.isProcessing },
                 onClick = {
+                    if (studentId.isBlank()) {
+                        uploadError = context.getString(R.string.hw_notebook_no_account_err)
+                        return@GlassButton
+                    }
                     isUploading = true
                     uploadError = null
                     scope.launch {
-                        val uploadedUrls = mutableListOf<String>()
-                        for (file in readyPages) {
-                            val up = viewModel.homeworkV2Repository.uploadHomeworkImageFile(file)
-                            if (up.isFailure) {
-                                isUploading = false
-                                uploadError = up.exceptionOrNull()?.message ?: "تعذر رفع إحدى الصور، أعد المحاولة."
-                                return@launch
-                            }
-                            uploadedUrls.add(up.getOrThrow())
-                        }
-                        val submitRes = viewModel.homeworkV2Repository.submitHandwrittenNotebook(
+                        val submitRes = viewModel.homeworkV2Repository.submitHandwrittenNotebookFromLocalFiles(
                             homeworkId = homework.id,
-                            mediaUrls = uploadedUrls,
+                            studentId = studentId,
+                            localFilePaths = readyPages.map { it.absolutePath },
                             studentNote = studentNote,
-                            idempotencyKey = submissionIdempotencyKey
+                            existingIdempotencyKey = submissionIdempotencyKey
                         )
                         isUploading = false
                         submitRes.onSuccess {
                             pages.forEach { p -> ImageProcessingUtils.deleteDraftSource(context, p.uri) }
                             receipt = it
                         }.onFailure { err ->
-                            uploadError = err.message ?: "تعذر تأكيد تسليم الدفتر"
+                            uploadError = err.message ?: context.getString(R.string.hw_notebook_submit_fail_err)
                         }
                     }
                 },

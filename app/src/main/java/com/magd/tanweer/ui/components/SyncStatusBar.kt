@@ -80,7 +80,7 @@ fun SyncStatusBar(
                     CyanAccent.copy(alpha = 0.5f),
                     CyanAccent,
                     Icons.Default.Refresh,
-                    "جاري المزامنة مع السيرفر وتحديث البيانات..."
+                    stringResource(R.string.sync_bar_syncing)
                 )
             }
             is SyncState.OfflineCached -> {
@@ -90,7 +90,7 @@ fun SyncStatusBar(
                     WarmAmber.copy(alpha = 0.6f),
                     WarmAmber,
                     Icons.Default.CloudOff,
-                    "⚡ وضع الأوفلاين • آخر تحديث: $timeStr"
+                    stringResource(R.string.sync_bar_offline, timeStr)
                 )
             }
             is SyncState.Error -> {
@@ -99,7 +99,7 @@ fun SyncStatusBar(
                     RubyRed.copy(alpha = 0.6f),
                     RubyRed,
                     Icons.Default.Warning,
-                    if (syncState.isOffline) "⚡ تعذر الاتصال بالسيرفر • تعمل محلياً" else syncState.message
+                    if (syncState.isOffline) stringResource(R.string.sync_bar_error_offline) else syncState.message
                 )
             }
             is SyncState.Success -> {
@@ -109,7 +109,7 @@ fun SyncStatusBar(
                     EmeraldGreen.copy(alpha = 0.4f),
                     EmeraldGreen,
                     Icons.Default.Done,
-                    "مُحدّث • آخر مزامنة: $timeStr"
+                    stringResource(R.string.sync_bar_success, timeStr)
                 )
             }
             is SyncState.Idle -> {
@@ -118,7 +118,7 @@ fun SyncStatusBar(
                     GlassBorderSubtle,
                     TextSecondary,
                     Icons.Default.Refresh,
-                    "جاهز للمزامنة"
+                    stringResource(R.string.sync_bar_idle)
                 )
             }
         }
@@ -203,7 +203,7 @@ fun SyncStatusBar(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
-                            contentDescription = "تحديث الآن",
+                            contentDescription = stringResource(R.string.sync_bar_refresh_cd),
                             tint = if (isBusy) textColor.copy(alpha = 0.4f) else textColor,
                             modifier = Modifier
                                 .size(15.dp)
@@ -232,13 +232,13 @@ fun PendingSyncEmptyState(
     }
     val message = when (syncState) {
         is SyncState.Loading, is SyncState.Refreshing ->
-            "جارٍ التحقق من $dataLabel مع الخادم؛ لن نعرض القائمة فارغة قبل اكتمال المزامنة."
+            stringResource(R.string.sync_pending_loading, dataLabel)
         is SyncState.OfflineCached ->
-            "لا توجد سجلات محفوظة محلياً لـ$dataLabel؛ لا يمكن تأكيد خلو القائمة أثناء عدم الاتصال."
+            stringResource(R.string.sync_pending_offline, dataLabel)
         is SyncState.Error ->
-            "تعذّر تأكيد حالة $dataLabel. أعد المحاولة من شريط المزامنة."
+            stringResource(R.string.sync_pending_error, dataLabel)
         is SyncState.Idle ->
-            "لم يتم التحقق من $dataLabel بعد؛ لذلك لم نؤكد أن القائمة فارغة."
+            stringResource(R.string.sync_pending_idle, dataLabel)
         is SyncState.Success -> return
     }
 
@@ -316,10 +316,10 @@ fun formatRelativeTime(timestamp: Long): String {
     val hours = minutes / 60
 
     return when {
-        diff < 0 -> "الآن"
-        seconds < 60 -> "منذ لحظات"
-        minutes < 60 -> "منذ $minutes دقيقة"
-        hours < 24 -> "منذ $hours ساعة"
-        else -> "منذ أكثر من يوم"
+        diff < 0 -> com.magd.tanweer.util.AppLocaleManager.str(R.string.sync_time_now, "الآن")
+        seconds < 60 -> com.magd.tanweer.util.AppLocaleManager.str(R.string.sync_time_moments, "منذ لحظات")
+        minutes < 60 -> com.magd.tanweer.util.AppLocaleManager.str(R.string.sync_time_minutes, "منذ $minutes دقيقة", minutes)
+        hours < 24 -> com.magd.tanweer.util.AppLocaleManager.str(R.string.sync_time_hours, "منذ $hours ساعة", hours)
+        else -> com.magd.tanweer.util.AppLocaleManager.str(R.string.sync_time_days_plus, "منذ أكثر من يوم")
     }
 }

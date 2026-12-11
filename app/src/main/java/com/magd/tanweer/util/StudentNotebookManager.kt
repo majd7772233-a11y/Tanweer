@@ -3,8 +3,10 @@ package com.magd.tanweer.util
 import android.content.Context
 import android.util.Log
 import android.util.AtomicFile
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.ContentItem
 import com.magd.tanweer.data.remote.NetworkModule
+import com.magd.tanweer.util.AppLocaleManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -299,9 +301,22 @@ data class LessonCachingResult(
     val isAllSucceeded: Boolean
 ) {
     val summaryMessage: String get() = when {
-        isAllSucceeded -> "تم حفظ جميع لوحات الدرس ($totalPages لوحات) بنجاح للمذاكرة دون اتصال ✓"
-        successfulCount > 0 -> "تم حفظ $successfulCount من أصل $totalPages لوحات بنجاح، بينما تعذر تنزيل $failedCount لوحات ⚠️"
-        else -> "تعذر تنزيل لوحات الدرس، يرجى التأكد من اتصال الإنترنت ❌"
+        isAllSucceeded -> AppLocaleManager.str(
+            R.string.notebook_cache_summary_all,
+            "تم حفظ جميع لوحات الدرس (%1\$d لوحات) بنجاح للمذاكرة دون اتصال ✓",
+            totalPages
+        )
+        successfulCount > 0 -> AppLocaleManager.str(
+            R.string.notebook_cache_summary_partial,
+            "تم حفظ %1\$d من أصل %2\$d لوحات بنجاح، بينما تعذر تنزيل %3\$d لوحات ⚠️",
+            successfulCount,
+            totalPages,
+            failedCount
+        )
+        else -> AppLocaleManager.str(
+            R.string.notebook_cache_summary_none,
+            "تعذر تنزيل لوحات الدرس، يرجى التأكد من اتصال الإنترنت ❌"
+        )
     }
 }
 
@@ -315,9 +330,18 @@ data class LessonCachingResult(
         pageIndex: Int
     ): Result<File> = withContext(Dispatchers.IO) {
         val mediaItem = content.media.getOrNull(pageIndex)
-            ?: return@withContext Result.failure(IOException("صفحة الدرس المطلوبة غير موجودة"))
+            ?: return@withContext Result.failure(
+                IOException(AppLocaleManager.str(R.string.notebook_err_page_not_found, "صفحة الدرس المطلوبة غير موجودة"))
+            )
         if (readNotebookRecords(context) is NotebookReadResult.Invalid) {
-            return@withContext Result.failure(IOException("ملف دفتر الطالب تالف؛ تم الاحتفاظ بنسخة للاستعادة ولا يمكن الكتابة فوقها"))
+            return@withContext Result.failure(
+                IOException(
+                    AppLocaleManager.str(
+                        R.string.notebook_err_records_corrupt,
+                        "ملف دفتر الطالب تالف؛ تم الاحتفاظ بنسخة للاستعادة ولا يمكن الكتابة فوقها"
+                    )
+                )
+            )
         }
 
         val offlineDir = getOfflineDir(context)
@@ -325,7 +349,14 @@ data class LessonCachingResult(
         if (destination.exists() && destination.length() > 0) {
             val saved = persistCachedPageRecord(context, content, pageIndex, destination)
             return@withContext if (saved) Result.success(destination)
-            else Result.failure(IOException("الصورة موجودة، لكن تعذر تحديث سجل دفتر الطالب بأمان"))
+            else Result.failure(
+                IOException(
+                    AppLocaleManager.str(
+                        R.string.notebook_err_record_update_failed,
+                        "الصورة موجودة، لكن تعذر تحديث سجل دفتر الطالب بأمان"
+                    )
+                )
+            )
         }
 
         val partial = File(offlineDir, destination.name + ".part")
@@ -340,13 +371,17 @@ data class LessonCachingResult(
                 connection = openAuthenticatedMediaConnection(remoteUrl, content.groupId)
                 val status = connection!!.responseCode
                 if (status !in 200..299) {
-                    throw IOException("تعذر تنزيل صفحة الدرس (HTTP " + status + ")")
+                    throw IOException(
+                        AppLocaleManager.str(R.string.notebook_err_download_page_http, "تعذر تنزيل صفحة الدرس (HTTP %1\$d)", status)
+                    )
                 }
                 val mimeType = connection!!.contentType?.substringBefore(';')?.trim()?.lowercase()
                 if (mimeType != null && !mimeType.startsWith("image/") &&
                     mimeType != "application/octet-stream"
                 ) {
-                    throw IOException("استجابة الخادم ليست صورة صالحة")
+                    throw IOException(
+                        AppLocaleManager.str(R.string.notebook_err_not_valid_image, "استجابة الخادم ليست صورة صالحة")
+                    )
                 }
                 connection!!.inputStream.use { input ->
                     FileOutputStream(partial).use { output -> input.copyTo(output) }
@@ -356,25 +391,40 @@ data class LessonCachingResult(
                     FileOutputStream(partial).use { output -> input.copyTo(output) }
                 }
             } else {
-                throw IOException("مصدر صورة الدرس غير متاح")
+                throw IOException(
+                    AppLocaleManager.str(R.string.notebook_err_source_unavailable, "مصدر صورة الدرس غير متاح")
+                )
             }
 
             if (!partial.exists() || partial.length() <= 0) {
-                throw IOException("تم استلام ملف صورة فارغ")
+                throw IOException(
+                    AppLocaleManager.str(R.string.notebook_err_empty_image, "تم استلام ملف صورة فارغ")
+                )
             }
             if (destination.exists() && !destination.delete()) {
-                throw IOException("تعذر استبدال نسخة الصورة المحلية")
+                throw IOException(
+                    AppLocaleManager.str(R.string.notebook_err_replace_local, "تعذر استبدال نسخة الصورة المحلية")
+                )
             }
             if (!partial.renameTo(destination)) {
                 partial.copyTo(destination, overwrite = true)
                 partial.delete()
             }
             if (!destination.exists() || destination.length() <= 0) {
-                throw IOException("فشل حفظ الصورة في التخزين المحلي")
+                throw IOException(
+                    AppLocaleManager.str(R.string.notebook_err_save_local, "فشل حفظ الصورة في التخزين المحلي")
+                )
             }
 
             val saved = persistCachedPageRecord(context, content, pageIndex, destination)
-            if (!saved) throw IOException("تم تنزيل الصورة، لكن تعذر حفظ سجل الدفتر بأمان")
+            if (!saved) {
+                throw IOException(
+                    AppLocaleManager.str(
+                        R.string.notebook_err_save_record_after_dl,
+                        "تم تنزيل الصورة، لكن تعذر حفظ سجل الدفتر بأمان"
+                    )
+                )
+            }
             Result.success(destination)
         } catch (error: Exception) {
             partial.delete()
@@ -392,7 +442,14 @@ data class LessonCachingResult(
     suspend fun cacheAllLessonPagesLocally(context: Context, content: ContentItem): Result<LessonCachingResult> = withContext(Dispatchers.IO) {
         val loaded = readNotebookRecords(context)
         if (loaded is NotebookReadResult.Invalid) {
-            return@withContext Result.failure(IOException("ملف دفتر الطالب تالف؛ تم الاحتفاظ بنسخة للاستعادة ولا يمكن الكتابة فوقها"))
+            return@withContext Result.failure(
+                IOException(
+                    AppLocaleManager.str(
+                        R.string.notebook_err_records_corrupt,
+                        "ملف دفتر الطالب تالف؛ تم الاحتفاظ بنسخة للاستعادة ولا يمكن الكتابة فوقها"
+                    )
+                )
+            )
         }
         val existing = (loaded as NotebookReadResult.Valid).records.firstOrNull { it.contentId == content.id }
         val offlineDir = getOfflineDir(context)
@@ -431,11 +488,15 @@ data class LessonCachingResult(
                     try {
                         val statusCode = connection.responseCode
                         if (statusCode !in 200..299) {
-                            throw IOException("تعذر تنزيل الصورة (HTTP $statusCode)")
+                            throw IOException(
+                                AppLocaleManager.str(R.string.notebook_err_download_img_http, "تعذر تنزيل الصورة (HTTP %1\$d)", statusCode)
+                            )
                         }
                         val mimeType = connection.contentType?.substringBefore(';')?.trim()?.lowercase()
                         if (mimeType != null && !mimeType.startsWith("image/")) {
-                            throw IOException("استجابة الخادم ليست ملف صورة صالحاً")
+                            throw IOException(
+                                AppLocaleManager.str(R.string.notebook_err_not_valid_image, "استجابة الخادم ليست صورة صالحة")
+                            )
                         }
                         connection.inputStream.use { input ->
                             FileOutputStream(partialFile).use { output -> input.copyTo(output) }
@@ -448,21 +509,29 @@ data class LessonCachingResult(
                         FileOutputStream(partialFile).use { output -> input.copyTo(output) }
                     }
                 } else {
-                    throw IOException("ملف الصورة غير متاح")
+                    throw IOException(
+                        AppLocaleManager.str(R.string.notebook_err_img_unavailable, "ملف الصورة غير متاح")
+                    )
                 }
 
                 if (!partialFile.exists() || partialFile.length() <= 0) {
-                    throw IOException("تم استلام ملف صورة فارغ")
+                    throw IOException(
+                        AppLocaleManager.str(R.string.notebook_err_empty_image, "تم استلام ملف صورة فارغ")
+                    )
                 }
                 if (destFile.exists() && !destFile.delete()) {
-                    throw IOException("تعذر استبدال نسخة الصورة المحلية")
+                    throw IOException(
+                        AppLocaleManager.str(R.string.notebook_err_replace_local, "تعذر استبدال نسخة الصورة المحلية")
+                    )
                 }
                 if (!partialFile.renameTo(destFile)) {
                     partialFile.copyTo(destFile, overwrite = true)
                     partialFile.delete()
                 }
                 if (!destFile.exists() || destFile.length() <= 0) {
-                    throw IOException("فشل حفظ الصورة في التخزين المحلي")
+                    throw IOException(
+                        AppLocaleManager.str(R.string.notebook_err_save_local, "فشل حفظ الصورة في التخزين المحلي")
+                    )
                 }
 
                 pathsMap[index] = destFile.absolutePath
@@ -476,7 +545,14 @@ data class LessonCachingResult(
         }
 
         if (!persistCachedPagesRecord(context, content, pathsMap)) {
-            return@withContext Result.failure(IOException("تم تنزيل الصور، لكن تعذر حفظ سجل الدفتر بأمان"))
+            return@withContext Result.failure(
+                IOException(
+                    AppLocaleManager.str(
+                        R.string.notebook_err_save_records_after_dl,
+                        "تم تنزيل الصور، لكن تعذر حفظ سجل الدفتر بأمان"
+                    )
+                )
+            )
         }
 
         val totalPages = content.media.size
@@ -524,7 +600,7 @@ data class LessonCachingResult(
             }
 
             val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
-                ?: throw IOException("تعذر إنشاء ملف الصورة في معرض الصور")
+                ?: throw IOException(AppLocaleManager.str(R.string.notebook_err_gallery_create, "تعذر إنشاء ملف الصورة في معرض الصور"))
             galleryUri = uri
 
             resolver.openOutputStream(uri, "w")?.use { output ->
@@ -533,29 +609,39 @@ data class LessonCachingResult(
                     connection = openAuthenticatedMediaConnection(remoteUrl, groupId)
                     val statusCode = connection!!.responseCode
                     if (statusCode !in 200..299) {
-                        throw IOException("تعذر تنزيل الصورة (HTTP $statusCode)")
+                        throw IOException(
+                            AppLocaleManager.str(R.string.notebook_err_download_img_http, "تعذر تنزيل الصورة (HTTP %1\$d)", statusCode)
+                        )
                     }
                     val mimeType = connection!!.contentType?.substringBefore(';')?.trim()?.lowercase()
                     if (mimeType != null && !mimeType.startsWith("image/")) {
-                        throw IOException("استجابة الخادم ليست صورة صالحة")
+                        throw IOException(
+                            AppLocaleManager.str(R.string.notebook_err_not_valid_image, "استجابة الخادم ليست صورة صالحة")
+                        )
                     }
                     connection!!.inputStream.use { input -> input.copyTo(output) }
                 } else {
                     val sourceFile = resolveLocalMediaFile(imageSource.trim())
-                        ?: throw IOException("مصدر الصورة غير صالح")
+                        ?: throw IOException(
+                            AppLocaleManager.str(R.string.notebook_err_invalid_source, "مصدر الصورة غير صالح")
+                        )
                     if (!sourceFile.exists() || sourceFile.length() <= 0) {
-                        throw IOException("ملف الصورة غير موجود على الجهاز")
+                        throw IOException(
+                            AppLocaleManager.str(R.string.notebook_err_missing_on_device, "ملف الصورة غير موجود على الجهاز")
+                        )
                     }
                     FileInputStream(sourceFile).use { input -> input.copyTo(output) }
                 }
-            } ?: throw IOException("تعذر فتح مجرى الكتابة للصورة")
+            } ?: throw IOException(AppLocaleManager.str(R.string.notebook_err_open_stream, "تعذر فتح مجرى الكتابة للصورة"))
 
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                 val completedValues = android.content.ContentValues().apply {
                     put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
                 }
                 val changed = resolver.update(uri, completedValues, null, null)
-                if (changed <= 0) throw IOException("تعذر إكمال حفظ الصورة في المعرض")
+                if (changed <= 0) {
+                    throw IOException(AppLocaleManager.str(R.string.notebook_err_gallery_finalize, "تعذر إكمال حفظ الصورة في المعرض"))
+                }
             }
 
             Result.success(uri)
@@ -650,7 +736,11 @@ data class LessonCachingResult(
         if (savedCount > 0) {
             Result.success(Pair(savedCount, failedCount))
         } else {
-            Result.failure(Exception("تعذر حفظ اللوحات في المعرض، يرجى المحاولة لاحقاً"))
+            Result.failure(
+                Exception(
+                    AppLocaleManager.str(R.string.notebook_err_gallery_all_failed, "تعذر حفظ اللوحات في المعرض، يرجى المحاولة لاحقاً")
+                )
+            )
         }
     }
 

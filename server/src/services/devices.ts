@@ -1,5 +1,6 @@
 import { Env, UserContext } from '../env';
 import { errorResponse, jsonResponse } from '../lib/response';
+import { isPushProvisioned } from './push';
 
 export const MAX_ACTIVE_DEVICES = 3;
 
@@ -238,11 +239,14 @@ export async function handleUpdatePushToken(
      WHERE user_id = ? AND device_id = ?`
   ).bind(pushToken, Date.now(), user.userId, user.deviceId).run();
 
+  const remotePushProvisioned = isPushProvisioned(env);
   return jsonResponse({
     success: true,
     deviceId: user.deviceId,
     registered: true,
-    remotePushProvisioned: false,
-    message: 'تم حفظ رمز إشعارات الجهاز؛ البث السحابي الخارجي عبر FCM غير مهيأ على البيئة الحالية وتعمل الإشعارات الفورية داخل التطبيق والمزامنة الدورية.',
+    remotePushProvisioned,
+    message: remotePushProvisioned
+      ? 'تم تسجيل رمز إشعارات الجهاز وتفعيل التنبيهات السحابية عبر FCM بنجاح.'
+      : 'تم حفظ رمز إشعارات الجهاز؛ البث السحابي عبر FCM بانتظار ضبط مفاتيح الخادم (FCM_PROJECT_ID / FCM_SERVICE_ACCOUNT_JSON) وتعمل الإشعارات الفورية داخل التطبيق.',
   });
 }

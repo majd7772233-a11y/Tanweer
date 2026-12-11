@@ -828,30 +828,35 @@ interface DailyPlanDao {
 
 @Dao
 interface HomeworkV2Dao {
-    @Query("SELECT * FROM cached_homeworks_v2 WHERE groupId = :groupId ORDER BY dueDate ASC, updatedAt DESC")
-    fun observeStudentHomeworksV2(groupId: String): Flow<List<HomeworkV2CacheEntity>>
+    @Query("SELECT * FROM cached_homeworks_v2 WHERE groupId = :groupId AND studentId = :studentId ORDER BY dueDate ASC, updatedAt DESC")
+    fun observeStudentHomeworksV2(groupId: String, studentId: String): Flow<List<HomeworkV2CacheEntity>>
 
-    @Query("SELECT * FROM cached_homeworks_v2 WHERE groupId = :groupId")
-    suspend fun getStudentHomeworksV2Sync(groupId: String): List<HomeworkV2CacheEntity>
+    @Query("SELECT * FROM cached_homeworks_v2 WHERE groupId = :groupId AND studentId = :studentId")
+    suspend fun getStudentHomeworksV2Sync(groupId: String, studentId: String): List<HomeworkV2CacheEntity>
 
-    @Query("SELECT * FROM cached_homeworks_v2 WHERE id = :homeworkId LIMIT 1")
-    suspend fun getHomeworkV2ById(homeworkId: String): HomeworkV2CacheEntity?
+    @Query("SELECT * FROM cached_homeworks_v2 WHERE id = :homeworkId AND (:studentId = '' OR studentId = :studentId) LIMIT 1")
+    suspend fun getHomeworkV2ById(homeworkId: String, studentId: String = ""): HomeworkV2CacheEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertHomeworksV2(items: List<HomeworkV2CacheEntity>)
 
-    @Query("DELETE FROM cached_homeworks_v2 WHERE groupId = :groupId AND id NOT IN (:validIds)")
-    suspend fun pruneHomeworksV2NotIn(groupId: String, validIds: List<String>)
+    @Query("DELETE FROM cached_homeworks_v2 WHERE groupId = :groupId AND studentId = :studentId AND id NOT IN (:validIds)")
+    suspend fun pruneHomeworksV2NotIn(groupId: String, studentId: String, validIds: List<String>)
 
-    @Query("DELETE FROM cached_homeworks_v2 WHERE groupId = :groupId")
-    suspend fun clearHomeworksV2ForGroup(groupId: String)
+    @Query("DELETE FROM cached_homeworks_v2 WHERE groupId = :groupId AND studentId = :studentId")
+    suspend fun clearHomeworksV2ForGroup(groupId: String, studentId: String)
 
     @Transaction
-    suspend fun reconcileStudentHomeworksV2(groupId: String, incoming: List<HomeworkV2CacheEntity>) {
+    suspend fun reconcileStudentHomeworksV2(
+        groupId: String,
+        studentId: String,
+        incoming: List<HomeworkV2CacheEntity>
+    ) {
         // Monotonic guard: never regress an already-confirmed GRADED / SUBMITTED local record
         // if an older/stale snapshot arrives with lower status.
-        val existingMap = getStudentHomeworksV2Sync(groupId).associateBy { it.id }
-        val merged = incoming.map { row ->
+        val existingMap = getStudentHomeworksV2Sync(groupId, studentId).associateBy { it.id }
+        val merged = incoming.map { raw ->
+            val row = if (raw.studentId != studentId) raw.copy(studentId = studentId) else raw
             val prev = existingMap[row.id]
             if (prev != null && prev.updatedAt > row.updatedAt && statusRank(prev.studentStatus) > statusRank(row.studentStatus)) {
                 prev
@@ -861,9 +866,9 @@ interface HomeworkV2Dao {
         }
         val validIds = merged.map { it.id }
         if (validIds.isEmpty()) {
-            clearHomeworksV2ForGroup(groupId)
+            clearHomeworksV2ForGroup(groupId, studentId)
         } else {
-            pruneHomeworksV2NotIn(groupId, validIds)
+            pruneHomeworksV2NotIn(groupId, studentId, validIds)
             upsertHomeworksV2(merged)
         }
     }
@@ -874,11 +879,26 @@ interface HomeworkV2Dao {
     @Query("SELECT * FROM homework_attempt_drafts WHERE homeworkId = :homeworkId AND studentId = :studentId ORDER BY updatedAt DESC LIMIT 1")
     suspend fun getLatestAttemptDraftForHomework(homeworkId: String, studentId: String): HomeworkAttemptDraftEntity?
 
+    @Query("SELECT * FROM homework_attempt_drafts WHERE studentId = :studentId AND syncState = 'SUBMIT_PENDING' ORDER BY updatedAt ASC")
+    suspend fun getPendingSubmitAttemptDrafts(studentId: String): List<HomeworkAttemptDraftEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveAttemptDraft(draft: HomeworkAttemptDraftEntity)
 
     @Query("DELETE FROM homework_attempt_drafts WHERE attemptId = :attemptId AND homeworkId = :homeworkId")
     suspend fun deleteAttemptDraft(attemptId: String, homeworkId: String)
+
+    @Query("SELECT * FROM handwritten_submission_queue WHERE studentId = :studentId AND homeworkId = :homeworkId ORDER BY updatedAt DESC")
+    fun observeHandwrittenQueueForHomework(studentId: String, homeworkId: String): Flow<List<HandwrittenSubmissionQueueEntity>>
+
+    @Query("SELECT * FROM handwritten_submission_queue WHERE studentId = :studentId ORDER BY updatedAt ASC")
+    suspend fun getPendingHandwrittenQueue(studentId: String): List<HandwrittenSubmissionQueueEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertHandwrittenQueueItem(item: HandwrittenSubmissionQueueEntity)
+
+    @Query("DELETE FROM handwritten_submission_queue WHERE idempotencyKey = :idempotencyKey")
+    suspend fun deleteHandwrittenQueueItem(idempotencyKey: String)
 
     @Query("SELECT * FROM homework_composer_drafts WHERE teacherId = :teacherId ORDER BY updatedAt DESC")
     fun observeComposerDrafts(teacherId: String): Flow<List<HomeworkComposerDraftEntity>>
@@ -894,6 +914,9 @@ interface HomeworkV2Dao {
 
     @Query("SELECT * FROM student_content_progress WHERE studentId = :studentId AND groupId = :groupId")
     fun observeStudentContentProgress(studentId: String, groupId: String): Flow<List<StudentContentProgressEntity>>
+
+    @Query("SELECT * FROM student_content_progress WHERE contentId = :contentId AND studentId = :studentId LIMIT 1")
+    suspend fun getContentProgressSync(contentId: String, studentId: String): StudentContentProgressEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertContentProgressList(items: List<StudentContentProgressEntity>)

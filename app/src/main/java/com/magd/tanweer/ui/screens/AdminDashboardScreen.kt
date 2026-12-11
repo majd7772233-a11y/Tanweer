@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -50,8 +51,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magd.tanweer.data.model.SchoolStats
+import com.magd.tanweer.data.model.TeacherAssignmentItem
 import com.magd.tanweer.data.model.UserBrief
 import com.magd.tanweer.ui.TanweerViewModel
 import com.magd.tanweer.ui.components.GlassButton
@@ -130,19 +135,20 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = dashboardData?.school?.name ?: "إدارة المدرسة",
+                                text = dashboardData?.school?.name ?: stringResource(R.string.event_school_admin_name),
                                 color = WarmAmber,
                                 fontSize = tanweerTextSize(17f),
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "لوحة الإدارة المدرسية",
+                                text = stringResource(R.string.admin_dashboard_subtitle),
                                 color = TextPrimary,
                                 fontSize = tanweerTextSize(13f),
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = currentUser?.fullName?.let { "مرحباً، $it" } ?: "إدارة حسابات الطلاب والتعاميم",
+                                text = currentUser?.fullName?.let { stringResource(R.string.admin_welcome_user, it) }
+                                    ?: stringResource(R.string.admin_manage_students_subtitle),
                                 color = TextSecondary,
                                 fontSize = tanweerTextSize(10f)
                             )
@@ -161,7 +167,7 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
                             } else {
                                 Icon(
                                     imageVector = Icons.Default.Refresh,
-                                    contentDescription = "تحديث بيانات المدرسة",
+                                    contentDescription = stringResource(R.string.admin_refresh_cd),
                                     tint = CyanAccent
                                 )
                             }
@@ -171,13 +177,13 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
                     val stats = dashboardData?.stats
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AdminStatCard(
-                            title = "الطلاب",
+                            title = stringResource(R.string.admin_stat_students),
                             value = stats?.totalStudents?.toString() ?: "—",
                             modifier = Modifier.weight(1f),
                             accent = CyanAccent
                         )
                         AdminStatCard(
-                            title = "حسابات موقوفة",
+                            title = stringResource(R.string.admin_stat_disabled),
                             value = stats?.totalDisabledUsers?.toString() ?: "—",
                             modifier = Modifier.weight(1f),
                             accent = WarmAmber
@@ -185,13 +191,13 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AdminStatCard(
-                            title = "كل الحسابات",
+                            title = stringResource(R.string.admin_stat_all_accounts),
                             value = stats?.totalUsers?.toString() ?: "—",
                             modifier = Modifier.weight(1f),
                             accent = TextPrimary
                         )
                         AdminStatCard(
-                            title = "المجموعات",
+                            title = stringResource(R.string.admin_stat_groups),
                             value = stats?.totalGroups?.toString() ?: "—",
                             modifier = Modifier.weight(1f),
                             accent = EmeraldGreen
@@ -199,7 +205,7 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
                     }
 
                     GlassButton(
-                        text = "نشر تعميم مدرسي رسمي 📢",
+                        text = stringResource(R.string.admin_broadcast_cta),
                         onClick = { showBroadcastDialog = true },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -209,6 +215,10 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
 
         item {
             ProfileChangeInboxSection(viewModel)
+        }
+
+        item {
+            AdminTeacherAssignmentsSection(viewModel)
         }
 
         val schoolTeachers = dashboardData?.teachers.orEmpty()
@@ -231,7 +241,7 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "إدارة الطلاب",
+                            text = stringResource(R.string.admin_students_section_title),
                             color = TextPrimary,
                             fontSize = tanweerTextSize(15f),
                             fontWeight = FontWeight.Bold
@@ -247,10 +257,10 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
                         onValueChange = { searchQuery = it },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("بحث بالاسم أو الهاتف أو الصف أو الشعبة") }
+                        label = { Text(stringResource(R.string.admin_students_search_label)) }
                     )
                     Text(
-                        text = "يمكنك إيقاف حساب الطالب مؤقتاً أو فصله من شعبته دون حذف حسابه أو مساهماته.",
+                        text = stringResource(R.string.admin_students_hint),
                         color = TextSecondary,
                         fontSize = tanweerTextSize(10f)
                     )
@@ -277,10 +287,10 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
                     borderColor = WarmAmber.copy(alpha = 0.55f)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("تعذر تحميل بيانات الإدارة", color = WarmAmber, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.admin_load_error_title), color = WarmAmber, fontWeight = FontWeight.Bold)
                         Text(dashboardError ?: "", color = TextSecondary, fontSize = tanweerTextSize(11f))
                         OutlinedButton(onClick = { viewModel.loadAdminDashboard() }) {
-                            Text("إعادة المحاولة")
+                            Text(stringResource(R.string.common_retry))
                         }
                     }
                 }
@@ -289,8 +299,8 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
             item {
                 GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
                     Text(
-                        text = if (allStudents.isEmpty()) "لا توجد حسابات طلاب في البيانات التي أعادها الخادم."
-                        else "لا توجد نتائج مطابقة لعبارة البحث.",
+                        text = if (allStudents.isEmpty()) stringResource(R.string.admin_no_students_server)
+                        else stringResource(R.string.admin_no_search_results),
                         modifier = Modifier.fillMaxWidth().padding(12.dp),
                         color = TextSecondary,
                         textAlign = TextAlign.Center,
@@ -321,7 +331,7 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
             if (totalStudents != null && totalStudents > allStudents.size) {
                 item {
                     Text(
-                        text = "يعرض الخادم أول ${allStudents.size} طالباً من أصل $totalStudents. استخدم البحث ضمن القائمة المحمّلة.",
+                        text = stringResource(R.string.admin_students_truncated_notice, allStudents.size, totalStudents),
                         color = TextMuted,
                         fontSize = tanweerTextSize(10f),
                         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -335,20 +345,20 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
     if (showBroadcastDialog) {
         AlertDialog(
             onDismissRequest = { if (!isPublishingBroadcast) showBroadcastDialog = false },
-            title = { Text("تعميم مدرسي رسمي", color = WarmAmber) },
+            title = { Text(stringResource(R.string.admin_broadcast_dialog_title), color = WarmAmber) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = broadcastTitle,
                         onValueChange = { broadcastTitle = it },
-                        label = { Text("عنوان التعميم") },
+                        label = { Text(stringResource(R.string.admin_broadcast_title_label)) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
                     OutlinedTextField(
                         value = broadcastContent,
                         onValueChange = { broadcastContent = it },
-                        label = { Text("نص التعميم") },
+                        label = { Text(stringResource(R.string.admin_broadcast_body_label)) },
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 3
                     )
@@ -385,7 +395,7 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
                             color = MidnightBackground
                         )
                     } else {
-                        Text("نشر التعميم")
+                        Text(stringResource(R.string.admin_broadcast_publish_btn))
                     }
                 }
             },
@@ -394,7 +404,7 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
                     onClick = { showBroadcastDialog = false },
                     enabled = !isPublishingBroadcast
                 ) {
-                    Text("إلغاء")
+                    Text(stringResource(R.string.common_cancel))
                 }
             },
             containerColor = MidnightSurface
@@ -409,9 +419,9 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
             title = {
                 Text(
                     text = when {
-                        isRemoving -> "فصل الطالب من شعبته"
-                        isDisabling -> "إيقاف حساب الطالب"
-                        else -> "إعادة تفعيل حساب الطالب"
+                        isRemoving -> stringResource(R.string.admin_remove_student_title)
+                        isDisabling -> stringResource(R.string.admin_disable_student_title)
+                        else -> stringResource(R.string.admin_enable_student_title)
                     },
                     color = WarmAmber
                 )
@@ -419,9 +429,9 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
             text = {
                 Text(
                     text = when {
-                        isRemoving -> "سيُزال ${action.student.full_name} من عضوية شعبته الحالية فقط. سيبقى حسابه ودروسه وواجباته وسجله محفوظاً."
-                        isDisabling -> "سيُمنع ${action.student.full_name} من تسجيل الدخول، وستُنهى جلساته الحالية. لن يُحذف أي محتوى."
-                        else -> "سيُعاد تفعيل حساب ${action.student.full_name}. وسيحتاج الطالب إلى تسجيل الدخول من جديد."
+                        isRemoving -> stringResource(R.string.admin_remove_student_msg, action.student.full_name)
+                        isDisabling -> stringResource(R.string.admin_disable_student_msg, action.student.full_name)
+                        else -> stringResource(R.string.admin_enable_student_msg, action.student.full_name)
                     },
                     color = TextSecondary,
                     fontSize = tanweerTextSize(12f)
@@ -456,7 +466,7 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
                             color = MidnightBackground
                         )
                     } else {
-                        Text("تأكيد")
+                        Text(stringResource(R.string.common_confirm))
                     }
                 }
             },
@@ -465,7 +475,7 @@ fun AdminDashboardScreen(viewModel: TanweerViewModel) {
                     onClick = { pendingAction = null },
                     enabled = !isActionInProgress
                 ) {
-                    Text("إلغاء")
+                    Text(stringResource(R.string.common_cancel))
                 }
             },
             containerColor = MidnightSurface
@@ -524,11 +534,11 @@ private fun AdminStudentCard(
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(student.full_name, color = TextPrimary, fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold)
-                    Text("هاتف: ${student.phone_number}", color = TextSecondary, fontSize = tanweerTextSize(10f))
+                    Text(stringResource(R.string.admin_staff_phone, student.phone_number), color = TextSecondary, fontSize = tanweerTextSize(10f))
                     Text(
                         text = if (student.grade_id > 0 && student.section_id.isNotBlank())
-                            "الصف ${student.grade_id} • شعبة ${student.section_id}"
-                        else "البيانات الدراسية غير مكتملة",
+                            stringResource(R.string.admin_staff_class_scope, student.grade_id, student.section_id)
+                        else stringResource(R.string.admin_student_incomplete_class),
                         color = TextMuted,
                         fontSize = tanweerTextSize(10f)
                     )
@@ -550,7 +560,7 @@ private fun AdminStudentCard(
                         contentColor = if (isDisabled) EmeraldGreen else WarmAmber
                     )
                 ) {
-                    Text(if (isDisabled) "إعادة التفعيل" else "إيقاف الحساب", fontSize = tanweerTextSize(11f))
+                    Text(stringResource(if (isDisabled) R.string.admin_reactivate_btn else R.string.admin_disable_btn), fontSize = tanweerTextSize(11f))
                 }
                 OutlinedButton(
                     onClick = onRemoveFromClass,
@@ -558,7 +568,7 @@ private fun AdminStudentCard(
                     enabled = student.grade_id > 0 && student.section_id.isNotBlank(),
                     contentPadding = PaddingValues(horizontal = 7.dp, vertical = 3.dp)
                 ) {
-                    Text("فصل من الشعبة", fontSize = tanweerTextSize(11f))
+                    Text(stringResource(R.string.admin_remove_from_class_btn), fontSize = tanweerTextSize(11f))
                 }
             }
         }
@@ -652,4 +662,363 @@ private fun UserBrief.matchesAdminSearch(query: String): Boolean {
         grade_id.toString().contains(value, ignoreCase = true) ||
         section_id.contains(value, ignoreCase = true) ||
         status.contains(value, ignoreCase = true)
+}
+
+@Composable
+private fun AdminTeacherAssignmentsSection(viewModel: TanweerViewModel) {
+    val context = LocalContext.current
+    val meta by viewModel.adminTaMeta.collectAsStateWithLifecycle()
+    val assignments by viewModel.adminTeacherAssignments.collectAsStateWithLifecycle()
+    val auditReport by viewModel.adminTaAuditReport.collectAsStateWithLifecycle()
+    val isLoading by viewModel.isAdminTaLoading.collectAsStateWithLifecycle()
+    val errorMsg by viewModel.adminTaError.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.loadAdminTeacherAssignments()
+    }
+
+    var showAddDialog by remember { mutableStateOf(false) }
+    var showAuditExpanded by rememberSaveable { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<TeacherAssignmentItem?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+
+    var selectedTeacherId by remember { mutableStateOf("") }
+    var selectedGroupId by remember { mutableStateOf("") }
+    var selectedSubjectId by remember { mutableStateOf("") }
+    var assignReason by remember { mutableStateOf("") }
+
+    GlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_teacher_assignments_section"),
+        backgroundColor = MidnightSurface,
+        borderColor = CyanAccent.copy(alpha = 0.35f)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.hw_v2_admin_assignments_title),
+                        color = CyanAccent,
+                        fontSize = tanweerTextSize(14f),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = stringResource(R.string.admin_ta_subtitle),
+                        color = TextSecondary,
+                        fontSize = tanweerTextSize(10f)
+                    )
+                }
+                IconButton(
+                    onClick = { viewModel.loadAdminTeacherAssignments() },
+                    enabled = !isLoading,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = CyanAccent)
+                    } else {
+                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.admin_ta_refresh_cd), tint = CyanAccent)
+                    }
+                }
+            }
+
+            if (!errorMsg.isNullOrBlank()) {
+                Text(errorMsg.orEmpty(), color = WarmAmber, fontSize = tanweerTextSize(11f))
+            }
+
+            val audit = auditReport
+            if (audit != null) {
+                val uncoveredCount = audit.uncoveredSubjectsInActiveSchedules.size
+                val unassignedCount = audit.unassignedTeachers.size
+                val missingMemberCount = audit.assignmentsMissingMembership.size
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GlassPill(
+                        text = stringResource(R.string.admin_ta_assigned_pill, assignments.size),
+                        color = EmeraldGreen,
+                        bgColor = EmeraldGreen.copy(alpha = 0.12f)
+                    )
+                    GlassPill(
+                        text = stringResource(R.string.admin_ta_uncovered_pill, uncoveredCount),
+                        color = if (uncoveredCount > 0) WarmAmber else EmeraldGreen,
+                        bgColor = (if (uncoveredCount > 0) WarmAmber else EmeraldGreen).copy(alpha = 0.12f)
+                    )
+                    GlassPill(
+                        text = stringResource(R.string.admin_ta_unassigned_pill, unassignedCount),
+                        color = if (unassignedCount > 0) WarmAmber else CyanAccent,
+                        bgColor = (if (unassignedCount > 0) WarmAmber else CyanAccent).copy(alpha = 0.12f)
+                    )
+                }
+                if (missingMemberCount > 0) {
+                    GlassPill(
+                        text = stringResource(R.string.admin_ta_missing_member_pill, missingMemberCount),
+                        color = WarmAmber,
+                        bgColor = WarmAmber.copy(alpha = 0.12f)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        val currentMeta = meta
+                        if (selectedTeacherId.isBlank()) {
+                            selectedTeacherId = currentMeta?.teachers?.firstOrNull()?.id.orEmpty()
+                        }
+                        if (selectedGroupId.isBlank()) {
+                            selectedGroupId = currentMeta?.groups?.firstOrNull()?.id.orEmpty()
+                        }
+                        if (selectedSubjectId.isBlank()) {
+                            selectedSubjectId = currentMeta?.subjects?.firstOrNull()?.id.orEmpty()
+                        }
+                        showAddDialog = true
+                    },
+                    enabled = (meta?.teachers?.isNotEmpty() == true) && (meta?.groups?.isNotEmpty() == true),
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = MidnightBackground),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("admin_add_teacher_assignment_btn")
+                ) {
+                    Text(stringResource(R.string.hw_v2_admin_assignments_add), fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { showAuditExpanded = !showAuditExpanded },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("admin_toggle_audit_report_btn")
+                ) {
+                    Text(stringResource(if (showAuditExpanded) R.string.admin_ta_hide_audit else R.string.admin_ta_show_audit), fontSize = tanweerTextSize(11f))
+                }
+            }
+
+            if (assignments.isEmpty() && !isLoading) {
+                Text(
+                    text = stringResource(R.string.admin_ta_empty),
+                    color = TextMuted,
+                    fontSize = tanweerTextSize(11f)
+                )
+            } else {
+                assignments.take(15).forEach { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(GlassSurface, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "${item.teacherName.ifBlank { item.teacherId }} • ${item.subjectName.ifBlank { item.subjectId }}",
+                                color = TextPrimary,
+                                fontSize = tanweerTextSize(12f),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = item.groupName.ifBlank { stringResource(R.string.admin_ta_group_fallback, item.groupId) },
+                                color = TextSecondary,
+                                fontSize = tanweerTextSize(10f)
+                            )
+                        }
+                        TextButton(
+                            onClick = { pendingDelete = item },
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                            colors = ButtonDefaults.textButtonColors(contentColor = WarmAmber)
+                        ) {
+                            Text(stringResource(R.string.admin_ta_remove_btn), fontSize = tanweerTextSize(11f))
+                        }
+                    }
+                }
+            }
+
+            if (showAuditExpanded && audit != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MidnightBackground.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(stringResource(R.string.admin_ta_audit_details_title), color = WarmAmber, fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold)
+                    if (audit.uncoveredSubjectsInActiveSchedules.isNotEmpty()) {
+                        Text(stringResource(R.string.admin_ta_audit_uncovered_header), color = TextSecondary, fontSize = tanweerTextSize(11f), fontWeight = FontWeight.SemiBold)
+                        audit.uncoveredSubjectsInActiveSchedules.take(8).forEach { gap ->
+                            Text("• ${gap.groupName} — ${gap.subjectName}", color = TextPrimary, fontSize = tanweerTextSize(10.5f))
+                        }
+                    }
+                    if (audit.unassignedTeachers.isNotEmpty()) {
+                        Text(stringResource(R.string.admin_ta_audit_unassigned_header), color = TextSecondary, fontSize = tanweerTextSize(11f), fontWeight = FontWeight.SemiBold)
+                        audit.unassignedTeachers.take(8).forEach { teacher ->
+                            Text("• ${teacher.fullName}", color = TextPrimary, fontSize = tanweerTextSize(10.5f))
+                        }
+                    }
+                    if (audit.assignmentsMissingMembership.isNotEmpty()) {
+                        Text(stringResource(R.string.admin_ta_audit_missing_header), color = TextSecondary, fontSize = tanweerTextSize(11f), fontWeight = FontWeight.SemiBold)
+                        audit.assignmentsMissingMembership.take(6).forEach { miss ->
+                            Text("• ${miss.teacherName.ifBlank { miss.teacherId }} (${miss.groupName.ifBlank { miss.groupId }})", color = TextPrimary, fontSize = tanweerTextSize(10.5f))
+                        }
+                    }
+                    if (audit.recentAuditLogs.isNotEmpty()) {
+                        Text(stringResource(R.string.admin_ta_audit_logs_header), color = TextSecondary, fontSize = tanweerTextSize(11f), fontWeight = FontWeight.SemiBold)
+                        audit.recentAuditLogs.take(5).forEach { log ->
+                            Text("• ${log.action}: ${log.actorName.ifBlank { log.actorId }} ${log.details.orEmpty()}", color = TextMuted, fontSize = tanweerTextSize(10f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        val currentMeta = meta
+        val teachers = currentMeta?.teachers.orEmpty()
+        val groups = currentMeta?.groups.orEmpty()
+        val subjects = currentMeta?.subjects.orEmpty()
+        AlertDialog(
+            onDismissRequest = { if (!isSaving) showAddDialog = false },
+            title = { Text(stringResource(R.string.hw_v2_admin_assignments_add), color = CyanAccent) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.admin_ta_choose_teacher), color = TextSecondary, fontSize = tanweerTextSize(11f))
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(teachers, key = { it.id }) { t ->
+                            val selected = t.id == selectedTeacherId
+                            OutlinedButton(
+                                onClick = { selectedTeacherId = t.id },
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (selected) CyanAccent.copy(alpha = 0.2f) else Color.Transparent,
+                                    contentColor = if (selected) CyanAccent else TextPrimary
+                                )
+                            ) {
+                                Text(t.fullName, fontSize = tanweerTextSize(11f))
+                            }
+                        }
+                    }
+                    Text(stringResource(R.string.admin_ta_choose_group), color = TextSecondary, fontSize = tanweerTextSize(11f))
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(groups, key = { it.id }) { g ->
+                            val selected = g.id == selectedGroupId
+                            OutlinedButton(
+                                onClick = { selectedGroupId = g.id },
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (selected) CyanAccent.copy(alpha = 0.2f) else Color.Transparent,
+                                    contentColor = if (selected) CyanAccent else TextPrimary
+                                )
+                            ) {
+                                Text(g.name, fontSize = tanweerTextSize(11f))
+                            }
+                        }
+                    }
+                    Text(stringResource(R.string.admin_ta_choose_subject), color = TextSecondary, fontSize = tanweerTextSize(11f))
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(subjects, key = { it.id }) { s ->
+                            val selected = s.id == selectedSubjectId
+                            OutlinedButton(
+                                onClick = { selectedSubjectId = s.id },
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (selected) CyanAccent.copy(alpha = 0.2f) else Color.Transparent,
+                                    contentColor = if (selected) CyanAccent else TextPrimary
+                                )
+                            ) {
+                                Text(s.nameAr, fontSize = tanweerTextSize(11f))
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = assignReason,
+                        onValueChange = { assignReason = it },
+                        label = { Text(stringResource(R.string.admin_ta_reason_label)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSaving && selectedTeacherId.isNotBlank() && selectedGroupId.isNotBlank() && selectedSubjectId.isNotBlank(),
+                    onClick = {
+                        isSaving = true
+                        viewModel.createAdminTeacherAssignment(
+                            teacherId = selectedTeacherId,
+                            groupId = selectedGroupId,
+                            subjectId = selectedSubjectId,
+                            reason = assignReason.trim().takeIf { it.isNotBlank() }
+                        ) { ok, msg ->
+                            isSaving = false
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            if (ok) {
+                                showAddDialog = false
+                                assignReason = ""
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = MidnightBackground)
+                ) {
+                    Text(stringResource(if (isSaving) R.string.admin_ta_saving else R.string.admin_ta_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }, enabled = !isSaving) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+            containerColor = MidnightSurface
+        )
+    }
+
+    pendingDelete?.let { item ->
+        AlertDialog(
+            onDismissRequest = { if (!isSaving) pendingDelete = null },
+            title = { Text(stringResource(R.string.admin_ta_delete_title), color = WarmAmber) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.admin_ta_delete_confirm_msg,
+                        item.teacherName.ifBlank { item.teacherId },
+                        item.subjectName.ifBlank { item.subjectId },
+                        item.groupName.ifBlank { item.groupId }
+                    ),
+                    color = TextSecondary,
+                    fontSize = tanweerTextSize(12f)
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSaving,
+                    onClick = {
+                        isSaving = true
+                        viewModel.deleteAdminTeacherAssignment(item.id) { ok, msg ->
+                            isSaving = false
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            if (ok) pendingDelete = null
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = WarmAmber, contentColor = MidnightBackground)
+                ) {
+                    Text(stringResource(R.string.admin_ta_delete_confirm_btn))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }, enabled = !isSaving) {
+                    Text(stringResource(R.string.common_cancel))
+                }
+            },
+            containerColor = MidnightSurface
+        )
+    }
 }

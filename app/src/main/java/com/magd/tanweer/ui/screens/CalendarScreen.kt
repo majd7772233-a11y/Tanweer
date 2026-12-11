@@ -38,6 +38,7 @@ import com.magd.tanweer.ui.GroupSyncSource
 import com.magd.tanweer.ui.TanweerViewModel
 import com.magd.tanweer.ui.components.*
 import com.magd.tanweer.ui.theme.*
+import com.magd.tanweer.util.AppLocaleManager
 import com.magd.tanweer.util.HomeworkTaskKind
 import com.magd.tanweer.util.HomeworkTaskTypePolicy
 import coil.compose.AsyncImage
@@ -88,7 +89,10 @@ fun CalendarScreen(
     var activeViewingExam by remember { mutableStateOf<ExamItem?>(null) }
     var activeViewingEvent by remember { mutableStateOf<SchoolEventItem?>(null) }
 
-    val monthYearFormat = remember { SimpleDateFormat("MMMM yyyy", Locale("ar")) }
+    val isArabic = AppLocaleManager.isCurrentArabic()
+    val monthYearFormat = remember(isArabic) {
+        SimpleDateFormat("MMMM yyyy", if (isArabic) Locale.forLanguageTag("ar") else Locale.ENGLISH)
+    }
     val dayFormat = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US) }
 
     LaunchedEffect(activeGroupId, currentCalendar.timeInMillis) {
@@ -254,7 +258,7 @@ fun CalendarScreen(
                     IconButton(onClick = { changeCalendarMonth(-1) }) {
                         Icon(
                             Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "الشهر السابق",
+                            contentDescription = stringResource(R.string.calendar_prev_month_cd),
                             tint = CyanAccent
                         )
                     }
@@ -267,7 +271,7 @@ fun CalendarScreen(
                             color = TextPrimary
                         )
                         Text(
-                            text = "التقويم الدراسي الزجاجي",
+                            text = stringResource(R.string.calendar_glass_subtitle),
                             fontSize = tanweerTextSize(11f),
                             color = TextSecondary
                         )
@@ -276,7 +280,7 @@ fun CalendarScreen(
                     IconButton(onClick = { changeCalendarMonth(1) }) {
                         Icon(
                             Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                            contentDescription = "الشهر التالي",
+                            contentDescription = stringResource(R.string.calendar_next_month_cd),
                             tint = CyanAccent
                         )
                     }
@@ -301,7 +305,7 @@ fun CalendarScreen(
                         .padding(vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("📖 تفاصيل الدروس", fontSize = tanweerTextSize(11f), color = EmeraldGreen, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.calendar_lessons_chip), fontSize = tanweerTextSize(11f), color = EmeraldGreen, fontWeight = FontWeight.Bold)
                 }
 
                 Box(
@@ -313,7 +317,12 @@ fun CalendarScreen(
                         .padding(vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("🔴 ${if (hasCalendarSnapshot) calendarExamCount.toString() else "—"} اختبارات", fontSize = tanweerTextSize(11f), color = RubyRed, fontWeight = FontWeight.Bold)
+                    Text(
+                        stringResource(R.string.calendar_exams_count_chip, if (hasCalendarSnapshot) calendarExamCount.toString() else "—"),
+                        fontSize = tanweerTextSize(11f),
+                        color = RubyRed,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
                 Box(
@@ -359,7 +368,12 @@ fun CalendarScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("🎪 ${if (hasCalendarSnapshot) calendarEventCount.toString() else "—"} فعاليات", fontSize = tanweerTextSize(11f), color = PurpleAccent, fontWeight = FontWeight.Bold)
+                        Text(
+                            stringResource(R.string.calendar_events_count_chip, if (hasCalendarSnapshot) calendarEventCount.toString() else "—"),
+                            fontSize = tanweerTextSize(11f),
+                            color = PurpleAccent,
+                            fontWeight = FontWeight.Bold
+                        )
                         Text("‹", fontSize = tanweerTextSize(13f), color = PurpleAccent)
                     }
                 }
@@ -372,12 +386,20 @@ fun CalendarScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
-                listOf("أحد", "إثنين", "ثلاثاء", "أربعاء", "خميس", "جمعة", "سبت").forEach { name ->
+                listOf(
+                    R.string.calendar_weekday_sun,
+                    R.string.calendar_weekday_mon,
+                    R.string.calendar_weekday_tue,
+                    R.string.calendar_weekday_wed,
+                    R.string.calendar_weekday_thu,
+                    R.string.calendar_weekday_fri,
+                    R.string.calendar_weekday_sat
+                ).forEachIndexed { index, dayRes ->
                     Text(
-                        text = name,
+                        text = stringResource(dayRes),
                         fontSize = tanweerTextSize(12f),
                         fontWeight = FontWeight.Bold,
-                        color = if (name == "جمعة" || name == "سبت") TextMuted else CyanAccent,
+                        color = if (index == 5 || index == 6) TextMuted else CyanAccent,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f)
                     )
@@ -526,7 +548,7 @@ fun CalendarScreen(
             ) {
                 Column {
                     Text(
-                        text = "📖 تفاصيل: ${TanweerViewModel.getFormattedArabicDate(selectedDateStr)}",
+                        text = stringResource(R.string.calendar_day_title, TanweerViewModel.getFormattedArabicDate(selectedDateStr)),
                         fontSize = tanweerTextSize(15f),
                         fontWeight = FontWeight.Bold,
                         color = CyanAccent
@@ -556,7 +578,7 @@ fun CalendarScreen(
                 }
 
                 GlassButton(
-                    text = "إضافة لليوم",
+                    text = stringResource(R.string.calendar_day_add_btn),
                     icon = Icons.Default.Add,
                     onClick = {
                         viewModel.setSelectedDate(selectedDateStr)
@@ -590,13 +612,16 @@ fun CalendarScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "إجازة مدرسية رسمية",
+                                    text = stringResource(R.string.calendar_holiday_banner_title),
                                     fontSize = tanweerTextSize(14f),
                                     fontWeight = FontWeight.Bold,
                                     color = EmeraldGreen
                                 )
                                 GlassPill(
-                                    text = if (selectedDayHoliday.groupId == "all") "كامل المدرسة 🏫" else "الشعبة فقط",
+                                    text = stringResource(
+                                        if (selectedDayHoliday.groupId == "all") R.string.calendar_holiday_scope_school
+                                        else R.string.calendar_holiday_scope_section
+                                    ),
                                     color = EmeraldGreen,
                                     bgColor = EmeraldGreen.copy(alpha = 0.2f)
                                 )
@@ -611,7 +636,7 @@ fun CalendarScreen(
                             if (!selectedDayHoliday.description.isNullOrBlank()) {
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "المبرر الإداري: ${selectedDayHoliday.description}",
+                                    text = stringResource(R.string.calendar_holiday_reason_label, selectedDayHoliday.description),
                                     fontSize = tanweerTextSize(11f),
                                     color = TextSecondary
                                 )
@@ -642,7 +667,7 @@ fun CalendarScreen(
                                 Text("🔴", fontSize = tanweerTextSize(16f))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "اختبار ${exam.subjectName}: ${exam.title}",
+                                    text = stringResource(R.string.calendar_exam_card_title, exam.subjectName, exam.title),
                                     fontSize = tanweerTextSize(14f),
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary
@@ -650,20 +675,20 @@ fun CalendarScreen(
                             }
                             if (!exam.requiredChapters.isNullOrBlank()) {
                                 Text(
-                                    text = "الفصول المقررة: ${localizedChapterListLabel(exam.requiredChapters)}",
+                                    text = stringResource(R.string.calendar_exam_chapters, localizedChapterListLabel(exam.requiredChapters)),
                                     fontSize = tanweerTextSize(12f),
                                     color = RubyRed,
                                     modifier = Modifier.padding(top = 4.dp)
                                 )
                             }
                             Text(
-                                text = "اضغط لعرض تفاصيل ومقرر الاختبار 🔍",
+                                text = stringResource(R.string.calendar_exam_details_hint),
                                 fontSize = tanweerTextSize(10f),
                                 color = TextMuted,
                                 modifier = Modifier.padding(top = 2.dp)
                             )
                         }
-                        GlassPill(text = "اختبار", color = RubyRed, bgColor = Color(0x33FF3366))
+                        GlassPill(text = stringResource(R.string.calendar_exam_pill), color = RubyRed, bgColor = Color(0x33FF3366))
                     }
                 }
             }
@@ -761,7 +786,7 @@ fun CalendarScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "فعالية: ${ev.title}",
+                                    text = stringResource(R.string.calendar_event_card_title, ev.title),
                                     fontSize = tanweerTextSize(14f),
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary
@@ -784,13 +809,13 @@ fun CalendarScreen(
                                 )
                             }
                             Text(
-                                text = "اضغط لعرض تفاصيل الفعالية 🔍",
+                                text = stringResource(R.string.calendar_event_details_hint),
                                 fontSize = tanweerTextSize(10f),
                                 color = TextMuted,
                                 modifier = Modifier.padding(top = 2.dp)
                             )
                         }
-                        GlassPill(text = "فعالية 🎪", color = PurpleAccent, bgColor = PurpleAccent.copy(alpha = 0.15f))
+                        GlassPill(text = stringResource(R.string.calendar_event_pill), color = PurpleAccent, bgColor = PurpleAccent.copy(alpha = 0.15f))
                     }
                 }
             }
@@ -811,12 +836,12 @@ fun CalendarScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "${content.subjectIcon} درس ${content.subjectName}: ${content.title}",
+                                text = stringResource(R.string.calendar_lesson_card_title, content.subjectIcon, content.subjectName, content.title),
                                 fontSize = tanweerTextSize(14f),
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimary
                             )
-                            GlassPill(text = "درس موثق", color = EmeraldGreen, bgColor = Color(0x2200E676))
+                            GlassPill(text = stringResource(R.string.calendar_lesson_pill), color = EmeraldGreen, bgColor = Color(0x2200E676))
                         }
                         if (!content.description.isNullOrBlank()) {
                             Text(
@@ -834,12 +859,15 @@ fun CalendarScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "بواسطة: ${content.authorName} (${content.authorGradeSection})",
+                                text = stringResource(
+                                    R.string.calendar_lesson_author_prefix,
+                                    stringResource(R.string.calendar_lesson_author, content.authorName, content.authorGradeSection)
+                                ),
                                 fontSize = tanweerTextSize(11f),
                                 color = CyanAccent
                             )
                             Text(
-                                text = "📖 اضغط لفتح الصور والنقل للدفتر",
+                                text = stringResource(R.string.calendar_lesson_open_hint),
                                 fontSize = tanweerTextSize(11f),
                                 color = CyanAccent,
                                 fontWeight = FontWeight.Bold
@@ -927,7 +955,7 @@ fun CalendarScreen(
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("🌴", fontSize = tanweerTextSize(22f))
-                    Text("إعلان إجازة مدرسية رسمية", fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text(stringResource(R.string.calendar_holiday_dialog_title), fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold, color = TextPrimary)
                 }
             },
             text = {
@@ -936,7 +964,7 @@ fun CalendarScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "التاريخ: ${TanweerViewModel.getFormattedArabicDate(selectedDateStr)} ($selectedDateStr)",
+                        text = stringResource(R.string.calendar_holiday_dialog_date, TanweerViewModel.getFormattedArabicDate(selectedDateStr), selectedDateStr),
                         fontSize = tanweerTextSize(12f),
                         color = CyanAccent
                     )
@@ -944,7 +972,7 @@ fun CalendarScreen(
                     OutlinedTextField(
                         value = holidayTitle,
                         onValueChange = { holidayTitle = it },
-                        label = { Text("عنوان الإجازة (مثلاً: إجازة رسمية / يوم المعلم)") },
+                        label = { Text(stringResource(R.string.calendar_holiday_title_label)) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -952,7 +980,7 @@ fun CalendarScreen(
                     OutlinedTextField(
                         value = holidayReason,
                         onValueChange = { holidayReason = it },
-                        label = { Text("السبب والمبرر الإداري الرسمي (إلزامي) ⚠️") },
+                        label = { Text(stringResource(R.string.calendar_holiday_reason_input_label)) },
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 2,
                         maxLines = 4
@@ -967,9 +995,12 @@ fun CalendarScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("نطاق الإجازة", fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                            Text(stringResource(R.string.calendar_holiday_scope_title), fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
                             Text(
-                                if (isSchoolWideHoliday) "كامل المدرسة (جميع الشعب والمراحل)" else "شعبتي الحالية فقط",
+                                stringResource(
+                                    if (isSchoolWideHoliday) R.string.calendar_holiday_scope_school_desc
+                                    else R.string.calendar_holiday_scope_section_desc
+                                ),
                                 fontSize = tanweerTextSize(11f),
                                 color = TextSecondary
                             )
@@ -993,11 +1024,11 @@ fun CalendarScreen(
                 Button(
                     onClick = {
                         if (holidayTitle.isBlank()) {
-                            holidayError = "الرجاء إدخال عنوان الإجازة"
+                            holidayError = AppLocaleManager.str(R.string.calendar_holiday_error_title_empty, "الرجاء إدخال عنوان الإجازة")
                             return@Button
                         }
                         if (holidayReason.isBlank()) {
-                            holidayError = "سبب ومبرر الإجازة إلزامي لاعتمادها وتوثيقها"
+                            holidayError = AppLocaleManager.str(R.string.calendar_holiday_error_reason_empty, "سبب ومبرر الإجازة إلزامي لاعتمادها وتوثيقها")
                             return@Button
                         }
                         holidayError = null
@@ -1012,7 +1043,8 @@ fun CalendarScreen(
                             if (result.isSuccess) {
                                 showAddHolidayDialog = false
                             } else {
-                                holidayError = result.exceptionOrNull()?.localizedMessage ?: "فشلت عملية إنشاء الإجازة"
+                                holidayError = result.exceptionOrNull()?.localizedMessage
+                                    ?: AppLocaleManager.str(R.string.calendar_holiday_error_failed, "فشلت عملية إنشاء الإجازة")
                             }
                         }
                     },
@@ -1022,7 +1054,7 @@ fun CalendarScreen(
                     if (isSubmittingHoliday) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), color = TextOnAccent, strokeWidth = 2.dp)
                     } else {
-                        Text("اعتماد وتثبيت الإجازة 🌴", color = TextOnAccent)
+                        Text(stringResource(R.string.calendar_holiday_confirm_btn), color = TextOnAccent)
                     }
                 }
             },
@@ -1031,7 +1063,7 @@ fun CalendarScreen(
                     onClick = { showAddHolidayDialog = false },
                     enabled = !isSubmittingHoliday
                 ) {
-                    Text("إلغاء", color = TextSecondary)
+                    Text(stringResource(R.string.common_cancel), color = TextSecondary)
                 }
             },
             containerColor = MidnightSurface,
@@ -1082,19 +1114,19 @@ fun CalendarScreen(
                             GlassPill(text = stringResource(typeLabel), color = typeColor, bgColor = typeColor.copy(alpha = 0.15f))
                         }
                         IconButton(onClick = { activeViewingHomework = null }) {
-                            Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = TextSecondary)
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.calendar_detail_close_cd), tint = TextSecondary)
                         }
                     }
 
                     Text(text = hw.title, fontSize = tanweerTextSize(18f), fontWeight = FontWeight.Black, color = TextPrimary)
-                    Text(text = "📅 تاريخ الطرح: ${hw.studyDate} • الاستحقاق: ${hw.dueDate}", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                    Text(text = stringResource(R.string.calendar_detail_hw_dates, hw.studyDate, hw.dueDate), fontSize = tanweerTextSize(11f), color = TextSecondary)
 
                     if (!hw.details.isNullOrBlank()) {
                         Text(text = hw.details, fontSize = tanweerTextSize(13f), color = TextPrimary, lineHeight = tanweerLineHeight(18f))
                     }
 
                     if (!hw.pageNumbers.isNullOrBlank() || !hw.questionNumbers.isNullOrBlank()) {
-                        Text(text = "📖 الصفحات: ${hw.pageNumbers ?: "—"} • الأسئلة: ${hw.questionNumbers ?: "—"}", fontSize = tanweerTextSize(12f), color = CyanAccent)
+                        Text(text = stringResource(R.string.calendar_detail_hw_pages, hw.pageNumbers ?: "—", hw.questionNumbers ?: "—"), fontSize = tanweerTextSize(12f), color = CyanAccent)
                     }
 
                     if (hw.mediaUrls.isNotEmpty()) {
@@ -1121,7 +1153,10 @@ fun CalendarScreen(
                             fontWeight = FontWeight.Bold
                         )
                         GlassButton(
-                            text = if (hw.isCompleted) "إلغاء الإنجاز" else "تحديد كمنجز ✓",
+                            text = stringResource(
+                                if (hw.isCompleted) R.string.calendar_detail_hw_uncomplete
+                                else R.string.calendar_detail_hw_complete
+                            ),
                             color = if (hw.isCompleted) TextMuted else EmeraldGreen,
                             onClick = {
                                 viewModel.toggleHomework(hw.id, hw.isCompleted)
@@ -1158,18 +1193,18 @@ fun CalendarScreen(
                             GlassPill(text = localizedExamTypeLabel(exam.examType), color = CyanAccent, bgColor = CyanAccent.copy(alpha = 0.15f))
                         }
                         IconButton(onClick = { activeViewingExam = null }) {
-                            Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = TextSecondary)
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.calendar_detail_close_cd), tint = TextSecondary)
                         }
                     }
 
                     Text(text = exam.title, fontSize = tanweerTextSize(18f), fontWeight = FontWeight.Black, color = TextPrimary)
-                    Text(text = "📅 موعد الاختبار: ${exam.examDate}", fontSize = tanweerTextSize(12f), color = WarmAmber, fontWeight = FontWeight.Bold)
+                    Text(text = stringResource(R.string.calendar_detail_exam_date, exam.examDate), fontSize = tanweerTextSize(12f), color = WarmAmber, fontWeight = FontWeight.Bold)
 
                     if (!exam.requiredChapters.isNullOrBlank()) {
-                        Text(text = "الفصول والمقرر: ${localizedChapterListLabel(exam.requiredChapters)}", fontSize = tanweerTextSize(13f), color = CyanAccent)
+                        Text(text = stringResource(R.string.calendar_detail_exam_chapters, localizedChapterListLabel(exam.requiredChapters)), fontSize = tanweerTextSize(13f), color = CyanAccent)
                     }
                     if (!exam.notes.isNullOrBlank()) {
-                        Text(text = "ملاحظات: ${exam.notes}", fontSize = tanweerTextSize(12f), color = TextSecondary)
+                        Text(text = stringResource(R.string.calendar_detail_exam_notes, exam.notes), fontSize = tanweerTextSize(12f), color = TextSecondary)
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
@@ -1180,13 +1215,19 @@ fun CalendarScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (exam.isCompleted) "تمت المذاكرة بالكامل ✓" else "مطلوب المذاكرة",
+                            text = stringResource(
+                                if (exam.isCompleted) R.string.calendar_detail_exam_studied
+                                else R.string.calendar_detail_exam_pending
+                            ),
                             fontSize = tanweerTextSize(12f),
                             color = if (exam.isCompleted) EmeraldGreen else RubyRed,
                             fontWeight = FontWeight.Bold
                         )
                         GlassButton(
-                            text = if (exam.isCompleted) "إلغاء الإنجاز" else "تمت المذاكرة ✓",
+                            text = stringResource(
+                                if (exam.isCompleted) R.string.calendar_detail_hw_uncomplete
+                                else R.string.calendar_detail_exam_mark_studied
+                            ),
                             color = if (exam.isCompleted) TextMuted else EmeraldGreen,
                             onClick = {
                                 viewModel.toggleExamCompletion(exam.id, !exam.isCompleted)
@@ -1221,19 +1262,23 @@ fun CalendarScreen(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             GlassPill(text = localizedEventCategoryLabel(event.category), color = PurpleAccent, bgColor = PurpleAccent.copy(alpha = 0.15f))
                             if (event.groupId == "all") {
-                                GlassPill(text = "كامل المدرسة 🏫", color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.15f))
+                                GlassPill(text = stringResource(R.string.calendar_holiday_scope_school), color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.15f))
                             }
                         }
                         IconButton(onClick = { activeViewingEvent = null }) {
-                            Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = TextSecondary)
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.calendar_detail_close_cd), tint = TextSecondary)
                         }
                     }
 
                     Text(text = event.title, fontSize = tanweerTextSize(18f), fontWeight = FontWeight.Black, color = TextPrimary)
-                    Text(text = "📅 التاريخ: ${event.eventDate} ${event.timeStr?.let { "• $it" } ?: ""}", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                    Text(
+                        text = stringResource(R.string.calendar_detail_event_date, event.eventDate) + (event.timeStr?.let { " • $it" } ?: ""),
+                        fontSize = tanweerTextSize(11f),
+                        color = TextSecondary
+                    )
 
                     if (!event.location.isNullOrBlank()) {
-                        Text(text = "📍 المكان: ${event.location}", fontSize = tanweerTextSize(13f), color = CyanAccent, fontWeight = FontWeight.Bold)
+                        Text(text = stringResource(R.string.calendar_detail_event_location, event.location), fontSize = tanweerTextSize(13f), color = CyanAccent, fontWeight = FontWeight.Bold)
                     }
                     if (!event.description.isNullOrBlank()) {
                         Text(text = event.description, fontSize = tanweerTextSize(13f), color = TextPrimary, lineHeight = tanweerLineHeight(18f))

@@ -2,6 +2,7 @@ import { Env, UserContext } from '../env';
 import { decryptSensitivePayload, encryptSensitivePayload, generateRecoveryCode, hashString } from '../lib/crypto';
 import { generateId } from '../lib/ids';
 import { errorResponse, jsonResponse } from '../lib/response';
+import { isPushProvisioned, sendPushToUsers } from './push';
 
 export const RECOVERY_NOTIFICATION_TYPE = 'RECOVERY_CODE_RESET';
 const RECOVERY_CODE_MAX_USES = 2147483647;
@@ -72,6 +73,7 @@ const RELATED_ID_TYPES = new Set([
   'HOMEWORK_RETURNED',
   'HOMEWORK_GRADED',
   'HOMEWORK_TEACHER_NOTE',
+  'HOMEWORK_CLOSED',
 ]);
 
 const GROUP_ID_TYPES = new Set([
@@ -82,6 +84,7 @@ const GROUP_ID_TYPES = new Set([
   'HOMEWORK_RETURNED',
   'HOMEWORK_GRADED',
   'HOMEWORK_TEACHER_NOTE',
+  'HOMEWORK_CLOSED',
 ]);
 
 export type HomeworkNotificationType =
@@ -90,10 +93,11 @@ export type HomeworkNotificationType =
   | 'HOMEWORK_UPDATED'
   | 'HOMEWORK_RETURNED'
   | 'HOMEWORK_GRADED'
-  | 'HOMEWORK_TEACHER_NOTE';
+  | 'HOMEWORK_TEACHER_NOTE'
+  | 'HOMEWORK_CLOSED';
 
 export async function dispatchHomeworkNotifications(
-  db: D1Database,
+  dbOrEnv: D1Database | Env,
   params: {
     userIds: string[];
     type: HomeworkNotificationType;
@@ -105,17 +109,36 @@ export async function dispatchHomeworkNotifications(
     createdAt?: number;
   }
 ): Promise<void> {
+  const db: D1Database = 'DB' in dbOrEnv ? dbOrEnv.DB : dbOrEnv;
+  const env: Env | null = 'DB' in dbOrEnv ? dbOrEnv : null;
+
   const uniqueUsers = Array.from(new Set(params.userIds.filter(Boolean)));
   if (uniqueUsers.length === 0) return;
 
   const now = params.createdAt ?? Date.now();
-  const stmts = uniqueUsers.map(userId =>
-    db.prepare(
+  let alreadyNotified = new Set<string>();
+  try {
+    const existingRows = await db.prepare(
+      `SELECT user_id FROM user_notifications WHERE type = ? AND related_id = ? AND dedupe_key = ?`
+    ).bind(params.type, params.homeworkId, params.dedupeKey).all<{ user_id: string }>();
+    alreadyNotified = new Set((existingRows.results || []).map(r => r.user_id));
+  } catch {
+    alreadyNotified = new Set<string>();
+  }
+
+  const targetUsers = uniqueUsers.filter(uid => !alreadyNotified.has(uid));
+  if (targetUsers.length === 0) return;
+
+  const notificationIdsByUser = new Map<string, string>();
+  const stmts = targetUsers.map(userId => {
+    const ntfId = generateId('ntf');
+    notificationIdsByUser.set(userId, ntfId);
+    return db.prepare(
       `INSERT OR IGNORE INTO user_notifications (
          id, user_id, type, title, body, encrypted_payload, related_id, created_at, group_id, dedupe_key
        ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
     ).bind(
-      generateId('ntf'),
+      ntfId,
       userId,
       params.type,
       params.title,
@@ -124,8 +147,8 @@ export async function dispatchHomeworkNotifications(
       now,
       params.groupId,
       params.dedupeKey
-    )
-  );
+    );
+  });
 
   try {
     if (typeof db.batch === 'function') {
@@ -135,6 +158,23 @@ export async function dispatchHomeworkNotifications(
     }
   } catch (err) {
     console.error('Non-fatal homework notification dispatch failure:', err);
+  }
+
+  if (env && isPushProvisioned(env)) {
+    try {
+      await sendPushToUsers(env, {
+        notificationIdsByUser,
+        userIds: targetUsers,
+        title: params.title,
+        body: params.body,
+        eventType: params.type,
+        homeworkId: params.homeworkId,
+        groupId: params.groupId,
+        now,
+      });
+    } catch (pushErr) {
+      console.error('Non-fatal FCM HTTP v1 push dispatch failure:', pushErr);
+    }
   }
 }
 

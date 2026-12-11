@@ -17,6 +17,11 @@ export interface GradeAnswerResult {
   awardedScore: number;
   maxScore: number;
   needsReview: boolean;
+  matchedAlternateText: string | null;
+  matchedKeywords: string[];
+  achievedPoints: string[];
+  missingPoints: string[];
+  hasSemanticConflict: boolean;
 }
 
 export interface StoredQuestionKey {
@@ -49,8 +54,16 @@ export interface RubricPoint {
   weight?: number;
 }
 
+function detectLanguage(text: string): 'AR' | 'EN' {
+  const hasArabic = /[\u0600-\u06FF]/.test(text);
+  const hasLatin = /[A-Za-z]/.test(text);
+  if (hasLatin && !hasArabic) return 'EN';
+  return 'AR';
+}
+
 // Removes Arabic diacritics, tatweel, unifies alef forms, normalizes digits,
-// and standardizes punctuation/whitespace WITHOUT blindly collapsing taa marbuta.
+// expands English contractions, and standardizes punctuation/whitespace WITHOUT
+// blindly collapsing taa marbuta or hamza seats inside the core normalization.
 export function normalizeTextForGrading(raw: string): string {
   if (!raw) return '';
   let text = raw.normalize('NFKC');
@@ -68,8 +81,16 @@ export function normalizeTextForGrading(raw: string): string {
   text = text.replace(/[۰-۹]/g, ch => String(ch.charCodeAt(0) - 0x06f0));
   // Lowercase Latin characters
   text = text.toLowerCase();
+  // Expand common English negative/auxiliary contractions prior to punctuation stripping
+  text = text
+    .replace(/\bcan't\b/g, 'cannot')
+    .replace(/\bwon't\b/g, 'will not')
+    .replace(/\bn't\b/g, ' not')
+    .replace(/\bi'm\b/g, 'i am')
+    .replace(/\bit's\b/g, 'it is')
+    .replace(/\bthat's\b/g, 'that is');
   // Normalize Arabic/English punctuation & symbols to spaces
-  text = text.replace(/[.,،؛:?؟!"'()[\]{}<>«»\\/|_*~`@#$%^&+=]+/g, ' ');
+  text = text.replace(/[.,،؛:?؟!"'()[\]{}<>«»\\/|_*~`@#$%^&+=–—-]+/g, ' ');
   // Collapse whitespace
   text = text.replace(/\s+/g, ' ').trim();
   return text;
@@ -89,12 +110,23 @@ function softTaaMarbutaVariant(normalized: string): string {
   return normalized.replace(/ة\b/g, 'ه');
 }
 
+// Secondary cautious hamza-seat variant (مؤمن <-> مومن, مسؤول <-> مسول, هيئة <-> هيئه)
+function softMissingHamzaVariant(normalized: string): string {
+  return softTaaMarbutaVariant(normalized)
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/ء/g, '');
+}
+
 const ARABIC_NEGATION_TOKENS = new Set([
   'لا', 'لم', 'لن', 'ليس', 'ليست', 'ليسوا', 'ما', 'غير', 'دون', 'بدون', 'بلا', 'عدم', 'كلا',
 ]);
 const ENGLISH_NEGATION_TOKENS = new Set([
-  'no', 'not', 'never', 'none', 'nothing', 'neither', 'nor', 'without', "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't", "won't", "can't", 'cannot',
+  'no', 'not', 'never', 'none', 'nothing', 'neither', 'nor', 'without', 'cannot',
 ]);
+
+const ARABIC_STOPWORDS = new Set(['في', 'من', 'على', 'الى', 'عن', 'و', 'او', 'هو', 'هي', 'ان', 'أن']);
+const ENGLISH_STOPWORDS = new Set(['the', 'a', 'an', 'of', 'to', 'in', 'on', 'is', 'are', 'and', 'or']);
 
 const ANTONYM_PAIRS: Array<[string, string]> = [
   ['صحيح', 'خطا'],
@@ -102,15 +134,21 @@ const ANTONYM_PAIRS: Array<[string, string]> = [
   ['حلال', 'حرام'],
   ['طاعة', 'معصية'],
   ['مؤمن', 'كافر'],
+  ['ايمان', 'كفر'],
+  ['توحيد', 'شرك'],
   ['الجنة', 'النار'],
   ['الصدق', 'الكذب'],
   ['الخير', 'الشر'],
-  ['أمر', 'نهي'],
+  ['نور', 'ظلام'],
+  ['عدل', 'ظلم'],
+  ['نفع', 'ضر'],
+  ['امر', 'نهي'],
   ['يزيد', 'ينقص'],
   ['موجب', 'سالب'],
-  ['أكبر', 'اصغر'],
+  ['اكبر', 'اصغر'],
   ['شمال', 'جنوب'],
   ['شرق', 'غرب'],
+  ['يستقيم', 'ينحرف'],
   ['true', 'false'],
   ['yes', 'no'],
   ['allow', 'forbid'],
@@ -119,10 +157,28 @@ const ANTONYM_PAIRS: Array<[string, string]> = [
   ['accept', 'reject'],
   ['before', 'after'],
   ['always', 'never'],
+  ['right', 'wrong'],
+  ['good', 'bad'],
+  ['light', 'darkness'],
+  ['hot', 'cold'],
+  ['success', 'failure'],
+  ['obey', 'disobey'],
 ];
 
 function extractTokens(normalized: string): string[] {
   return normalized ? normalized.split(' ').filter(Boolean) : [];
+}
+
+function extractNumericTokens(normalized: string): string[] {
+  return extractTokens(normalized).filter(tok => /^\d+(?:\.\d+)?$/.test(tok));
+}
+
+function hasNumericConflict(studentNorm: string, targetNorm: string): boolean {
+  const sNums = extractNumericTokens(studentNorm).sort();
+  const tNums = extractNumericTokens(targetNorm).sort();
+  if (sNums.length === 0 && tNums.length === 0) return false;
+  if (sNums.length !== tNums.length) return true;
+  return sNums.some((val, idx) => val !== tNums[idx]);
 }
 
 function hasPolarityConflict(studentNorm: string, targetNorm: string): boolean {
@@ -134,12 +190,14 @@ function hasPolarityConflict(studentNorm: string, targetNorm: string): boolean {
   if (sNeg !== tNeg) return true;
 
   for (const [rawA, rawB] of ANTONYM_PAIRS) {
-    const a = normalizeTextForGrading(rawA);
-    const b = normalizeTextForGrading(rawB);
-    const studentHasA = sTokens.has(a);
-    const studentHasB = sTokens.has(b);
-    const targetHasA = tTokens.has(a);
-    const targetHasB = tTokens.has(b);
+    const a = stripArabicDefiniteArticle(normalizeTextForGrading(rawA));
+    const b = stripArabicDefiniteArticle(normalizeTextForGrading(rawB));
+    const sNoAl = new Set(extractTokens(stripArabicDefiniteArticle(studentNorm)));
+    const tNoAl = new Set(extractTokens(stripArabicDefiniteArticle(targetNorm)));
+    const studentHasA = sTokens.has(a) || sNoAl.has(a);
+    const studentHasB = sTokens.has(b) || sNoAl.has(b);
+    const targetHasA = tTokens.has(a) || tNoAl.has(a);
+    const targetHasB = tTokens.has(b) || tNoAl.has(b);
     if ((studentHasA && targetHasB && !targetHasA) || (studentHasB && targetHasA && !targetHasB)) {
       return true;
     }
@@ -184,8 +242,12 @@ export function computeStringSimilarity(a: string, b: string): number {
 }
 
 function tokenJaccardSimilarity(a: string, b: string): number {
-  const ta = new Set(extractTokens(stripArabicDefiniteArticle(a)));
-  const tb = new Set(extractTokens(stripArabicDefiniteArticle(b)));
+  const lang = detectLanguage(`${a} ${b}`);
+  const stop = lang === 'EN' ? ENGLISH_STOPWORDS : ARABIC_STOPWORDS;
+  const filterStop = (s: string) =>
+    extractTokens(stripArabicDefiniteArticle(s)).filter(t => !stop.has(t));
+  const ta = new Set(filterStop(a));
+  const tb = new Set(filterStop(b));
   if (ta.size === 0 || tb.size === 0) return 0;
   let intersection = 0;
   for (const tok of ta) {
@@ -193,6 +255,39 @@ function tokenJaccardSimilarity(a: string, b: string): number {
   }
   const union = ta.size + tb.size - intersection;
   return union === 0 ? 0 : intersection / union;
+}
+
+function areTokensTransposedMatch(studentNoAl: string, targetNoAl: string): boolean {
+  const sToks = extractTokens(studentNoAl);
+  const tToks = extractTokens(targetNoAl);
+  if (sToks.length < 2 || sToks.length !== tToks.length) return false;
+  const used = new Set<number>();
+  for (const st of sToks) {
+    let found = false;
+    for (let i = 0; i < tToks.length; i++) {
+      if (used.has(i)) continue;
+      if (softMissingHamzaVariant(st) === softMissingHamzaVariant(tToks[i])) {
+        used.add(i);
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+  }
+  return true;
+}
+
+function isConciseVsExpandedMatch(studentNorm: string, targetNorm: string): boolean {
+  const lang = detectLanguage(`${studentNorm} ${targetNorm}`);
+  const stop = lang === 'EN' ? ENGLISH_STOPWORDS : ARABIC_STOPWORDS;
+  const sToks = extractTokens(stripArabicDefiniteArticle(studentNorm)).filter(t => !stop.has(t));
+  const tToks = extractTokens(stripArabicDefiniteArticle(targetNorm)).filter(t => !stop.has(t));
+  if (sToks.length === 0 || tToks.length === 0) return false;
+  // Every essential word of target must appear accurately in student answer, and length ratio stays concise (<= 2.5x)
+  if (sToks.length > Math.max(tToks.length * 2.5, tToks.length + 3)) return false;
+  return tToks.every(tt =>
+    sToks.some(st => softMissingHamzaVariant(st) === softMissingHamzaVariant(tt))
+  );
 }
 
 export function normalizeHistoryDateToken(raw: string): {
@@ -216,7 +311,6 @@ export function normalizeHistoryDateToken(raw: string): {
     era = 'AD';
   }
 
-  // Strip era suffixes after recording era
   const numericOnly = text
     .replace(/(ق\.?\s*م|هجري|ميلادي|هـ|bce|bc|ah|ad|ce|م|ه)/g, ' ')
     .replace(/[\/.\-_,،]+/g, ' ')
@@ -232,7 +326,6 @@ export function normalizeHistoryDateToken(raw: string): {
   if (rawParts.length === 1 && /^\d+$/.test(rawParts[0])) {
     yearNumber = parseInt(rawParts[0], 10);
   } else if (rawParts.length >= 2) {
-    // Identify 3-4 digit year part if present
     const fourDigit = rawParts.find(p => /^\d{3,4}$/.test(p));
     if (fourDigit) yearNumber = parseInt(fourDigit, 10);
   }
@@ -256,6 +349,8 @@ function compareTextCandidate(
   reason: string;
   awardedScore: number;
   needsReview: boolean;
+  matchedAlternateText: string | null;
+  hasSemanticConflict: boolean;
 } {
   const allowFuzzy = options.allowFuzzy !== false;
   const studentNorm = normalizeTextForGrading(studentRaw);
@@ -266,47 +361,86 @@ function compareTextCandidate(
       reason: 'إجابة فارغة',
       awardedScore: 0,
       needsReview: false,
+      matchedAlternateText: null,
+      hasSemanticConflict: false,
     };
   }
 
   const studentNoAl = stripArabicDefiniteArticle(studentNorm);
   const studentSoft = softTaaMarbutaVariant(studentNoAl);
+  const studentHamzaSoft = softMissingHamzaVariant(studentNoAl);
 
   let bestSimilarity = 0;
+  let bestTargetLen = studentNoAl.length;
+  let bestCandidateRaw: string | null = null;
   let hasDirectOrNormalizedMatch = false;
   let hasTaaOnlyMatch = false;
-  let polarityBlocked = false;
+  let hasHamzaSeatMatch = false;
+  let hasTransposedWordMatch = false;
+  let hasExpandedConceptMatch = false;
+  let semanticConflict = false;
 
   for (const rawCandidate of expectedCandidates) {
     const targetNorm = normalizeTextForGrading(rawCandidate);
     if (!targetNorm) continue;
 
-    if (hasPolarityConflict(studentNorm, targetNorm)) {
-      polarityBlocked = true;
+    if (hasPolarityConflict(studentNorm, targetNorm) || hasNumericConflict(studentNorm, targetNorm)) {
+      semanticConflict = true;
       continue;
     }
 
     const targetNoAl = stripArabicDefiniteArticle(targetNorm);
     const targetSoft = softTaaMarbutaVariant(targetNoAl);
+    const targetHamzaSoft = softMissingHamzaVariant(targetNoAl);
 
     if (studentNorm === targetNorm || studentNoAl === targetNoAl) {
       hasDirectOrNormalizedMatch = true;
       bestSimilarity = 1;
+      bestCandidateRaw = rawCandidate;
+      bestTargetLen = Math.max(studentNoAl.length, targetNoAl.length);
       break;
     }
 
     if (studentSoft === targetSoft) {
       hasTaaOnlyMatch = true;
+      bestSimilarity = Math.max(bestSimilarity, 0.97);
+      bestCandidateRaw = rawCandidate;
+      bestTargetLen = Math.max(studentNoAl.length, targetNoAl.length);
+      continue;
+    }
+
+    if (studentHamzaSoft === targetHamzaSoft) {
+      hasHamzaSeatMatch = true;
       bestSimilarity = Math.max(bestSimilarity, 0.96);
+      bestCandidateRaw = rawCandidate;
+      bestTargetLen = Math.max(studentNoAl.length, targetNoAl.length);
+      continue;
+    }
+
+    if (allowFuzzy && areTokensTransposedMatch(studentNoAl, targetNoAl)) {
+      hasTransposedWordMatch = true;
+      bestSimilarity = Math.max(bestSimilarity, 0.95);
+      bestCandidateRaw = rawCandidate;
+      bestTargetLen = Math.max(studentNoAl.length, targetNoAl.length);
+      continue;
+    }
+
+    if (options.isMeaningMode && isConciseVsExpandedMatch(studentNorm, targetNorm)) {
+      hasExpandedConceptMatch = true;
+      bestSimilarity = Math.max(bestSimilarity, 0.94);
+      bestCandidateRaw = rawCandidate;
+      bestTargetLen = Math.max(studentNoAl.length, targetNoAl.length);
       continue;
     }
 
     const charSim = computeStringSimilarity(studentNoAl, targetNoAl);
     const tokenSim = tokenJaccardSimilarity(studentNoAl, targetNoAl);
-    const combined = options.isMeaningMode
-      ? Math.max(charSim, tokenSim)
-      : charSim;
-    bestSimilarity = Math.max(bestSimilarity, combined);
+    const combined = options.isMeaningMode ? Math.max(charSim, tokenSim) : charSim;
+    if (combined > bestSimilarity) {
+      bestSimilarity = combined;
+      bestCandidateRaw = rawCandidate;
+      bestTargetLen = Math.max(studentNoAl.length, targetNoAl.length);
+    }
   }
 
   if (hasDirectOrNormalizedMatch) {
@@ -316,26 +450,39 @@ function compareTextCandidate(
       reason: 'تطابق تام بعد التطبيع القياسي للنص',
       awardedScore: maxPoints,
       needsReview: false,
+      matchedAlternateText: bestCandidateRaw,
+      hasSemanticConflict: false,
     };
   }
 
-  if (polarityBlocked && bestSimilarity < 0.95) {
+  if (semanticConflict && bestSimilarity < 0.96) {
     return {
       similarity: Number(bestSimilarity.toFixed(3)),
       decision: 'INCORRECT',
-      reason: 'اختلاف في النفي أو المعنى المتضاد — لم يتم القبول التلقائي',
+      reason: 'اختلاف في النفي أو الأرقام أو المعنى المتضاد — تم إيقاف القبول التلقائي',
       awardedScore: 0,
       needsReview: true,
+      matchedAlternateText: null,
+      hasSemanticConflict: true,
     };
   }
 
-  if (hasTaaOnlyMatch) {
+  if (hasTaaOnlyMatch || hasHamzaSeatMatch || hasTransposedWordMatch || hasExpandedConceptMatch) {
+    const reason = hasTaaOnlyMatch
+      ? 'تطابق مع اختلاف طفيف في التاء المربوطة/الهاء'
+      : hasHamzaSeatMatch
+        ? 'تطابق مع اختلاف كرسي الهمزة'
+        : hasTransposedWordMatch
+          ? 'تطابق الكلمات مع اختلاف ترتيبها'
+          : 'تطابق المفهوم الأساسي في الصياغة المختصرة/المطوّلة';
     return {
-      similarity: 0.96,
+      similarity: Number(bestSimilarity.toFixed(3)),
       decision: 'SPELL_TOLERANT',
-      reason: 'تطابق مع اختلاف طفيف في التاء المربوطة/الهاء',
+      reason,
       awardedScore: maxPoints,
       needsReview: false,
+      matchedAlternateText: bestCandidateRaw,
+      hasSemanticConflict: false,
     };
   }
 
@@ -346,20 +493,31 @@ function compareTextCandidate(
       reason: 'عدم تطابق الإجابة الدقيقة',
       awardedScore: 0,
       needsReview: false,
+      matchedAlternateText: null,
+      hasSemanticConflict: false,
     };
   }
 
-  const len = studentNoAl.length;
-  const highThreshold = len <= 4 ? 0.95 : len <= 10 ? 0.85 : 0.82;
-  const reviewThreshold = len <= 4 ? 0.7 : 0.62;
+  // Strict <= 5 char short-word protection + script-aware calibration
+  const lang = detectLanguage(`${studentRaw} ${bestCandidateRaw || ''}`);
+  const effectiveLen = Math.max(studentNoAl.length, bestTargetLen);
+  const highThreshold =
+    effectiveLen <= 5
+      ? 0.95
+      : lang === 'EN'
+        ? (effectiveLen <= 10 ? 0.85 : 0.82)
+        : (effectiveLen <= 10 ? 0.84 : 0.82);
+  const reviewThreshold = effectiveLen <= 5 ? 0.72 : 0.62;
 
   if (bestSimilarity >= highThreshold) {
     return {
       similarity: Number(bestSimilarity.toFixed(3)),
       decision: 'SPELL_TOLERANT',
-      reason: `تطابق إملائي مرن بنسبة ${(bestSimilarity * 100).toFixed(0)}%`,
+      reason: `تطابق إملائي مرن (${lang === 'EN' ? 'إنجليزي' : 'عربي'}) بنسبة ${(bestSimilarity * 100).toFixed(0)}%`,
       awardedScore: maxPoints,
       needsReview: false,
+      matchedAlternateText: bestCandidateRaw,
+      hasSemanticConflict: false,
     };
   }
 
@@ -370,6 +528,8 @@ function compareTextCandidate(
       reason: `تشابه قريب (${(bestSimilarity * 100).toFixed(0)}%) يحتاج مراجعة المعلم`,
       awardedScore: 0,
       needsReview: true,
+      matchedAlternateText: null,
+      hasSemanticConflict: false,
     };
   }
 
@@ -379,6 +539,8 @@ function compareTextCandidate(
     reason: 'الإجابة لا تطابق المعيار المعتمد',
     awardedScore: 0,
     needsReview: false,
+    matchedAlternateText: null,
+    hasSemanticConflict: false,
   };
 }
 
@@ -389,6 +551,7 @@ function gradeMeaningWithRubric(
   maxPoints: number
 ): GradeAnswerResult {
   const studentNorm = normalizeTextForGrading(studentRaw);
+  const allPointLabels = rubricPoints.map(p => p.text).filter(Boolean);
   if (!studentNorm) {
     return {
       originalAnswerText: studentRaw,
@@ -402,15 +565,21 @@ function gradeMeaningWithRubric(
       awardedScore: 0,
       maxScore: maxPoints,
       needsReview: false,
+      matchedAlternateText: null,
+      matchedKeywords: [],
+      achievedPoints: [],
+      missingPoints: allPointLabels,
+      hasSemanticConflict: false,
     };
   }
 
-  // 1. Check full direct/alternate matches first (with polarity guard)
+  // 1. Check full direct/alternate matches first (with polarity & numeric guard)
   const direct = compareTextCandidate(studentRaw, expectedCandidates, maxPoints, {
     allowFuzzy: true,
     isMeaningMode: true,
   });
   if (direct.decision === 'AUTO_CORRECT' || direct.decision === 'SPELL_TOLERANT') {
+    const matchedKeywords = extractTokens(stripArabicDefiniteArticle(studentNorm)).slice(0, 8);
     return {
       originalAnswerText: studentRaw,
       normalizedAnswerText: studentNorm,
@@ -423,84 +592,104 @@ function gradeMeaningWithRubric(
       awardedScore: direct.awardedScore,
       maxScore: maxPoints,
       needsReview: false,
+      matchedAlternateText: direct.matchedAlternateText,
+      matchedKeywords,
+      achievedPoints: allPointLabels,
+      missingPoints: [],
+      hasSemanticConflict: false,
     };
   }
 
-  // 2. Rubric key-point matching (partial credit)
+  // 2. Rubric key-point matching (partial credit & explicit breakdown)
   if (rubricPoints.length > 0) {
     const totalWeight = rubricPoints.reduce((acc, pt) => acc + (pt.weight && pt.weight > 0 ? pt.weight : 1), 0);
     let matchedWeight = 0;
-    const matchedPoints: string[] = [];
+    const achievedPoints: string[] = [];
+    const missingPoints: string[] = [];
+    const matchedKeywords: string[] = [];
     const studentWords = extractTokens(stripArabicDefiniteArticle(studentNorm));
-    let anyPolarityConflict = false;
+    let anySemanticConflict = direct.hasSemanticConflict;
 
     for (const point of rubricPoints) {
       const weight = point.weight && point.weight > 0 ? point.weight : 1;
       const pointVariants = [point.text, ...(point.alternates || [])].filter(Boolean);
 
-      let matchedThisPoint = false;
+      let matchedVariant: string | null = null;
       for (const variant of pointVariants) {
         const vNorm = normalizeTextForGrading(variant);
         if (!vNorm) continue;
-        if (hasPolarityConflict(studentNorm, vNorm)) {
-          anyPolarityConflict = true;
+        if (hasPolarityConflict(studentNorm, vNorm) || hasNumericConflict(studentNorm, vNorm)) {
+          anySemanticConflict = true;
           continue;
         }
-        const vNoAl = stripArabicDefiniteArticle(vNorm);
-        const sNoAl = stripArabicDefiniteArticle(studentNorm);
+        const vNoAl = softMissingHamzaVariant(stripArabicDefiniteArticle(vNorm));
+        const sNoAl = softMissingHamzaVariant(stripArabicDefiniteArticle(studentNorm));
         if (sNoAl.includes(vNoAl)) {
-          matchedThisPoint = true;
+          matchedVariant = variant;
           break;
         }
         const vWords = extractTokens(vNoAl);
         if (vWords.length > 0) {
           const hitWords = vWords.filter(vw =>
-            studentWords.some(sw => computeStringSimilarity(sw, vw) >= 0.84)
+            studentWords.some(sw => computeStringSimilarity(softMissingHamzaVariant(sw), vw) >= 0.85)
           );
           if (hitWords.length / vWords.length >= 0.75) {
-            matchedThisPoint = true;
+            matchedVariant = variant;
             break;
           }
         }
       }
 
-      if (matchedThisPoint) {
+      if (matchedVariant) {
         matchedWeight += weight;
-        matchedPoints.push(point.text);
+        achievedPoints.push(point.text);
+        matchedKeywords.push(matchedVariant);
+      } else {
+        missingPoints.push(point.text);
       }
     }
 
-    if (anyPolarityConflict && matchedWeight === 0) {
+    if (anySemanticConflict && matchedWeight === 0) {
       return {
         originalAnswerText: studentRaw,
         normalizedAnswerText: studentNorm,
         selectedIds: null,
-        answerPayload: { text: studentRaw, matchedPoints },
+        answerPayload: { text: studentRaw, matchedPoints: achievedPoints },
         similarityScore: direct.similarity,
         decision: 'INCORRECT',
-        decisionReason: 'اختلاف في النفي أو المعنى الأساسي',
+        decisionReason: 'اختلاف في النفي أو المعنى الأساسي — يتطلب مراجعة المعلم',
         autoScore: 0,
         awardedScore: 0,
         maxScore: maxPoints,
         needsReview: true,
+        matchedAlternateText: null,
+        matchedKeywords,
+        achievedPoints,
+        missingPoints,
+        hasSemanticConflict: true,
       };
     }
 
     const ratio = totalWeight > 0 ? matchedWeight / totalWeight : 0;
     const partialScore = Number((ratio * maxPoints).toFixed(2));
-    if (ratio >= 0.85) {
+    if (ratio >= 0.85 && !anySemanticConflict) {
       return {
         originalAnswerText: studentRaw,
         normalizedAnswerText: studentNorm,
         selectedIds: null,
-        answerPayload: { text: studentRaw, matchedPoints },
+        answerPayload: { text: studentRaw, matchedPoints: achievedPoints },
         similarityScore: Number(Math.max(ratio, direct.similarity).toFixed(3)),
         decision: 'AUTO_CORRECT',
-        decisionReason: `استيفاء العناصر الدلالية المطلوبة (${matchedPoints.length}/${rubricPoints.length})`,
+        decisionReason: `استيفاء العناصر الدلالية المطلوبة (${achievedPoints.length}/${rubricPoints.length})`,
         autoScore: partialScore,
         awardedScore: partialScore,
         maxScore: maxPoints,
         needsReview: false,
+        matchedAlternateText: direct.matchedAlternateText,
+        matchedKeywords,
+        achievedPoints,
+        missingPoints,
+        hasSemanticConflict: false,
       };
     }
     if (ratio > 0) {
@@ -508,14 +697,21 @@ function gradeMeaningWithRubric(
         originalAnswerText: studentRaw,
         normalizedAnswerText: studentNorm,
         selectedIds: null,
-        answerPayload: { text: studentRaw, matchedPoints },
+        answerPayload: { text: studentRaw, matchedPoints: achievedPoints },
         similarityScore: Number(Math.max(ratio, direct.similarity).toFixed(3)),
         decision: 'NEEDS_TEACHER_REVIEW',
-        decisionReason: `درجة جزئية أولية (${matchedPoints.length}/${rubricPoints.length} نقاط) بانتظار مراجعة المعلم`,
-        autoScore: partialScore,
-        awardedScore: partialScore,
+        decisionReason: anySemanticConflict
+          ? `تعارض جزئي مع استيفاء (${achievedPoints.length}/${rubricPoints.length} نقاط) — بانتظار مراجعة المعلم`
+          : `درجة جزئية أولية (${achievedPoints.length}/${rubricPoints.length} نقاط) بانتظار مراجعة المعلم`,
+        autoScore: anySemanticConflict ? 0 : partialScore,
+        awardedScore: anySemanticConflict ? 0 : partialScore,
         maxScore: maxPoints,
         needsReview: true,
+        matchedAlternateText: direct.matchedAlternateText,
+        matchedKeywords,
+        achievedPoints,
+        missingPoints,
+        hasSemanticConflict: anySemanticConflict,
       };
     }
   }
@@ -532,6 +728,11 @@ function gradeMeaningWithRubric(
     awardedScore: direct.awardedScore,
     maxScore: maxPoints,
     needsReview: direct.needsReview,
+    matchedAlternateText: direct.matchedAlternateText,
+    matchedKeywords: [],
+    achievedPoints: [],
+    missingPoints: allPointLabels,
+    hasSemanticConflict: direct.hasSemanticConflict,
   };
 }
 
@@ -598,6 +799,11 @@ export function gradeQuestionAnswer(
         awardedScore: 0,
         maxScore: maxPoints,
         needsReview: false,
+        matchedAlternateText: null,
+        matchedKeywords: [],
+        achievedPoints: [],
+        missingPoints: [],
+        hasSemanticConflict: false,
       };
     }
 
@@ -618,6 +824,11 @@ export function gradeQuestionAnswer(
         awardedScore: maxPoints,
         maxScore: maxPoints,
         needsReview: false,
+        matchedAlternateText: null,
+        matchedKeywords: [],
+        achievedPoints: [],
+        missingPoints: [],
+        hasSemanticConflict: false,
       };
     }
 
@@ -639,6 +850,11 @@ export function gradeQuestionAnswer(
         awardedScore: score,
         maxScore: maxPoints,
         needsReview: false,
+        matchedAlternateText: null,
+        matchedKeywords: [],
+        achievedPoints: [],
+        missingPoints: [],
+        hasSemanticConflict: false,
       };
     }
 
@@ -654,6 +870,11 @@ export function gradeQuestionAnswer(
       awardedScore: 0,
       maxScore: maxPoints,
       needsReview: false,
+      matchedAlternateText: null,
+      matchedKeywords: [],
+      achievedPoints: [],
+      missingPoints: [],
+      hasSemanticConflict: false,
     };
   }
 
@@ -684,6 +905,11 @@ export function gradeQuestionAnswer(
         awardedScore: 0,
         maxScore: maxPoints,
         needsReview: true,
+        matchedAlternateText: null,
+        matchedKeywords: [],
+        achievedPoints: [],
+        missingPoints: [],
+        hasSemanticConflict: false,
       };
     }
 
@@ -717,6 +943,11 @@ export function gradeQuestionAnswer(
       awardedScore: score,
       maxScore: maxPoints,
       needsReview: false,
+      matchedAlternateText: null,
+      matchedKeywords: [],
+      achievedPoints: [],
+      missingPoints: [],
+      hasSemanticConflict: false,
     };
   }
 
@@ -740,6 +971,11 @@ export function gradeQuestionAnswer(
         awardedScore: 0,
         maxScore: maxPoints,
         needsReview: false,
+        matchedAlternateText: null,
+        matchedKeywords: [],
+        achievedPoints: [],
+        missingPoints: [],
+        hasSemanticConflict: false,
       };
     }
 
@@ -771,6 +1007,11 @@ export function gradeQuestionAnswer(
       awardedScore: score,
       maxScore: maxPoints,
       needsReview: false,
+      matchedAlternateText: null,
+      matchedKeywords: [],
+      achievedPoints: [],
+      missingPoints: [],
+      hasSemanticConflict: false,
     };
   }
 
@@ -800,9 +1041,11 @@ export function gradeQuestionAnswer(
     const perBlankPoints = maxPoints / blankCount;
     let totalScore = 0;
     let anyNeedsReview = false;
+    let anySemanticConflict = false;
     let simSum = 0;
     const reasons: string[] = [];
     const decisions: AutoDecision[] = [];
+    const matchedAlts: string[] = [];
 
     for (let i = 0; i < blankCount; i++) {
       const studentBlank = submittedBlanks[i] || '';
@@ -814,7 +1057,9 @@ export function gradeQuestionAnswer(
       simSum += res.similarity;
       decisions.push(res.decision);
       reasons.push(`#${i + 1}: ${res.reason}`);
+      if (res.matchedAlternateText) matchedAlts.push(res.matchedAlternateText);
       if (res.needsReview) anyNeedsReview = true;
+      if (res.hasSemanticConflict) anySemanticConflict = true;
     }
 
     const avgSim = Number((simSum / blankCount).toFixed(3));
@@ -839,6 +1084,11 @@ export function gradeQuestionAnswer(
       awardedScore: Number(totalScore.toFixed(2)),
       maxScore: maxPoints,
       needsReview: anyNeedsReview,
+      matchedAlternateText: matchedAlts.length > 0 ? matchedAlts.join(' | ') : null,
+      matchedKeywords: matchedAlts,
+      achievedPoints: [],
+      missingPoints: [],
+      hasSemanticConflict: anySemanticConflict,
     };
   }
 
@@ -860,6 +1110,11 @@ export function gradeQuestionAnswer(
         awardedScore: 0,
         maxScore: maxPoints,
         needsReview: false,
+        matchedAlternateText: null,
+        matchedKeywords: [],
+        achievedPoints: [],
+        missingPoints: [],
+        hasSemanticConflict: false,
       };
     }
 
@@ -869,7 +1124,7 @@ export function gradeQuestionAnswer(
       ...alternates,
     ].filter(Boolean);
 
-    let matched = false;
+    let matchedCandidate: string | null = null;
     let eraMismatchReview = false;
     for (const candidate of candidates) {
       const targetParsed = normalizeHistoryDateToken(candidate);
@@ -886,12 +1141,12 @@ export function gradeQuestionAnswer(
           eraMismatchReview = true;
           continue;
         }
-        matched = true;
+        matchedCandidate = candidate;
         break;
       }
     }
 
-    if (matched) {
+    if (matchedCandidate) {
       return {
         originalAnswerText: rawText,
         normalizedAnswerText: studentParsed.asciiDate,
@@ -904,6 +1159,11 @@ export function gradeQuestionAnswer(
         awardedScore: maxPoints,
         maxScore: maxPoints,
         needsReview: false,
+        matchedAlternateText: matchedCandidate,
+        matchedKeywords: [studentParsed.asciiDate],
+        achievedPoints: [],
+        missingPoints: [],
+        hasSemanticConflict: false,
       };
     }
 
@@ -921,6 +1181,11 @@ export function gradeQuestionAnswer(
       awardedScore: 0,
       maxScore: maxPoints,
       needsReview: eraMismatchReview,
+      matchedAlternateText: null,
+      matchedKeywords: [],
+      achievedPoints: [],
+      missingPoints: [],
+      hasSemanticConflict: eraMismatchReview,
     };
   }
 

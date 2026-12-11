@@ -21,11 +21,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PersonAdd
@@ -34,7 +38,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -62,14 +66,32 @@ import com.magd.tanweer.data.remote.PrivateChatSearchResult
 import com.magd.tanweer.data.remote.ChatSettingsResponse
 import com.magd.tanweer.data.remote.UpdateChatSettingsRequest
 import com.magd.tanweer.ui.TanweerViewModel
+import com.magd.tanweer.ui.components.CanvasCommunityWaveBackdrop
+import com.magd.tanweer.ui.components.CanvasHexMedallion
+import com.magd.tanweer.ui.components.ColorfulGlassCard
+import com.magd.tanweer.ui.components.EmptyStateGlass
+import com.magd.tanweer.ui.components.GlassPill
 import java.io.ByteArrayOutputStream
 import java.io.File
 import com.magd.tanweer.ui.theme.*
+import kotlin.math.absoluteValue
 import kotlinx.coroutines.flow.flowOf
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+
+private val privatePeerColors = listOf(
+    ElectricBlue,
+    EmeraldGreen,
+    WarmAmber,
+    RubyRed,
+    PurpleAccent,
+    CyanAccent
+)
+
+private fun privatePeerAccent(seed: String): Color =
+    privatePeerColors[seed.hashCode().absoluteValue % privatePeerColors.size]
 
 private val privateReportReasons = listOf(
     "HARASSMENT" to R.string.private_chats_reason_harassment,
@@ -224,27 +246,38 @@ fun PrivateChatsScreen(viewModel: TanweerViewModel) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (selectedId.isNotBlank()) {
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { selectedId = ""; draft = ""; viewModel.refreshPrivateConversations(archived) }) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = null, tint = CyanAccent)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(conversation?.peerName ?: selectedName, color = TextPrimary, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Text(
-                        stringResource(
-                            when {
-                                conversation?.blockedByMe == 1 -> R.string.private_chats_you_blocked
-                                conversation?.blockedByPeer == 1 -> R.string.private_chats_blocked_by_peer
-                                else -> R.string.private_chats_private_hint
-                            }
-                        ),
-                        color = if (conversation?.blockedByMe == 1 || conversation?.blockedByPeer == 1) WarmAmber else TextSecondary,
-                        fontSize = 11.sp
-                    )
-                }
-                IconButton(onClick = { viewModel.syncPrivateMessages(selectedId); viewModel.refreshPrivateConversations(archived) }) {
-                    Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.private_chats_refresh), tint = CyanAccent)
-                }
+            val threadAccent = privatePeerAccent(conversation?.peerUserId ?: selectedName)
+            ColorfulGlassCard(
+                accentColor = threadAccent,
+                secondaryColor = ElectricBlue,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                contentPadding = 8.dp
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { selectedId = ""; draft = ""; viewModel.refreshPrivateConversations(archived) }) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.private_chat_back),
+                            tint = CyanAccent
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(conversation?.peerName ?: selectedName, color = TextPrimary, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            stringResource(
+                                when {
+                                    conversation?.blockedByMe == 1 -> R.string.private_chats_you_blocked
+                                    conversation?.blockedByPeer == 1 -> R.string.private_chats_blocked_by_peer
+                                    else -> R.string.private_chats_private_hint
+                                }
+                            ),
+                            color = if (conversation?.blockedByMe == 1 || conversation?.blockedByPeer == 1) RubyRed else TextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    IconButton(onClick = { viewModel.syncPrivateMessages(selectedId); viewModel.refreshPrivateConversations(archived) }) {
+                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.private_chats_refresh), tint = CyanAccent)
+                    }
                 IconButton(onClick = { mediaBrowserDialog = true }) {
                     Icon(Icons.Default.PhotoLibrary, contentDescription = stringResource(R.string.private_chats_media), tint = CyanAccent)
                 }
@@ -295,11 +328,15 @@ fun PrivateChatsScreen(viewModel: TanweerViewModel) {
                         }
                     }
                 }) {
-                    Icon(if (conversation?.archivedAt == null) Icons.Default.Archive else Icons.Default.Unarchive,
-                        contentDescription = stringResource(R.string.private_chats_archive), tint = CyanAccent)
+                    Icon(
+                        if (conversation?.archivedAt == null) Icons.Default.Archive else Icons.Default.Unarchive,
+                        contentDescription = stringResource(R.string.private_chats_archive),
+                        tint = CyanAccent
+                    )
                 }
             }
-            Divider(color = GlassBorder)
+            }
+            HorizontalDivider(color = GlassBorder)
             if (conversation?.blockedByPeer == 1) {
                 Text(stringResource(R.string.private_chats_blocked_by_peer), color = WarmAmber, modifier = Modifier.padding(vertical = 6.dp))
             } else if (conversation?.blockedByMe == 1) {
@@ -425,64 +462,141 @@ fun PrivateChatsScreen(viewModel: TanweerViewModel) {
                     },
                     modifier = Modifier.size(52.dp).clip(CircleShape).background(CyanAccent)
                 ) {
-                    Icon(Icons.Default.Send, contentDescription = stringResource(R.string.private_chats_send), tint = Color.Black)
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.private_chats_send), tint = TextOnAccent)
                 }
             }
         } else {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.private_chats_title), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                    Text(stringResource(R.string.private_chats_subtitle), color = TextSecondary, fontSize = 12.sp)
-                }
-                IconButton(onClick = { viewModel.refreshPrivateConversations(archived) }) {
-                    Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.private_chats_refresh), tint = CyanAccent)
-                }
-                IconButton(onClick = {
-                    viewModel.loadChatSettings { settings ->
-                        if (settings == null) {
-                            toast(R.string.private_chats_settings_load_failed)
-                        } else {
-                            globalChatSettings = settings
-                            globalNotificationsEnabled = settings.notificationsEnabled
-                            quietHoursEnabled = settings.quietHoursEnabled
-                            quietHoursStartText = formatQuietMinute(settings.quietHoursStartMinute)
-                            quietHoursEndText = formatQuietMinute(settings.quietHoursEndMinute)
-                            quietHoursTimeZone = if (settings.settingsConfigured) {
-                                settings.timeZone
-                            } else {
-                                TimeZone.getDefault().id
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .border(1.dp, PurpleAccent.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+            ) {
+                CanvasCommunityWaveBackdrop(
+                    primaryColor = PurpleAccent,
+                    secondaryColor = ElectricBlue,
+                    accentColor = EmeraldGreen,
+                    modifier = Modifier.matchParentSize()
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        CanvasHexMedallion(color = PurpleAccent, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Default.Chat, contentDescription = null, tint = PurpleAccent, modifier = Modifier.size(19.dp))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                stringResource(R.string.private_chats_title),
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Black,
+                                fontSize = tanweerTextSize(19f)
+                            )
+                            Text(
+                                stringResource(R.string.private_chats_subtitle),
+                                color = TextSecondary,
+                                fontSize = tanweerTextSize(11f)
+                            )
+                        }
+                        IconButton(onClick = { viewModel.refreshPrivateConversations(archived) }) {
+                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.private_chats_refresh), tint = CyanAccent)
+                        }
+                        IconButton(onClick = {
+                            viewModel.loadChatSettings { settings ->
+                                if (settings == null) {
+                                    toast(R.string.private_chats_settings_load_failed)
+                                } else {
+                                    globalChatSettings = settings
+                                    globalNotificationsEnabled = settings.notificationsEnabled
+                                    quietHoursEnabled = settings.quietHoursEnabled
+                                    quietHoursStartText = formatQuietMinute(settings.quietHoursStartMinute)
+                                    quietHoursEndText = formatQuietMinute(settings.quietHoursEndMinute)
+                                    quietHoursTimeZone = if (settings.settingsConfigured) {
+                                        settings.timeZone
+                                    } else {
+                                        TimeZone.getDefault().id
+                                    }
+                                    globalSettingsDialog = true
+                                }
                             }
-                            globalSettingsDialog = true
+                        }) {
+                            Icon(Icons.Default.Schedule, contentDescription = stringResource(R.string.private_chats_quiet_hours), tint = WarmAmber)
+                        }
+                        IconButton(onClick = {
+                            contacts = emptyList()
+                            contactsDialog = true
+                            viewModel.loadPrivateChatContacts { contacts = it }
+                        }) {
+                            Icon(Icons.Default.PersonAdd, contentDescription = stringResource(R.string.private_chats_new), tint = EmeraldGreen)
                         }
                     }
-                }) {
-                    Icon(Icons.Default.Schedule, contentDescription = stringResource(R.string.private_chats_quiet_hours), tint = CyanAccent)
-                }
-                IconButton(onClick = {
-                    contacts = emptyList()
-                    contactsDialog = true
-                    viewModel.loadPrivateChatContacts { contacts = it }
-                }) {
-                    Icon(Icons.Default.PersonAdd, contentDescription = stringResource(R.string.private_chats_new), tint = CyanAccent)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MidnightSurface.copy(alpha = 0.8f))
+                            .border(1.dp, GlassBorderSubtle, RoundedCornerShape(14.dp))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (!archived) ElectricBlue else Color.Transparent)
+                                .clickable { archived = false; selectedId = ""; searchResults = null },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                stringResource(R.string.private_chats_active),
+                                color = if (!archived) Color.White else TextSecondary,
+                                fontWeight = if (!archived) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = tanweerTextSize(12f)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (archived) PurpleAccent else Color.Transparent)
+                                .clickable { archived = true; selectedId = ""; searchResults = null },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                stringResource(R.string.private_chats_archived),
+                                color = if (archived) Color.White else TextSecondary,
+                                fontWeight = if (archived) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = tanweerTextSize(12f)
+                            )
+                        }
+                    }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { archived = false; selectedId = ""; searchResults = null }) {
-                    Text(stringResource(R.string.private_chats_active), color = if (!archived) CyanAccent else TextSecondary)
-                }
-                TextButton(onClick = { archived = true; selectedId = ""; searchResults = null }) {
-                    Text(stringResource(R.string.private_chats_archived), color = if (archived) CyanAccent else TextSecondary)
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it.take(80); searchResults = null },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
-                    placeholder = { Text(stringResource(R.string.private_chats_search_hint), color = TextMuted) }
+                    shape = RoundedCornerShape(16.dp),
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CyanAccent) },
+                    placeholder = { Text(stringResource(R.string.private_chats_search_hint), color = TextMuted) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MidnightSurface,
+                        unfocusedContainerColor = GlassSurfaceLight,
+                        focusedBorderColor = CyanAccent,
+                        unfocusedBorderColor = GlassBorderSubtle,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        cursorColor = CyanAccent
+                    )
                 )
-                TextButton(
+                Button(
                     enabled = searchQuery.trim().codePointCount(0, searchQuery.trim().length) in 2..80 && !searchBusy,
                     onClick = {
                         searchBusy = true
@@ -490,11 +604,14 @@ fun PrivateChatsScreen(viewModel: TanweerViewModel) {
                             searchResults = results
                             searchBusy = false
                         }
-                    }
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = TextOnAccent)
                 ) {
                     Text(
                         stringResource(if (searchBusy) R.string.private_chats_searching else R.string.private_chats_search),
-                        color = CyanAccent
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -532,14 +649,16 @@ fun PrivateChatsScreen(viewModel: TanweerViewModel) {
                 }
             } else if (conversations.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Chat, contentDescription = null, tint = PurpleAccent, modifier = Modifier.size(42.dp))
-                        Text(stringResource(R.string.private_chats_empty), color = TextSecondary)
-                        TextButton(onClick = {
+                    EmptyStateGlass(
+                        title = stringResource(R.string.private_chats_title),
+                        subtitle = stringResource(R.string.private_chats_empty),
+                        icon = "💌",
+                        actionButtonText = stringResource(R.string.private_chats_start),
+                        onActionClick = {
                             contactsDialog = true
                             viewModel.loadPrivateChatContacts { contacts = it }
-                        }) { Text(stringResource(R.string.private_chats_start), color = CyanAccent) }
-                    }
+                        }
+                    )
                 }
             } else {
                 LazyColumn(
@@ -591,7 +710,7 @@ fun PrivateChatsScreen(viewModel: TanweerViewModel) {
                                     listOfNotNull(
                                         contact.gradeId?.let { grade -> stringResource(R.string.private_chats_grade, grade) },
                                         contact.sectionId?.takeIf(String::isNotBlank)?.let { section -> stringResource(R.string.private_chats_section, section) }
-                                    ).joinToString(" ? "),
+                                    ).joinToString(" • "),
                                     color = TextSecondary, fontSize = 11.sp
                                 )
                             }
@@ -854,20 +973,31 @@ private fun PrivateConversationCard(
     onClick: () -> Unit,
     onMarkUnread: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).testTag("private-conversation-" + item.id),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MidnightSurface.copy(alpha = 0.82f)),
-        border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorder)
+    val ringColor = privatePeerAccent(item.peerUserId.ifBlank { item.peerName })
+    ColorfulGlassCard(
+        accentColor = ringColor,
+        secondaryColor = PurpleAccent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("private-conversation-" + item.id),
+        onClick = onClick,
+        contentPadding = 14.dp
     ) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(44.dp).clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(CyanGlow, PurpleAccent.copy(alpha = 0.35f))))
-                    .border(1.dp, CyanAccent.copy(alpha = 0.45f), CircleShape),
+                Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(ringColor.copy(alpha = 0.28f), PurpleAccent.copy(alpha = 0.25f))))
+                    .border(1.5.dp, ringColor.copy(alpha = 0.72f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Text(item.peerName.firstOrNull()?.uppercase() ?: "?", color = TextPrimary, fontWeight = FontWeight.Bold)
+                Text(
+                    item.peerName.firstOrNull()?.uppercase() ?: "•",
+                    color = ringColor,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 16.sp
+                )
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -877,17 +1007,22 @@ private fun PrivateConversationCard(
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(item.lastMessageAt?.let { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it)) }.orEmpty(), color = TextMuted, fontSize = 10.sp)
                 if (item.unreadCount > 0) {
-                    Surface(shape = CircleShape, color = CyanAccent) {
-                        Text(item.unreadCount.toString(), color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                    Surface(shape = CircleShape, color = ringColor) {
+                        Text(
+                            item.unreadCount.toString(),
+                            color = TextOnAccent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
                     }
                 } else {
                     TextButton(
                         onClick = onMarkUnread,
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                         modifier = Modifier.heightIn(min = 24.dp)
                     ) {
-                        Text(stringResource(R.string.private_chats_mark_unread), color = CyanAccent, fontSize = 9.sp, maxLines = 1)
+                        Text(stringResource(R.string.private_chats_mark_unread), color = ringColor, fontSize = 10.sp, maxLines = 1)
                     }
                 }
             }
@@ -904,11 +1039,29 @@ private fun PrivateMessageBubble(
     onOpenAttachment: () -> Unit
 ) {
     val outgoing = message.senderId == currentUserId
+    val bubbleShape = RoundedCornerShape(
+        topStart = 18.dp,
+        topEnd = 18.dp,
+        bottomStart = if (outgoing) 18.dp else 4.dp,
+        bottomEnd = if (outgoing) 4.dp else 18.dp
+    )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start) {
         Column(
-            Modifier.fillMaxWidth(0.86f).clip(RoundedCornerShape(16.dp))
-                .background(if (outgoing) CyanAccent.copy(alpha = 0.14f) else GlassSurface)
-                .border(1.dp, if (outgoing) CyanAccent.copy(alpha = 0.28f) else GlassBorder, RoundedCornerShape(16.dp))
+            Modifier
+                .fillMaxWidth(0.86f)
+                .clip(bubbleShape)
+                .background(
+                    if (outgoing) {
+                        Brush.linearGradient(listOf(ElectricBlue.copy(alpha = 0.24f), CyanAccent.copy(alpha = 0.14f)))
+                    } else {
+                        Brush.linearGradient(listOf(GlassSurface, MidnightSurface))
+                    }
+                )
+                .border(
+                    1.dp,
+                    if (outgoing) CyanAccent.copy(alpha = 0.42f) else PurpleAccent.copy(alpha = 0.28f),
+                    bubbleShape
+                )
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start
         ) {
@@ -929,14 +1082,23 @@ private fun PrivateMessageBubble(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(message.createdAt)), color = TextMuted, fontSize = 10.sp)
                 if (outgoing) {
-                    Text(
-                        when {
-                            message.readAt != null || message.deliveredAt != null -> "??"
-                            message.status == "FAILED" -> "!"
-                            message.status == "SENDING" -> "?"
-                            else -> "?"
-                        },
-                        color = if (message.readAt != null) CyanAccent else TextMuted, fontSize = 10.sp
+                    val statusIcon = when {
+                        message.readAt != null || message.deliveredAt != null -> Icons.Default.DoneAll
+                        message.status == "FAILED" -> Icons.Default.ErrorOutline
+                        message.status == "SENDING" -> Icons.Default.Schedule
+                        else -> Icons.Default.Done
+                    }
+                    val statusTint = when {
+                        message.readAt != null -> CyanAccent
+                        message.status == "FAILED" -> RubyRed
+                        message.deliveredAt != null -> EmeraldGreen
+                        else -> TextMuted
+                    }
+                    Icon(
+                        imageVector = statusIcon,
+                        contentDescription = null,
+                        tint = statusTint,
+                        modifier = Modifier.size(14.dp)
                     )
                     if (message.status == "FAILED") {
                         TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {

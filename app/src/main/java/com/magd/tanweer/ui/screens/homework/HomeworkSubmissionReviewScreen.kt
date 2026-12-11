@@ -21,16 +21,22 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.*
 import com.magd.tanweer.data.remote.NetworkModule
 import com.magd.tanweer.ui.TanweerViewModel
@@ -75,7 +81,7 @@ fun HomeworkSubmissionReviewScreen(
                 rosterResponse = it
                 currentPage = it.page
             }.onFailure {
-                rosterError = it.message ?: "تعذر تحميل قائمة التسليمات"
+                rosterError = it.message ?: context.getString(R.string.hw_review_roster_load_err)
             }
         }
     }
@@ -88,7 +94,7 @@ fun HomeworkSubmissionReviewScreen(
             isLoadingDetail = false
             res.onSuccess { studentDetail = it }
                 .onFailure {
-                    Toast.makeText(context, it.message ?: "تعذر تحميل تسليم الطالب", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, it.message ?: context.getString(R.string.hw_review_student_load_err), Toast.LENGTH_SHORT).show()
                 }
         }
     }
@@ -141,15 +147,15 @@ fun HomeworkSubmissionReviewScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                 IconButton(onClick = onClose, modifier = Modifier.minimumInteractiveComponentSize()) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = CyanAccent)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back), tint = CyanAccent)
                 }
                 Column {
-                    Text("التسليمات والمراجعة 📋", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(15f))
+                    Text(stringResource(R.string.hw_review_title), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(15f))
                     Text(homeworkTitle, color = TextSecondary, fontSize = tanweerTextSize(12f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             IconButton(onClick = { loadRoster(currentPage) }, modifier = Modifier.minimumInteractiveComponentSize()) {
-                Icon(Icons.Default.Refresh, contentDescription = "تحديث التسليمات", tint = CyanAccent)
+                Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.hw_review_refresh_cd), tint = CyanAccent)
             }
         }
 
@@ -158,26 +164,33 @@ fun HomeworkSubmissionReviewScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("ابحث باسم الطالب...") },
+                    placeholder = { Text(stringResource(R.string.hw_table_search_placeholder)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
                 GlassButton(
-                    text = "بحث",
+                    text = stringResource(R.string.common_search),
                     size = GlassButtonSize.COMPACT,
                     onClick = { loadRoster(1) }
                 )
             }
 
+            val allLabel = stringResource(R.string.common_all)
+            val reviewLabel = stringResource(R.string.hw_student_kpi_review)
+            val submittedLabel = stringResource(R.string.hw_review_filter_submitted)
+            val gradedLabel = stringResource(R.string.hw_student_kpi_graded)
+            val returnedLabel = stringResource(R.string.hw_review_filter_returned)
+            val notStartedLabel = stringResource(R.string.hw_review_filter_not_started)
+            val missedLabel = stringResource(R.string.hw_student_kpi_missed)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val statuses = listOf(
-                    null to "الكل",
-                    "NEEDS_REVIEW" to "بانتظار المراجعة",
-                    "SUBMITTED" to "مسلّم",
-                    "GRADED" to "مقيّم",
-                    "RETURNED" to "مُعاد",
-                    "NOT_STARTED" to "لم يبدأ",
-                    "MISSED" to "فائت"
+                    null to allLabel,
+                    "NEEDS_REVIEW" to reviewLabel,
+                    "SUBMITTED" to submittedLabel,
+                    "GRADED" to gradedLabel,
+                    "RETURNED" to returnedLabel,
+                    "NOT_STARTED" to notStartedLabel,
+                    "MISSED" to missedLabel
                 )
                 items(statuses) { (key, label) ->
                     FilterChip(
@@ -196,10 +209,10 @@ fun HomeworkSubmissionReviewScreen(
         } else if (rosterError != null) {
             Box(modifier = Modifier.weight(1f).padding(16.dp), contentAlignment = Alignment.Center) {
                 EmptyStateGlass(
-                    title = "تعذر تحميل القائمة",
+                    title = stringResource(R.string.hw_review_empty_error_title),
                     subtitle = rosterError!!,
                     icon = "⚠️",
-                    actionButtonText = "إعادة المحاولة",
+                    actionButtonText = stringResource(R.string.common_retry),
                     onActionClick = { loadRoster(currentPage) }
                 )
             }
@@ -208,8 +221,8 @@ fun HomeworkSubmissionReviewScreen(
             if (rows.isEmpty()) {
                 Box(modifier = Modifier.weight(1f).padding(16.dp), contentAlignment = Alignment.Center) {
                     EmptyStateGlass(
-                        title = "لا توجد تسليمات مطابقة",
-                        subtitle = "جرّب إزالة الفلاتر أو تحديث القائمة.",
+                        title = stringResource(R.string.hw_review_empty_title),
+                        subtitle = stringResource(R.string.hw_review_empty_sub),
                         icon = "📭"
                     )
                 }
@@ -249,7 +262,7 @@ fun HomeworkSubmissionReviewScreen(
                                             bgColor = statusColor.copy(alpha = 0.16f)
                                         )
                                         if (row.isLate) {
-                                            GlassPill(text = "متأخر", color = RubyRed, bgColor = RubyRed.copy(alpha = 0.14f))
+                                            GlassPill(text = stringResource(R.string.hw_review_late_pill), color = RubyRed, bgColor = RubyRed.copy(alpha = 0.14f))
                                         }
                                         if (row.submissionMediaCount > 0) {
                                             GlassPill(text = "📷 ${row.submissionMediaCount}", color = CyanAccent, bgColor = GlassSurface)
@@ -271,7 +284,7 @@ fun HomeworkSubmissionReviewScreen(
                                             fontSize = tanweerTextSize(11f)
                                         )
                                     } else {
-                                        Text("غير مقيّم", color = WarmAmber, fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold)
+                                        Text(stringResource(R.string.hw_review_ungraded), color = WarmAmber, fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -292,13 +305,13 @@ fun HomeworkSubmissionReviewScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 GlassOutlinedButton(
-                    text = "السابق",
+                    text = stringResource(R.string.common_previous),
                     enabled = resp.page > 1,
                     onClick = { loadRoster(resp.page - 1) }
                 )
-                Text("صفحة ${resp.page} من ${resp.totalPages} (${resp.totalCount})", color = TextSecondary, fontSize = tanweerTextSize(12f))
+                Text(stringResource(R.string.hw_review_page_summary, resp.page, resp.totalPages, resp.totalCount), color = TextSecondary, fontSize = tanweerTextSize(12f))
                 GlassOutlinedButton(
-                    text = "التالي",
+                    text = stringResource(R.string.common_next),
                     enabled = resp.page < resp.totalPages,
                     onClick = { loadRoster(resp.page + 1) }
                 )
@@ -348,22 +361,46 @@ private fun StudentSubmissionInspectPane(
             }
         }
     }
+    val perAnswerDecisions = remember(detail?.student?.studentId, detail?.attempts) {
+        mutableStateMapOf<String, String?>()
+    }
+    val perAnswerLocks = remember(detail?.student?.studentId, detail?.attempts) {
+        mutableStateMapOf<String, Boolean>().apply {
+            detail?.attempts?.forEach { att ->
+                att.answers.forEach { ans ->
+                    put(ans.id, ans.isTeacherLocked)
+                }
+            }
+        }
+    }
+    val selectedPagesToRetake = remember(detail?.student?.studentId) { mutableStateListOf<Int>() }
     var isSavingReview by remember { mutableStateOf(false) }
     var showReturnDialog by remember { mutableStateOf(false) }
 
     val latestAttempt = detail?.attempts?.firstOrNull()
     val latestHandwritten = detail?.handwrittenSubmissions?.firstOrNull()
 
-    fun submitReview(action: String, reason: String? = null) {
+    fun submitReview(action: String, reason: String? = null, pagesToRetake: List<Int>? = null) {
         val studentId = detail?.student?.studentId ?: return
         isSavingReview = true
         scope.launch {
             val overrides = latestAttempt?.answers?.mapNotNull { ans ->
                 val sc = perAnswerScores[ans.id]?.toDoubleOrNull() ?: return@mapNotNull null
+                val chosenDecision = perAnswerDecisions[ans.id]
+                val isAccepted = when (chosenDecision) {
+                    "TEACHER_ACCEPTED" -> true
+                    "TEACHER_REJECTED" -> false
+                    else -> null
+                }
+                val note = perAnswerNotes[ans.id]?.trim()?.ifBlank { null }
                 AnswerOverrideInput(
                     answerId = ans.id,
                     awardedScore = sc.coerceIn(0.0, ans.maxScore),
-                    reviewNote = perAnswerNotes[ans.id]?.trim()?.ifBlank { null }
+                    decision = chosenDecision,
+                    isAccepted = isAccepted,
+                    isTeacherLocked = perAnswerLocks[ans.id] ?: true,
+                    note = note,
+                    reviewNote = note
                 )
             }
             val parsedOverall = overallScoreStr.toDoubleOrNull()
@@ -375,15 +412,16 @@ private fun StudentSubmissionInspectPane(
                 maxScore = latestAttempt?.maxScore ?: latestHandwritten?.maxScore ?: homeworkMaxPoints,
                 feedback = overallFeedback.trim().ifBlank { null },
                 reason = reason?.trim()?.ifBlank { null },
-                answerOverrides = if (!overrides.isNullOrEmpty() && action == "OVERRIDE_GRADE") overrides else null
+                pagesToRetake = pagesToRetake?.takeIf { it.isNotEmpty() },
+                answerOverrides = if (!overrides.isNullOrEmpty() && (action == "OVERRIDE_GRADE" || action == "APPROVE")) overrides else null
             )
             val res = viewModel.homeworkV2Repository.reviewStudentSubmission(homeworkId, studentId, req)
             isSavingReview = false
             res.onSuccess {
-                Toast.makeText(context, it.message ?: "تم حفظ قرار المراجعة ✅", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, it.message ?: context.getString(R.string.hw_review_saved_toast), Toast.LENGTH_SHORT).show()
                 onReviewed()
             }.onFailure { err ->
-                Toast.makeText(context, err.message ?: "تعذر حفظ المراجعة", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, err.message ?: context.getString(R.string.hw_review_save_err), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -402,10 +440,10 @@ private fun StudentSubmissionInspectPane(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = CyanAccent)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back), tint = CyanAccent)
             }
             Column {
-                Text(detail?.student?.fullName ?: "مراجعة تسليم الطالب", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(15f))
+                Text(detail?.student?.fullName ?: stringResource(R.string.hw_review_inspect_fallback_title), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(15f))
                 Text(
                     text = detail?.student?.let { HomeworkV2StatusLabels.studentStatusLabel(it.status) } ?: "",
                     color = CyanAccent,
@@ -430,12 +468,12 @@ private fun StudentSubmissionInspectPane(
         ) {
             // Handwritten Notebook Submissions (Multi-page viewer)
             if (detail.handwrittenSubmissions.isNotEmpty()) {
-                Text("صور الحل اليدوي / الدفتر:", color = WarmAmber, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(14f))
+                Text(stringResource(R.string.hw_review_notebook_section), color = WarmAmber, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(14f))
                 detail.handwrittenSubmissions.forEach { sub ->
                     GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = WarmAmber.copy(alpha = 0.5f)) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("تسليم رقم #${sub.submissionNumber}", color = TextPrimary, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.hw_review_submission_num, sub.submissionNumber), color = TextPrimary, fontWeight = FontWeight.Bold)
                                 GlassPill(
                                     text = HomeworkV2StatusLabels.studentStatusLabel(sub.status),
                                     color = WarmAmber,
@@ -443,13 +481,13 @@ private fun StudentSubmissionInspectPane(
                                 )
                             }
                             if (!sub.studentNote.isNullOrBlank()) {
-                                Text("ملاحظة الطالب: ${sub.studentNote}", color = TextSecondary, fontSize = tanweerTextSize(12f))
+                                Text(stringResource(R.string.hw_review_student_note, sub.studentNote), color = TextSecondary, fontSize = tanweerTextSize(12f))
                             }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(sub.pages, key = { it.url }) { page ->
                                     AsyncImage(
                                         model = NetworkModule.resolveApiUrl(page.url),
-                                        contentDescription = "صفحة الدفتر ${page.pageOrder}",
+                                        contentDescription = stringResource(R.string.hw_review_page_cd, page.pageOrder),
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .size(140.dp)
@@ -466,7 +504,7 @@ private fun StudentSubmissionInspectPane(
 
             // Interactive Attempt & Smart Grading Audit Cards
             if (latestAttempt != null) {
-                Text("إجابات المحاولة #${latestAttempt.attemptNumber} والتحليل الذكي:", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(14f))
+                Text(stringResource(R.string.hw_review_attempt_section, latestAttempt.attemptNumber), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(14f))
                 latestAttempt.answers.forEach { ans ->
                     GlassCard(
                         modifier = Modifier.fillMaxWidth(),
@@ -482,22 +520,86 @@ private fun StudentSubmissionInspectPane(
                                     bgColor = GlassSurface
                                 )
                             }
-                            Text("إجابة الطالب الأصلية: ${ans.originalAnswerText ?: "—"}", color = TextSecondary, fontSize = tanweerTextSize(12f))
+                            if (ans.hasSemanticConflict) {
+                                GlassPill(
+                                    text = stringResource(R.string.hw_v2_semantic_conflict_badge),
+                                    color = RubyRed,
+                                    bgColor = RubyRed.copy(alpha = 0.14f)
+                                )
+                            }
+                            if (perAnswerLocks[ans.id] == true || ans.isTeacherLocked) {
+                                GlassPill(
+                                    text = stringResource(R.string.hw_v2_teacher_locked_badge),
+                                    color = EmeraldGreen,
+                                    bgColor = EmeraldGreen.copy(alpha = 0.14f)
+                                )
+                            }
+                            Text(stringResource(R.string.hw_review_orig_answer, ans.originalAnswerText ?: "—"), color = TextSecondary, fontSize = tanweerTextSize(12f))
                             if (!ans.normalizedAnswerText.isNullOrBlank()) {
-                                Text("بعد التطبيع: ${ans.normalizedAnswerText}", color = TextMuted, fontSize = tanweerTextSize(11f))
+                                Text(stringResource(R.string.hw_review_norm_answer, ans.normalizedAnswerText), color = TextMuted, fontSize = tanweerTextSize(11f))
+                            }
+                            if (!ans.matchedAlternateText.isNullOrBlank()) {
+                                Text(stringResource(R.string.hw_review_matched_alt, ans.matchedAlternateText), color = EmeraldGreen, fontSize = tanweerTextSize(11f))
+                            }
+                            if (ans.matchedKeywords.isNotEmpty()) {
+                                Text(stringResource(R.string.hw_review_matched_kw, ans.matchedKeywords.joinToString(", ")), color = CyanAccent, fontSize = tanweerTextSize(11f))
+                            }
+                            if (ans.achievedPoints.isNotEmpty()) {
+                                Text(stringResource(R.string.hw_review_achieved_pts, ans.achievedPoints.joinToString(", ")), color = EmeraldGreen, fontSize = tanweerTextSize(11f))
+                            }
+                            if (ans.missingPoints.isNotEmpty()) {
+                                Text(stringResource(R.string.hw_review_missing_pts, ans.missingPoints.joinToString(", ")), color = WarmAmber, fontSize = tanweerTextSize(11f))
                             }
                             if (!ans.decisionReason.isNullOrBlank()) {
-                                Text("تعليل المحرك: ${ans.decisionReason}", color = CyanAccent, fontSize = tanweerTextSize(11f))
+                                Text(stringResource(R.string.hw_review_engine_reason, ans.decisionReason), color = CyanAccent, fontSize = tanweerTextSize(11f))
                             }
                             if (ans.similarityScore != null) {
-                                Text("نسبة التشابه: ${(ans.similarityScore * 100).toInt()}%", color = TextSecondary, fontSize = tanweerTextSize(11f))
+                                Text(stringResource(R.string.hw_review_similarity, (ans.similarityScore * 100).toInt()), color = TextSecondary, fontSize = tanweerTextSize(11f))
+                            }
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                GlassOutlinedButton(
+                                    text = stringResource(R.string.hw_review_accept_btn),
+                                    size = GlassButtonSize.COMPACT,
+                                    borderColor = EmeraldGreen,
+                                    textColor = EmeraldGreen,
+                                    onClick = {
+                                        perAnswerDecisions[ans.id] = "TEACHER_ACCEPTED"
+                                        perAnswerScores[ans.id] = ans.maxScore.toString()
+                                        perAnswerLocks[ans.id] = true
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                GlassOutlinedButton(
+                                    text = stringResource(R.string.hw_review_reject_btn),
+                                    size = GlassButtonSize.COMPACT,
+                                    borderColor = RubyRed,
+                                    textColor = RubyRed,
+                                    onClick = {
+                                        perAnswerDecisions[ans.id] = "TEACHER_REJECTED"
+                                        perAnswerScores[ans.id] = "0.0"
+                                        perAnswerLocks[ans.id] = true
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                GlassOutlinedButton(
+                                    text = if (perAnswerLocks[ans.id] == true) stringResource(R.string.hw_review_locked_btn) else stringResource(R.string.hw_review_lock_btn),
+                                    size = GlassButtonSize.COMPACT,
+                                    onClick = {
+                                        perAnswerLocks[ans.id] = !(perAnswerLocks[ans.id] ?: false)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
 
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 OutlinedTextField(
                                     value = perAnswerScores[ans.id].orEmpty(),
-                                    onValueChange = { perAnswerScores[ans.id] = it },
-                                    label = { Text("الدرجة / ${ans.maxScore}") },
+                                    onValueChange = {
+                                        perAnswerScores[ans.id] = it
+                                        perAnswerDecisions[ans.id] = "TEACHER_OVERRIDE"
+                                    },
+                                    label = { Text(stringResource(R.string.hw_review_q_score_label, ans.maxScore.toString())) },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
                                     modifier = Modifier.width(120.dp)
@@ -505,7 +607,7 @@ private fun StudentSubmissionInspectPane(
                                 OutlinedTextField(
                                     value = perAnswerNotes[ans.id].orEmpty(),
                                     onValueChange = { perAnswerNotes[ans.id] = it },
-                                    label = { Text("ملاحظة على السؤال") },
+                                    label = { Text(stringResource(R.string.hw_review_q_note_label)) },
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -518,11 +620,11 @@ private fun StudentSubmissionInspectPane(
             // Teacher Overall Review Panel
             GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = EmeraldGreen.copy(alpha = 0.6f)) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("قرار المعلم النهائي", color = EmeraldGreen, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(14f))
+                    Text(stringResource(R.string.hw_review_final_decision_title), color = EmeraldGreen, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(14f))
                     OutlinedTextField(
                         value = overallScoreStr,
                         onValueChange = { overallScoreStr = it },
-                        label = { Text("الدرجة النهائية (من ${latestAttempt?.maxScore ?: latestHandwritten?.maxScore ?: homeworkMaxPoints})") },
+                        label = { Text(stringResource(R.string.hw_review_final_score_label, (latestAttempt?.maxScore ?: latestHandwritten?.maxScore ?: homeworkMaxPoints).toString())) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("review_overall_score_input")
@@ -530,14 +632,14 @@ private fun StudentSubmissionInspectPane(
                     OutlinedTextField(
                         value = overallFeedback,
                         onValueChange = { overallFeedback = it },
-                        label = { Text("تغذية راجعة للطالب") },
+                        label = { Text(stringResource(R.string.hw_review_feedback_label)) },
                         minLines = 2,
                         modifier = Modifier.fillMaxWidth()
                     )
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         GlassButton(
-                            text = "اعتماد ✅",
+                            text = stringResource(R.string.hw_review_approve_btn),
                             color = EmeraldGreen,
                             textColor = TextOnAccent,
                             enabled = !isSavingReview,
@@ -545,7 +647,7 @@ private fun StudentSubmissionInspectPane(
                             modifier = Modifier.weight(1f).testTag("review_approve_btn")
                         )
                         GlassButton(
-                            text = "تعديل الدرجة ✏️",
+                            text = stringResource(R.string.hw_review_override_btn),
                             color = CyanAccent,
                             textColor = TextOnAccent,
                             enabled = !isSavingReview,
@@ -555,7 +657,7 @@ private fun StudentSubmissionInspectPane(
                     }
 
                     GlassOutlinedButton(
-                        text = "إرجاع للطالب للتعديل وإعادة التسليم ↩️",
+                        text = stringResource(R.string.hw_review_return_btn),
                         borderColor = WarmAmber,
                         textColor = WarmAmber,
                         enabled = !isSavingReview,
@@ -567,16 +669,24 @@ private fun StudentSubmissionInspectPane(
 
             // Audit Log
             if (detail.reviews.isNotEmpty()) {
-                Text("سجل المراجعات السابق:", color = TextSecondary, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(13f))
+                Text(stringResource(R.string.hw_review_audit_header), color = TextSecondary, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(13f))
                 detail.reviews.forEach { rev ->
                     GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("الإجراء: ${rev.action} (${rev.reviewerRole})", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f))
+                            Text(stringResource(R.string.hw_review_audit_action, rev.action, rev.reviewerRole), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f))
                             if (rev.previousScore != null || rev.newScore != null) {
-                                Text("الدرجة: ${rev.previousScore ?: "—"} ← ${rev.newScore ?: "—"}", color = TextPrimary, fontSize = tanweerTextSize(12f))
+                                Text(
+                                    stringResource(
+                                        R.string.hw_review_audit_score_change,
+                                        rev.previousScore?.toString() ?: "—",
+                                        rev.newScore?.toString() ?: "—"
+                                    ),
+                                    color = TextPrimary,
+                                    fontSize = tanweerTextSize(12f)
+                                )
                             }
-                            if (!rev.feedback.isNullOrBlank()) Text("ملاحظة: ${rev.feedback}", color = TextSecondary, fontSize = tanweerTextSize(11f))
-                            if (!rev.reason.isNullOrBlank()) Text("السبب: ${rev.reason}", color = WarmAmber, fontSize = tanweerTextSize(11f))
+                            if (!rev.feedback.isNullOrBlank()) Text(stringResource(R.string.hw_review_audit_note, rev.feedback), color = TextSecondary, fontSize = tanweerTextSize(11f))
+                            if (!rev.reason.isNullOrBlank()) Text(stringResource(R.string.hw_review_audit_reason, rev.reason), color = WarmAmber, fontSize = tanweerTextSize(11f))
                         }
                     }
                 }
@@ -588,15 +698,34 @@ private fun StudentSubmissionInspectPane(
         AlertDialog(
             onDismissRequest = { showReturnDialog = false },
             containerColor = MidnightSurface,
-            title = { Text("سبب إرجاع الواجب للطالب", color = WarmAmber, fontWeight = FontWeight.Bold) },
+            title = { Text(stringResource(R.string.hw_review_return_dialog_title), color = WarmAmber, fontWeight = FontWeight.Bold) },
             text = {
-                OutlinedTextField(
-                    value = returnReason,
-                    onValueChange = { returnReason = it },
-                    label = { Text("اكتب سبب الإرجاع المطلوب تصحيحه *") },
-                    minLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = returnReason,
+                        onValueChange = { returnReason = it },
+                        label = { Text(stringResource(R.string.hw_review_return_reason_label)) },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val pages = latestHandwritten?.pages.orEmpty()
+                    if (pages.isNotEmpty()) {
+                        Text(stringResource(R.string.hw_v2_pages_to_retake_title), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(pages, key = { it.pageOrder }) { pg ->
+                                val isSel = pg.pageOrder in selectedPagesToRetake
+                                FilterChip(
+                                    selected = isSel,
+                                    onClick = {
+                                        if (isSel) selectedPagesToRetake.remove(pg.pageOrder)
+                                        else selectedPagesToRetake.add(pg.pageOrder)
+                                    },
+                                    label = { Text(stringResource(R.string.hw_notebook_page_item, pg.pageOrder)) }
+                                )
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
                 Button(
@@ -604,35 +733,89 @@ private fun StudentSubmissionInspectPane(
                     colors = ButtonDefaults.buttonColors(containerColor = WarmAmber),
                     onClick = {
                         showReturnDialog = false
-                        submitReview("RETURN", reason = returnReason)
+                        submitReview(
+                            action = "RETURN_FOR_REVISION",
+                            reason = returnReason,
+                            pagesToRetake = selectedPagesToRetake.sorted()
+                        )
                     }
                 ) {
-                    Text("إرسال قرار الإرجاع", color = TextOnAccent, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.hw_review_send_return_btn), color = TextOnAccent, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showReturnDialog = false }) {
-                    Text("إلغاء", color = TextSecondary)
+                    Text(stringResource(R.string.common_cancel), color = TextSecondary)
                 }
             }
         )
     }
 
     if (zoomedImageUrl != null) {
+        var scale by remember(zoomedImageUrl) { mutableFloatStateOf(1f) }
+        var offset by remember(zoomedImageUrl) { mutableStateOf(Offset.Zero) }
         Dialog(onDismissRequest = { zoomedImageUrl = null }) {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(MidnightSurface)
-                    .padding(10.dp)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                AsyncImage(
-                    model = NetworkModule.resolveApiUrl(zoomedImageUrl!!),
-                    contentDescription = "عرض صورة الدفتر مكبرة",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { scale = (scale + 0.5f).coerceAtMost(4f) }) {
+                            Text(stringResource(R.string.hw_review_zoom_in), color = CyanAccent)
+                        }
+                        TextButton(onClick = {
+                            scale = (scale - 0.5f).coerceAtLeast(1f)
+                            if (scale == 1f) offset = Offset.Zero
+                        }) {
+                            Text(stringResource(R.string.hw_review_zoom_out), color = CyanAccent)
+                        }
+                        TextButton(onClick = { scale = 1f; offset = Offset.Zero }) {
+                            Text(stringResource(R.string.hw_review_zoom_reset), color = TextSecondary)
+                        }
+                    }
+                    IconButton(onClick = { zoomedImageUrl = null }, modifier = Modifier.minimumInteractiveComponentSize()) {
+                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.common_close), tint = TextPrimary)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 520.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MidnightBackground)
+                        .pointerInput(zoomedImageUrl) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                                scale = nextScale
+                                offset = if (nextScale > 1f) offset + pan else Offset.Zero
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    AsyncImage(
+                        model = NetworkModule.resolveApiUrl(zoomedImageUrl!!),
+                        contentDescription = stringResource(R.string.hw_review_zoom_cd),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 500.dp)
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = offset.x,
+                                translationY = offset.y
+                            )
+                    )
+                }
             }
         }
     }

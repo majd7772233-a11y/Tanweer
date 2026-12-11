@@ -1,6 +1,7 @@
 package com.magd.tanweer.ui.screens
 
 import android.widget.Toast
+import androidx.annotation.StringRes
 import com.magd.tanweer.R
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -43,12 +44,12 @@ import com.magd.tanweer.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-enum class LibraryViewMode(val title: String, val icon: String, val desc: String) {
-    WOODEN_SHELF("رفوف خشبية", "🪵", "عرض كعوب الكتب على رفوف واقعية"),
-    CARDS_3D("كروت 3D", "✨", "بطاقات مجسمة بألوان المواد"),
-    LIST_VIEW("قائمة سريعة", "📋", "قائمة مضغوطة مع أحجام الملفات"),
-    SCATTERED_DESK("طاولة المذاكرة", "📐", "توزيع طبيعي على طاولة الدراسة"),
-    COVER_FLOW("كاروسيل الغلاف", "🎞️", "استعراض أفقي للأغلفة")
+enum class LibraryViewMode(@StringRes val titleRes: Int, val icon: String, @StringRes val descRes: Int) {
+    WOODEN_SHELF(R.string.library_mode_wooden_title, "🪵", R.string.library_mode_wooden_desc),
+    CARDS_3D(R.string.library_mode_cards_title, "✨", R.string.library_mode_cards_desc),
+    LIST_VIEW(R.string.library_mode_list_title, "📋", R.string.library_mode_list_desc),
+    SCATTERED_DESK(R.string.library_mode_desk_title, "📐", R.string.library_mode_desk_desc),
+    COVER_FLOW(R.string.library_mode_coverflow_title, "🎞️", R.string.library_mode_coverflow_desc)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -124,18 +125,7 @@ fun LibraryScreen(
         }
     }
 
-    val gradesList = remember {
-        listOf(
-            7 to "الصف السابع",
-            8 to "الصف الثامن",
-            9 to "الصف التاسع",
-            10 to "الأول الثانوي",
-            11 to "الثاني الثانوي",
-            12 to "الثالث الثانوي",
-            6 to "الصف السادس",
-            5 to "الصف الخامس"
-        )
-    }
+    val gradeIds = remember { listOf(7, 8, 9, 10, 11, 12, 6, 5) }
 
     val distinctAllBooks = remember(allBooks) { allBooks.distinctBy { it.id } }
     val gradeBooks = remember(allBooks, selectedGradeId) {
@@ -200,20 +190,20 @@ fun LibraryScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "📚 مكتبة الكتب والمناهج",
+                            text = stringResource(R.string.library_header_title),
                             fontSize = tanweerTextSize(19f),
                             fontWeight = FontWeight.Black,
                             color = CyanAccent
                         )
                         Text(
-                            text = "${gradeBooks.size} كتاباً معتمداً لـ $currentGradeName (إجمالي المناهج: ${distinctAllBooks.size})",
+                            text = stringResource(R.string.library_header_summary, gradeBooks.size, currentGradeName, distinctAllBooks.size),
                             fontSize = tanweerTextSize(11f),
                             color = TextSecondary,
                             modifier = Modifier.padding(top = 2.dp)
                         )
                         if (!storedReleaseTag.isNullOrBlank()) {
                             Text(
-                                text = "🏷️ إصدار المناهج المعتمد: $storedReleaseTag",
+                                text = stringResource(R.string.library_release_tag, storedReleaseTag.orEmpty()),
                                 fontSize = tanweerTextSize(10f),
                                 color = CyanAccent.copy(alpha = 0.85f),
                                 fontWeight = FontWeight.Medium
@@ -234,7 +224,7 @@ fun LibraryScreen(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(text = "💾", fontSize = tanweerTextSize(13f))
                                 Text(
-                                    text = "التخزين",
+                                    text = stringResource(R.string.library_storage_btn),
                                     fontSize = tanweerTextSize(11f),
                                     color = TextPrimary
                                 )
@@ -253,12 +243,12 @@ fun LibraryScreen(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(text = currentViewMode.icon, fontSize = tanweerTextSize(14f))
                                 Text(
-                                    text = currentViewMode.title,
+                                    text = stringResource(currentViewMode.titleRes),
                                     fontSize = tanweerTextSize(11f),
                                     fontWeight = FontWeight.Bold,
                                     color = CyanAccent
                                 )
-                                Icon(Icons.Default.Tune, contentDescription = "تغيير النمط", tint = CyanAccent, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Default.Tune, contentDescription = stringResource(R.string.library_change_mode_cd), tint = CyanAccent, modifier = Modifier.size(14.dp))
                             }
                         }
 
@@ -276,7 +266,7 @@ fun LibraryScreen(
                                 .clip(CircleShape)
                                 .background(GlassSurface)
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "تحديث", tint = if (isSyncing) TextMuted else TextPrimary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.common_refresh), tint = if (isSyncing) TextMuted else TextPrimary, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -286,7 +276,7 @@ fun LibraryScreen(
             item {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "اختر الصف الدراسي لتصفح كتبه:",
+                        text = stringResource(R.string.library_grade_selector_label),
                         fontSize = tanweerTextSize(12f),
                         color = TextSecondary,
                         fontWeight = FontWeight.Medium,
@@ -296,7 +286,8 @@ fun LibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(gradesList) { (gid, gName) ->
+                        items(gradeIds) { gid ->
+                            val gName = SchoolHierarchy.getGradeName(gid)
                             val isSelected = gid == selectedGradeId
                             val count = allBooks.count { it.gradeId == gid }
                             val isCountVerified = librarySyncState is SyncState.Success &&
@@ -363,8 +354,8 @@ fun LibraryScreen(
                     GlassTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        label = "بحث في كتب $currentGradeName",
-                        placeholder = "ابحث باسم الكتاب أو المادة...",
+                        label = stringResource(R.string.library_search_label, currentGradeName),
+                        placeholder = stringResource(R.string.library_search_placeholder),
                         leadingIcon = Icons.Default.Search
                     )
                 }
@@ -382,7 +373,7 @@ fun LibraryScreen(
                                         selectedSubjectFilter = null
                                         includeSubSubjects = false
                                     },
-                                    label = { Text("جميع المواد (${gradeBooks.size})") },
+                                    label = { Text(stringResource(R.string.library_all_subjects_chip, gradeBooks.size)) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = CyanAccent,
                                         selectedLabelColor = TextOnAccent
@@ -445,7 +436,7 @@ fun LibraryScreen(
                             CircularProgressIndicator(color = CyanAccent)
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = "جاري الاتصال بـ GitHub Releases وفحص ملفات المناهج والكتب...",
+                                text = stringResource(R.string.library_syncing_github),
                                 fontSize = tanweerTextSize(13f),
                                 color = TextSecondary
                             )
@@ -456,7 +447,10 @@ fun LibraryScreen(
             // Empty catalogue claims require a successful snapshot for this exact grade.
             else if (gradeBooks.isEmpty() && !hasConfirmedEmptyGrade) {
                 item {
-                    PendingSyncEmptyState(dataLabel = "كتب $currentGradeName", syncState = selectedGradeSyncState)
+                    PendingSyncEmptyState(
+                        dataLabel = stringResource(R.string.library_pending_data_label, currentGradeName),
+                        syncState = selectedGradeSyncState
+                    )
                 }
             }
             // Confirmed empty state for the selected grade
@@ -582,7 +576,7 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "🎨 طريقة عرض المكتبة:",
+                        text = stringResource(R.string.library_view_mode_sheet_title),
                         fontSize = tanweerTextSize(16f),
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
@@ -621,13 +615,13 @@ fun LibraryScreen(
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
                                         Text(
-                                            text = mode.title,
+                                            text = stringResource(mode.titleRes),
                                             fontSize = tanweerTextSize(14f),
                                             fontWeight = FontWeight.Bold,
                                             color = if (isSelected) CyanAccent else TextPrimary
                                         )
                                         Text(
-                                            text = mode.desc,
+                                            text = stringResource(mode.descRes),
                                             fontSize = tanweerTextSize(11f),
                                             color = TextSecondary,
                                             maxLines = 2
@@ -636,7 +630,7 @@ fun LibraryScreen(
                                 }
 
                                 if (isSelected) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = "محدد", tint = CyanAccent, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Default.CheckCircle, contentDescription = stringResource(R.string.library_selected_cd), tint = CyanAccent, modifier = Modifier.size(20.dp))
                                 }
                             }
                         }
@@ -687,13 +681,13 @@ fun LibraryScreen(
                             Text("💾", fontSize = tanweerTextSize(22f))
                             Column {
                                 Text(
-                                    text = "إدارة تخزين ومساحة الكتب",
+                                    text = stringResource(R.string.library_storage_sheet_title),
                                     fontSize = tanweerTextSize(16f),
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary
                                 )
                                 Text(
-                                    text = "${downloadedBooks.size} كتب محملة أوفلاين على الجهاز",
+                                    text = stringResource(R.string.library_storage_downloaded_count, downloadedBooks.size),
                                     fontSize = tanweerTextSize(11f),
                                     color = TextSecondary
                                 )
@@ -705,7 +699,7 @@ fun LibraryScreen(
                                 onClick = { confirmDeleteAll = true },
                                 colors = ButtonDefaults.textButtonColors(contentColor = RubyRed)
                             ) {
-                                Text("حذف الكل 🗑️", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.library_storage_delete_all_btn), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -722,7 +716,7 @@ fun LibraryScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column {
-                                Text("المساحة الإجمالية المستهلكة", fontSize = tanweerTextSize(12f), color = TextSecondary)
+                                Text(stringResource(R.string.library_storage_total_label), fontSize = tanweerTextSize(12f), color = TextSecondary)
                                 Text(
                                     text = pdfManager.formatFileSize(totalBytes),
                                     fontSize = tanweerTextSize(20f),
@@ -737,7 +731,7 @@ fun LibraryScreen(
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Text(
-                                    text = if (totalBytes > 0) "تخزين محلي آمن 📂" else "لا توجد ملفات محملة",
+                                    text = stringResource(if (totalBytes > 0) R.string.library_storage_safe_pill else R.string.library_storage_none_pill),
                                     fontSize = tanweerTextSize(11f),
                                     color = CyanAccent,
                                     fontWeight = FontWeight.Bold
@@ -753,16 +747,16 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("ترتيب:", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                            Text(stringResource(R.string.library_storage_sort_label), fontSize = tanweerTextSize(11f), color = TextSecondary)
                             FilterChip(
                                 selected = storageSortBy == "SIZE",
                                 onClick = { storageSortBy = "SIZE" },
-                                label = { Text("الأكبر حجماً", fontSize = tanweerTextSize(11f)) }
+                                label = { Text(stringResource(R.string.library_storage_sort_size), fontSize = tanweerTextSize(11f)) }
                             )
                             FilterChip(
                                 selected = storageSortBy == "NAME",
                                 onClick = { storageSortBy = "NAME" },
-                                label = { Text("أبجدياً", fontSize = tanweerTextSize(11f)) }
+                                label = { Text(stringResource(R.string.library_storage_sort_name), fontSize = tanweerTextSize(11f)) }
                             )
                         }
                     }
@@ -776,7 +770,7 @@ fun LibraryScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "لم تقم بتحميل أي كتب للقراءة بدون إنترنت بعد.",
+                                text = stringResource(R.string.library_storage_empty_msg),
                                 fontSize = tanweerTextSize(13f),
                                 color = TextSecondary
                             )
@@ -828,14 +822,14 @@ fun LibraryScreen(
                                                 },
                                                 modifier = Modifier.size(32.dp)
                                             ) {
-                                                Icon(Icons.Default.MenuBook, contentDescription = "قراءة", tint = CyanAccent, modifier = Modifier.size(18.dp))
+                                                Icon(Icons.Default.MenuBook, contentDescription = stringResource(R.string.library_storage_read_cd), tint = CyanAccent, modifier = Modifier.size(18.dp))
                                             }
 
                                             IconButton(
                                                 onClick = { bookToDelete = b },
                                                 modifier = Modifier.size(32.dp)
                                             ) {
-                                                Icon(Icons.Default.Delete, contentDescription = "حذف", tint = RubyRed, modifier = Modifier.size(18.dp))
+                                                Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.library_storage_delete_cd), tint = RubyRed, modifier = Modifier.size(18.dp))
                                             }
                                         }
                                     }
@@ -851,23 +845,23 @@ fun LibraryScreen(
                 val b = bookToDelete!!
                 AlertDialog(
                     onDismissRequest = { bookToDelete = null },
-                    title = { Text("حذف الكتاب من الجهاز؟", fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold) },
-                    text = { Text("هل تريد حذف ملف PDF لكتاب (${b.title}) لتوفير مساحة؟ يمكنك إعادة تحميله لاحقاً في أي وقت.") },
+                    title = { Text(stringResource(R.string.library_delete_book_title), fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold) },
+                    text = { Text(stringResource(R.string.library_delete_book_body, b.title)) },
                     confirmButton = {
                         Button(
                             onClick = {
                                 pdfManager.deleteBookFile(b.id)
                                 refreshTrigger++
                                 bookToDelete = null
-                                Toast.makeText(context, "تم حذف الكتاب من التخزين بنجاح 🗑️", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.library_delete_book_success), Toast.LENGTH_SHORT).show()
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = RubyRed)
                         ) {
-                            Text("حذف الملف", color = Color.White)
+                            Text(stringResource(R.string.library_delete_book_confirm), color = Color.White)
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { bookToDelete = null }) { Text("إلغاء") }
+                        TextButton(onClick = { bookToDelete = null }) { Text(stringResource(R.string.common_cancel)) }
                     }
                 )
             }
@@ -876,23 +870,23 @@ fun LibraryScreen(
             if (confirmDeleteAll) {
                 AlertDialog(
                     onDismissRequest = { confirmDeleteAll = false },
-                    title = { Text("حذف جميع الكتب المحملة؟", fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold) },
-                    text = { Text("سيتم حذف جميع ملفات PDF المخزنة محلياً (${downloadedBooks.size} كتب) وإفراغ مساحة ${pdfManager.formatFileSize(totalBytes)}. هل أنت متأكد؟") },
+                    title = { Text(stringResource(R.string.library_delete_all_title), fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold) },
+                    text = { Text(stringResource(R.string.library_delete_all_body, downloadedBooks.size, pdfManager.formatFileSize(totalBytes))) },
                     confirmButton = {
                         Button(
                             onClick = {
                                 val count = pdfManager.deleteAllDownloadedBooks()
                                 refreshTrigger++
                                 confirmDeleteAll = false
-                                Toast.makeText(context, "تم إفراغ الذاكرة وحذف $count كتب بنجاح 🗑️", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.library_delete_all_success, count), Toast.LENGTH_SHORT).show()
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = RubyRed)
                         ) {
-                            Text("حذف الكل الآن", color = Color.White)
+                            Text(stringResource(R.string.library_delete_all_confirm), color = Color.White)
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { confirmDeleteAll = false }) { Text("إلغاء") }
+                        TextButton(onClick = { confirmDeleteAll = false }) { Text(stringResource(R.string.common_cancel)) }
                     }
                 )
             }
@@ -917,7 +911,7 @@ fun LibraryScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 GlassButton(
-                    text = if (isDownloaded) "فتح ومطالعة الكتاب 📖" else "تحميل وقراءة الآن ⬇️",
+                    text = stringResource(if (isDownloaded) R.string.library_open_read_btn else R.string.library_download_read_btn),
                     icon = if (isDownloaded) Icons.Default.MenuBook else Icons.Default.CloudDownload,
                     color = if (isDownloaded) EmeraldGreen else CyanAccent,
                     textColor = TextOnAccent,
@@ -986,7 +980,7 @@ fun ListViewBookItem(
                     Text(text = book.subjectName, fontSize = tanweerTextSize(12f), color = primaryColor)
                     Text(text = "•", fontSize = tanweerTextSize(12f), color = TextMuted)
                     Text(
-                        text = if (isDownloaded) "محمل أوفلاين ✅" else "${book.fileSizeMb} MB",
+                        text = if (isDownloaded) stringResource(R.string.library_offline_downloaded_pill) else stringResource(R.string.library_size_mb, book.fileSizeMb.toString()),
                         fontSize = tanweerTextSize(11f),
                         color = if (isDownloaded) EmeraldGreen else TextSecondary,
                         fontWeight = if (isDownloaded) FontWeight.Bold else FontWeight.Normal
@@ -995,7 +989,7 @@ fun ListViewBookItem(
             }
 
             GlassButton(
-                text = if (isDownloaded) "فتح 📖" else "تحميل ⬇️",
+                text = stringResource(if (isDownloaded) R.string.library_btn_open else R.string.library_btn_download),
                 color = if (isDownloaded) EmeraldGreen else primaryColor,
                 textColor = TextOnAccent,
                 onClick = onOpen,
@@ -1113,7 +1107,7 @@ fun ScatteredDeskView(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = "📐 طاولة المذاكرة الحرة (انقر على أي كتاب لفتحه مباشرة):",
+            text = stringResource(R.string.library_desk_hint),
             fontSize = tanweerTextSize(12f),
             color = TextSecondary,
             fontWeight = FontWeight.Medium
@@ -1189,7 +1183,7 @@ fun CoverFlow3DView(
                     onClick = { if (activeIndex > 0) activeIndex-- },
                     enabled = activeIndex > 0
                 ) {
-                    Icon(Icons.Default.ChevronRight, contentDescription = "السابق", tint = CyanAccent)
+                    Icon(Icons.Default.ChevronRight, contentDescription = stringResource(R.string.library_coverflow_prev_cd), tint = CyanAccent)
                 }
 
                 Text(
@@ -1203,7 +1197,7 @@ fun CoverFlow3DView(
                     onClick = { if (activeIndex < books.size - 1) activeIndex++ },
                     enabled = activeIndex < books.size - 1
                 ) {
-                    Icon(Icons.Default.ChevronLeft, contentDescription = "التالي", tint = CyanAccent)
+                    Icon(Icons.Default.ChevronLeft, contentDescription = stringResource(R.string.library_coverflow_next_cd), tint = CyanAccent)
                 }
             }
         }
@@ -1241,7 +1235,7 @@ fun EmptyGradeBooksView(
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(
-                text = "لا توجد كتب لـ $gradeName حالياً",
+                text = stringResource(R.string.library_empty_grade_title, gradeName),
                 fontSize = tanweerTextSize(16f),
                 fontWeight = FontWeight.Bold,
                 color = WarmAmber,
@@ -1251,7 +1245,7 @@ fun EmptyGradeBooksView(
             Spacer(modifier = Modifier.height(14.dp))
 
             GlassButton(
-                text = "فحص التحديثات والمزامنة 🔄",
+                text = stringResource(R.string.library_empty_grade_sync_btn),
                 icon = Icons.Default.Refresh,
                 color = WarmAmber,
                 textColor = TextOnAccent,

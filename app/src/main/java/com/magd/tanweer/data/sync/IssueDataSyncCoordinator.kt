@@ -1,11 +1,13 @@
 package com.magd.tanweer.data.sync
 
 import androidx.room.withTransaction
+import com.magd.tanweer.R
 import com.magd.tanweer.data.local.IssueCommentEntity
 import com.magd.tanweer.data.local.IssueEntity
 import com.magd.tanweer.data.local.TanweerDatabase
 import com.magd.tanweer.data.remote.TanweerApiService
 import com.magd.tanweer.data.repository.ServerSnapshotValidation
+import com.magd.tanweer.util.AppLocaleManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 
@@ -41,7 +43,10 @@ internal object IssueDataSyncCoordinator {
                 detail.comments.any { it.issueId != issueId }
             ) {
                 return IssueDetailsRefreshResult.InvalidSnapshot(
-                    "تفاصيل الاستفسار لا تطابق المعرف المطلوب أو تحتوي إجابات مكررة؛ احتُفظت البيانات المحلية"
+                    AppLocaleManager.str(
+                        R.string.sync_issue_details_snapshot_invalid,
+                        "تفاصيل الاستفسار لا تطابق المعرف المطلوب أو تحتوي إجابات مكررة؛ احتُفظت البيانات المحلية"
+                    )
                 )
             }
 

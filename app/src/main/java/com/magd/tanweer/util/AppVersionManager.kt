@@ -27,9 +27,15 @@ import java.io.FileInputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-enum class VersionSource(val label: String, val icon: String) {
-    SERVER_CHANNEL("قناة التحديث المعتمدة لمنصة تنوير", "🛡️"),
-    GITHUB_RELEASE("إصدار رسمي من GitHub", "🐙")
+enum class VersionSource(val icon: String) {
+    SERVER_CHANNEL("🛡️"),
+    GITHUB_RELEASE("🐙");
+
+    val label: String
+        get() = when (this) {
+            SERVER_CHANNEL -> AppLocaleManager.str(R.string.version_source_server, "قناة التحديث المعتمدة لمنصة تنوير")
+            GITHUB_RELEASE -> AppLocaleManager.str(R.string.version_source_github, "إصدار رسمي من GitHub")
+        }
 }
 
 data class AppVersionInfo(
@@ -217,7 +223,9 @@ object AppVersionManager {
         if (resolved != null) {
             Result.success(resolved)
         } else {
-            Result.failure(Exception("تعذر الاتصال بقنوات التحديث الرسمية للتطبيق"))
+            Result.failure(
+                Exception(AppLocaleManager.str(R.string.version_check_connection_err, "تعذر الاتصال بقنوات التحديث الرسمية للتطبيق"))
+            )
         }
     }
 
@@ -282,15 +290,19 @@ object AppVersionManager {
     fun startNativeApkDownload(context: Context, apkUrl: String, versionName: String): Long {
         val uri = Uri.parse(apkUrl)
         val request = DownloadManager.Request(uri).apply {
-            setTitle("تحديث تنوير $versionName")
-            setDescription("جاري تنزيل ملف التثبيت المعتمد...")
+            setTitle(AppLocaleManager.str(R.string.version_dl_title, "تحديث تنوير %1\$s", versionName))
+            setDescription(AppLocaleManager.str(R.string.version_dl_desc, "جاري تنزيل ملف التثبيت المعتمد..."))
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "tanweer-$versionName.apk")
             setMimeType("application/vnd.android.package-archive")
         }
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val id = dm.enqueue(request)
-        Toast.makeText(context, "بدأ تنزيل التحديث في شريط الإشعارات 📥", Toast.LENGTH_LONG).show()
+        Toast.makeText(
+            context,
+            AppLocaleManager.str(R.string.version_dl_started_toast, "بدأ تنزيل التحديث في شريط الإشعارات 📥"),
+            Toast.LENGTH_LONG
+        ).show()
         return id
     }
 
@@ -319,18 +331,31 @@ object AppVersionManager {
      */
     fun verifyDownloadedApk(context: Context, apkFile: File, expectedSha256: String? = null): ApkVerificationResult {
         if (!apkFile.exists() || apkFile.length() <= 0L) {
-            return ApkVerificationResult.Invalid("ملف التثبيت غير موجود أو غير مكتمل التنزيل")
+            return ApkVerificationResult.Invalid(
+                AppLocaleManager.str(R.string.version_apk_missing, "ملف التثبيت غير موجود أو غير مكتمل التنزيل")
+            )
         }
 
         val calculatedSha = try {
             calculateFileSha256(apkFile)
         } catch (e: Exception) {
-            return ApkVerificationResult.Invalid("تعذر التحقق من البصمة الرقمية للملف: ${e.message}")
+            return ApkVerificationResult.Invalid(
+                AppLocaleManager.str(
+                    R.string.version_apk_hash_err,
+                    "تعذر التحقق من البصمة الرقمية للملف: %1\$s",
+                    e.message ?: ""
+                )
+            )
         }
 
         if (!expectedSha256.isNullOrBlank()) {
             if (!calculatedSha.equals(expectedSha256.trim(), ignoreCase = true)) {
-                return ApkVerificationResult.Invalid("البصمة الرقمية SHA-256 لا تطابق الإصدار الرسمي المعتمد")
+                return ApkVerificationResult.Invalid(
+                    AppLocaleManager.str(
+                        R.string.version_apk_hash_mismatch,
+                        "البصمة الرقمية SHA-256 لا تطابق الإصدار الرسمي المعتمد"
+                    )
+                )
             }
         }
 
@@ -347,11 +372,19 @@ object AppVersionManager {
         }
 
         if (pkgInfo == null) {
-            return ApkVerificationResult.Invalid("حزمة APK تالفة أو غير متوافقة مع نظام أندرويد")
+            return ApkVerificationResult.Invalid(
+                AppLocaleManager.str(R.string.version_apk_corrupt, "حزمة APK تالفة أو غير متوافقة مع نظام أندرويد")
+            )
         }
 
         if (pkgInfo.packageName != context.packageName) {
-            return ApkVerificationResult.Invalid("معرف الحزمة (${pkgInfo.packageName}) لا يطابق تطبيق تنوير الرسمي")
+            return ApkVerificationResult.Invalid(
+                AppLocaleManager.str(
+                    R.string.version_apk_pkg_mismatch,
+                    "معرف الحزمة (%1\$s) لا يطابق تطبيق تنوير الرسمي",
+                    pkgInfo.packageName
+                )
+            )
         }
 
         @Suppress("DEPRECATION")
@@ -388,11 +421,19 @@ object AppVersionManager {
             }
 
             context.startActivity(installIntent)
-            Toast.makeText(context, "يرجى تأكيد التثبيت عبر مثبت الحزم في أندرويد 📦", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                context,
+                AppLocaleManager.str(R.string.version_install_confirm_toast, "يرجى تأكيد التثبيت عبر مثبت الحزم في أندرويد 📦"),
+                Toast.LENGTH_LONG
+            ).show()
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed launching package installer", e)
-            Toast.makeText(context, "تعذر فتح مثبت الحزم: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                context,
+                AppLocaleManager.str(R.string.version_install_open_err_toast, "تعذر فتح مثبت الحزم: %1\$s", e.localizedMessage ?: ""),
+                Toast.LENGTH_LONG
+            ).show()
             false
         }
     }
@@ -429,8 +470,19 @@ object AppVersionManager {
 
                 val notification = NotificationCompat.Builder(context, TanweerNotificationManager.CHANNEL_ID)
                     .setSmallIcon(R.mipmap.ic_launcher)
-                    .setContentTitle("🚀 يتوفر إصدار جديد من تنوير (v${info.currentVersionName})")
-                    .setContentText("إصدار رسمي جديد يتضمن تحسينات ومزايا جديدة. اضغط للاطلاع والتحديث.")
+                    .setContentTitle(
+                        AppLocaleManager.str(
+                            R.string.version_notif_title,
+                            "🚀 يتوفر إصدار جديد من تنوير (v%1\$s)",
+                            info.currentVersionName
+                        )
+                    )
+                    .setContentText(
+                        AppLocaleManager.str(
+                            R.string.version_notif_text,
+                            "إصدار رسمي جديد يتضمن تحسينات ومزايا جديدة. اضغط للاطلاع والتحديث."
+                        )
+                    )
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setAutoCancel(true)
                     .setContentIntent(pendingIntent)

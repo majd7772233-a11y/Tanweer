@@ -122,7 +122,7 @@ fun AuthScreen(
 
             // App Brand Header with Canvas Glow
             Text(
-                text = "✨ تـنـويـر",
+                text = stringResource(R.string.auth_brand_title),
                 fontSize = tanweerTextSize(36f),
                 fontWeight = FontWeight.Black,
                 color = CyanAccent,
@@ -130,14 +130,14 @@ fun AuthScreen(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "النظام الدراسي الجماعي لطلاب المدرسة",
+                text = stringResource(R.string.auth_brand_subtitle),
                 fontSize = tanweerTextSize(14f),
                 color = TextSecondary,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "«كل يوم له محتواه، وكل مادة لها مكان، ولا يضيع درس»",
+                text = stringResource(R.string.auth_brand_motto),
                 fontSize = tanweerTextSize(12f),
                 color = WarmAmber,
                 fontWeight = FontWeight.Normal,
@@ -172,7 +172,7 @@ fun AuthScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "طالب جديد 👤",
+                        text = stringResource(R.string.auth_tab_register),
                         fontSize = tanweerTextSize(13f),
                         fontWeight = FontWeight.Bold,
                         color = if (authMode == AuthMode.REGISTER) TextOnAccent else TextSecondary
@@ -194,7 +194,7 @@ fun AuthScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "تسجيل دخول 🔐",
+                        text = stringResource(R.string.auth_tab_login),
                         fontSize = tanweerTextSize(13f),
                         fontWeight = FontWeight.Bold,
                         color = if (authMode == AuthMode.LOGIN_PHONE_PASS) TextOnAccent else TextSecondary
@@ -216,7 +216,7 @@ fun AuthScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "بالرمز السري 🔑",
+                        text = stringResource(R.string.auth_tab_recovery),
                         fontSize = tanweerTextSize(13f),
                         fontWeight = FontWeight.Bold,
                         color = if (authMode == AuthMode.LOGIN_RECOVERY_CODE) TextOnAccent else TextSecondary
@@ -358,7 +358,7 @@ fun AuthScreen(
                             // 1. Full Name with Smart Arabic/English Validator
                             Column {
                                 Text(
-                                    text = "الاسم الثلاثي للطالب:",
+                                    text = stringResource(R.string.auth_full_name_label),
                                     fontSize = tanweerTextSize(13f),
                                     color = TextSecondary,
                                     fontWeight = FontWeight.Medium,
@@ -368,7 +368,7 @@ fun AuthScreen(
                                     value = fullName,
                                     onValueChange = { viewModel.updateAuthFullName(it) },
                                     label = "",
-                                    placeholder = "الاسم الثلاثي",
+                                    placeholder = stringResource(R.string.auth_full_name_placeholder),
                                     leadingIcon = Icons.Default.Person,
                                     isError = nameValidation != null && !nameValidation.isValid,
                                     errorMessage = nameValidation?.errorMessage,
@@ -382,8 +382,12 @@ fun AuthScreen(
                                     ) {
                                         Icon(Icons.Default.Check, contentDescription = null, tint = EmeraldGreen, modifier = Modifier.size(14.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
+                                        val langTag = stringResource(
+                                            if (nameValidation.detectedLanguage == "AR") R.string.auth_lang_arabic_tag
+                                            else R.string.auth_lang_english_tag
+                                        )
                                         Text(
-                                            text = "الاسم صالح ومطابق للشروط (${if (nameValidation.detectedLanguage == "AR") "لغة عربية 🇾🇪" else "لغة إنجليزية 🇬🇧"})",
+                                            text = stringResource(R.string.auth_full_name_valid_banner, langTag),
                                             color = EmeraldGreen,
                                             fontSize = tanweerTextSize(12f),
                                             fontWeight = FontWeight.Bold
@@ -413,7 +417,7 @@ fun AuthScreen(
                             // 4. Grade and Section Selector
                             Column {
                                 Text(
-                                    text = "الصف الدراسي والشعبة:",
+                                    text = stringResource(R.string.auth_grade_section_label),
                                     fontSize = tanweerTextSize(13f),
                                     color = TextSecondary,
                                     fontWeight = FontWeight.Medium,
@@ -426,13 +430,13 @@ fun AuthScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     listOf(
-                                        7 to "سابع",
-                                        8 to "ثامن",
-                                        9 to "تاسع",
-                                        10 to "أول ث",
-                                        11 to "ثاني ث",
-                                        12 to "ثالث ث"
-                                    ).forEach { (gId, gLabel) ->
+                                        7 to R.string.auth_grade_short_7,
+                                        8 to R.string.auth_grade_short_8,
+                                        9 to R.string.auth_grade_short_9,
+                                        10 to R.string.auth_grade_short_10,
+                                        11 to R.string.auth_grade_short_11,
+                                        12 to R.string.auth_grade_short_12
+                                    ).forEach { (gId, gLabelRes) ->
                                         val isSelected = selectedGradeId == gId
                                         Box(
                                             modifier = Modifier
@@ -446,7 +450,7 @@ fun AuthScreen(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = gLabel,
+                                                text = stringResource(gLabelRes),
                                                 fontSize = tanweerTextSize(11f),
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                                 color = if (isSelected) CyanAccent else TextPrimary
@@ -464,7 +468,7 @@ fun AuthScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "الشعبة:",
+                                        text = stringResource(R.string.auth_section_label),
                                         fontSize = tanweerTextSize(12f),
                                         color = TextMuted
                                     )
@@ -499,7 +503,7 @@ fun AuthScreen(
                                     (passwordAnalysis?.isAcceptable == true)
 
                             GlassButton(
-                                text = if (isLoading) "جاري إنشاء الحساب..." else "إنشاء الحساب والدخول 🚀",
+                                text = stringResource(if (isLoading) R.string.auth_register_loading else R.string.auth_register_submit),
                                 enabled = isRegisterReady && !isLoading,
                                 onClick = {
                                     if (isLoading) return@GlassButton
@@ -511,7 +515,7 @@ fun AuthScreen(
                                         gradeId = selectedGradeId,
                                         sectionId = selectedSectionId,
                                         onSuccess = {
-                                            Toast.makeText(context, "مرحباً بك في تنوير! تم إنشاء حسابك بنجاح ✨", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, context.getString(R.string.auth_register_success_toast), Toast.LENGTH_SHORT).show()
                                         },
                                         onError = { /* Error rendered by authUiState banner */ }
                                     )
@@ -543,7 +547,7 @@ fun AuthScreen(
                             val isLoginReady = rawPhoneDigits.length == 9 && rawPhoneDigits.startsWith("7") && password.isNotBlank()
 
                             GlassButton(
-                                text = if (isLoading) "جاري تسجيل الدخول..." else "تسجيل الدخول 🔓",
+                                text = stringResource(if (isLoading) R.string.auth_login_loading else R.string.auth_login_submit),
                                 enabled = isLoginReady && !isLoading,
                                 onClick = {
                                     if (isLoading) return@GlassButton
@@ -553,7 +557,7 @@ fun AuthScreen(
                                         phone = fullPhone,
                                         pass = password.trim(),
                                         onSuccess = {
-                                            Toast.makeText(context, "تم تسجيل الدخول بنجاح! مرحباً بعودتك 🌟", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, context.getString(R.string.auth_login_success_toast), Toast.LENGTH_SHORT).show()
                                         },
                                         onError = { /* Error rendered by authUiState banner */ }
                                     )
@@ -568,7 +572,7 @@ fun AuthScreen(
                         AuthMode.LOGIN_RECOVERY_CODE -> {
                             Column {
                                 Text(
-                                    text = "الرمز السري للاسترداد (Recovery Code):",
+                                    text = stringResource(R.string.auth_recovery_label),
                                     fontSize = tanweerTextSize(13f),
                                     color = TextSecondary,
                                     fontWeight = FontWeight.Medium,
@@ -578,13 +582,13 @@ fun AuthScreen(
                                     value = recoveryCodeInput,
                                     onValueChange = { viewModel.updateAuthRecoveryCode(it.uppercase()) },
                                     label = "",
-                                    placeholder = "الرمز السري للاسترداد",
+                                    placeholder = stringResource(R.string.auth_recovery_placeholder),
                                     leadingIcon = Icons.Default.Key,
                                     enabled = !isLoading,
                                     testTag = "recovery_code_input"
                                 )
                                 Text(
-                                    text = "الرمز السري الذي حصلت عليه عند إنشاء حسابك أول مرة يمكنك من استعادة حسابك مباشرة دون كلمة مرور.",
+                                    text = stringResource(R.string.auth_recovery_hint),
                                     fontSize = tanweerTextSize(11f),
                                     color = TextMuted,
                                     modifier = Modifier.padding(top = 4.dp)
@@ -594,7 +598,7 @@ fun AuthScreen(
                             val isRecoveryReady = recoveryCodeInput.trim().length >= 4
 
                             GlassButton(
-                                text = if (isLoading) "جاري التحقق من الرمز..." else "دخول فوري بالرمز السري 🔑",
+                                text = stringResource(if (isLoading) R.string.auth_recovery_loading else R.string.auth_recovery_submit),
                                 enabled = isRecoveryReady && !isLoading,
                                 color = WarmAmber,
                                 textColor = TextOnAccent,
@@ -604,7 +608,7 @@ fun AuthScreen(
                                     viewModel.loginWithRecoveryCode(
                                         code = recoveryCodeInput.trim(),
                                         onSuccess = {
-                                            Toast.makeText(context, "تم استعادة وتسجيل الدخول بنجاح! ✨", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, context.getString(R.string.auth_recovery_success_toast), Toast.LENGTH_SHORT).show()
                                         },
                                         onError = { /* Error rendered by authUiState banner */ }
                                     )
@@ -666,7 +670,7 @@ fun YemenPhoneInputField(
 
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
-            text = "رقم الهاتف:",
+            text = stringResource(R.string.auth_phone_label),
             fontSize = tanweerTextSize(13f),
             color = TextSecondary,
             fontWeight = FontWeight.Medium,
@@ -755,14 +759,14 @@ fun YemenPhoneInputField(
                 if (isValid) {
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "رقم صحيح",
+                        contentDescription = stringResource(R.string.auth_phone_valid_cd),
                         tint = EmeraldGreen,
                         modifier = Modifier.size(20.dp)
                     )
                 } else if (isError) {
                     Icon(
                         imageVector = Icons.Default.Error,
-                        contentDescription = "رقم غير مكتمل",
+                        contentDescription = stringResource(R.string.auth_phone_invalid_cd),
                         tint = RubyRed,
                         modifier = Modifier.size(20.dp)
                     )
@@ -780,7 +784,7 @@ fun YemenPhoneInputField(
             )
         } else if (isValid) {
             Text(
-                text = "الرقم مكتمل وصالح: ${phoneValidation.formattedDisplay} ✅",
+                text = stringResource(R.string.auth_phone_valid_helper, phoneValidation.formattedDisplay),
                 color = EmeraldGreen,
                 fontSize = tanweerTextSize(12f),
                 fontWeight = FontWeight.Medium,
@@ -837,13 +841,15 @@ fun CanvasPasswordInputField(
     isPasswordVisible: Boolean,
     onToggleVisibility: () -> Unit,
     analysis: PasswordAnalysisResult?,
-    label: String = "كلمة المرور:",
-    placeholder: String = "أدخل 8 خانات على الأقل (حروف، أرقام، رموز)",
+    label: String? = null,
+    placeholder: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val effectiveLabel = label ?: stringResource(R.string.auth_password_label)
+    val effectivePlaceholder = placeholder ?: stringResource(R.string.auth_password_placeholder)
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
-            text = label,
+            text = effectiveLabel,
             fontSize = tanweerTextSize(13f),
             color = TextSecondary,
             fontWeight = FontWeight.Medium,
@@ -894,7 +900,7 @@ fun CanvasPasswordInputField(
                     decorationBox = { innerTextField ->
                         if (password.isEmpty()) {
                             Text(
-                                text = placeholder,
+                                text = effectivePlaceholder,
                                 color = TextMuted,
                                 fontSize = tanweerTextSize(13f)
                             )
@@ -1033,7 +1039,7 @@ fun CanvasPasswordStrengthMeter(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "قوة كلمة المرور: ${analysis.level.label}",
+                text = stringResource(R.string.auth_password_strength_prefix, analysis.level.label),
                 fontSize = tanweerTextSize(12f),
                 fontWeight = FontWeight.Bold,
                 color = meterColor
@@ -1093,10 +1099,10 @@ fun CanvasPasswordStrengthMeter(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            StrengthPill(text = "8+ أحرف", isPassed = analysis.hasMinLength, modifier = Modifier.weight(1f))
-            StrengthPill(text = "حروف أبجدية", isPassed = analysis.hasLetters, modifier = Modifier.weight(1f))
-            StrengthPill(text = "أرقام (0-9)", isPassed = analysis.hasNumbers, modifier = Modifier.weight(1f))
-            StrengthPill(text = "رموز (@#$)", isPassed = analysis.hasSymbols, modifier = Modifier.weight(1f))
+            StrengthPill(text = stringResource(R.string.auth_strength_pill_length), isPassed = analysis.hasMinLength, modifier = Modifier.weight(1f))
+            StrengthPill(text = stringResource(R.string.auth_strength_pill_letters), isPassed = analysis.hasLetters, modifier = Modifier.weight(1f))
+            StrengthPill(text = stringResource(R.string.auth_strength_pill_numbers), isPassed = analysis.hasNumbers, modifier = Modifier.weight(1f))
+            StrengthPill(text = stringResource(R.string.auth_strength_pill_symbols), isPassed = analysis.hasSymbols, modifier = Modifier.weight(1f))
         }
 
         Spacer(modifier = Modifier.height(4.dp))

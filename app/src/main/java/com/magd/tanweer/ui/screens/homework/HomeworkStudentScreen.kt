@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.*
 import com.magd.tanweer.data.remote.NetworkModule
 import com.magd.tanweer.ui.TanweerViewModel
@@ -48,8 +50,9 @@ fun HomeworkStudentScreen(
     val pendingDeepLinkHwId by viewModel.pendingHomeworkDeepLinkId.collectAsStateWithLifecycle()
     val activeGroupId = selectedGroupId.ifEmpty { currentUser?.defaultGroupId.orEmpty() }
 
+    val studentId = currentUser?.id.orEmpty()
     val cachedCards by viewModel.homeworkV2Repository
-        .observeCachedStudentHomeworks(activeGroupId)
+        .observeCachedStudentHomeworks(activeGroupId, studentId)
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
     var remoteResponse by remember { mutableStateOf<StudentHomeworksV2Response?>(null) }
@@ -65,22 +68,26 @@ fun HomeworkStudentScreen(
     var activeQuizHomework by remember { mutableStateOf<StudentHomeworkCardV2?>(null) }
     var activeNotebookHomework by remember { mutableStateOf<StudentHomeworkCardV2?>(null) }
     var notebookReturnReason by remember { mutableStateOf<String?>(null) }
+    var notebookPagesToRetake by remember { mutableStateOf<List<Int>>(emptyList()) }
 
     fun reloadStudentHomeworks() {
         scope.launch {
             isLoading = true
             errorMessage = null
             val res = viewModel.homeworkV2Repository.syncStudentHomeworks(
-                groupId = activeGroupId.ifBlank { null }
+                groupId = activeGroupId.ifBlank { null },
+                studentId = studentId
             )
             isLoading = false
             res.onSuccess { remoteResponse = it }
-                .onFailure { errorMessage = it.message ?: "تعذر مزامنة الواجبات" }
+                .onFailure { errorMessage = it.message ?: context.getString(R.string.hw_student_sync_err) }
         }
     }
 
-    LaunchedEffect(activeGroupId) {
-        reloadStudentHomeworks()
+    LaunchedEffect(activeGroupId, studentId) {
+        if (studentId.isNotBlank()) {
+            reloadStudentHomeworks()
+        }
     }
 
     LaunchedEffect(pendingDeepLinkHwId) {
@@ -108,9 +115,11 @@ fun HomeworkStudentScreen(
             viewModel = viewModel,
             homework = activeNotebookHomework!!,
             returnedReason = notebookReturnReason,
+            pagesToRetake = notebookPagesToRetake,
             onClose = { submitted ->
                 activeNotebookHomework = null
                 notebookReturnReason = null
+                notebookPagesToRetake = emptyList()
                 if (submitted) reloadStudentHomeworks()
             }
         )
@@ -119,7 +128,7 @@ fun HomeworkStudentScreen(
 
     val allCards = remoteResponse?.homeworks ?: cachedCards
     val subjectFilters = remember(remoteResponse, allCards) {
-        remoteResponse?.subjectFilters ?: allCards
+        remoteResponse?.effectiveSubjectFilters ?: allCards
             .groupBy { it.subjectId }
             .map { (subId, list) ->
                 StudentSubjectFilterChip(
@@ -127,7 +136,8 @@ fun HomeworkStudentScreen(
                     subjectName = list.first().subjectName.ifBlank { subId },
                     subjectIcon = list.first().subjectIcon,
                     colorHex = list.first().colorHex,
-                    publishedCount = list.size
+                    publishedCount = list.size,
+                    count = list.size
                 )
             }
     }
@@ -155,15 +165,15 @@ fun HomeworkStudentScreen(
         }
     }
 
-    val counters = remoteResponse?.counters ?: StudentHomeworkSummaryCounters(
+    val counters = remoteResponse?.effectiveCounters ?: StudentHomeworkSummaryCounters(
         total = allCards.size,
         newCount = allCards.count { it.isNew },
-        notStartedCount = allCards.count { it.studentStatus == "NOT_STARTED" },
-        inProgressCount = allCards.count { it.studentStatus == "IN_PROGRESS" },
-        submittedOrReviewCount = allCards.count { it.studentStatus in listOf("SUBMITTED", "NEEDS_REVIEW") },
-        gradedCount = allCards.count { it.studentStatus == "GRADED" },
-        returnedCount = allCards.count { it.studentStatus == "RETURNED" },
-        missedCount = allCards.count { it.studentStatus == "MISSED" }
+        notStartedCountFallback = allCards.count { it.studentStatus == "NOT_STARTED" },
+        inProgressCountFallback = allCards.count { it.studentStatus == "IN_PROGRESS" },
+        submittedOrReviewCountFallback = allCards.count { it.studentStatus in listOf("SUBMITTED", "NEEDS_REVIEW") },
+        gradedCountFallback = allCards.count { it.studentStatus == "GRADED" },
+        returnedCountFallback = allCards.count { it.studentStatus == "RETURNED" },
+        missedCountFallback = allCards.count { it.studentStatus == "MISSED" }
     )
 
     LazyColumn(
@@ -184,21 +194,26 @@ fun HomeworkStudentScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "📚 واجباتي ومهامي",
+                        text = stringResource(R.string.hw_student_header_title),
                         style = AppTypography.SectionHeader.copy(color = CyanAccent)
                     )
                     Text(
-                        text = "المتاح في شعبتك: ${counters.total} • قيد الانتظار: ${counters.notStartedCount + counters.inProgressCount + counters.returnedCount}",
+                        text = stringResource(
+                            R.string.hw_student_header_sub,
+                            counters.total,
+                            counters.notStartedCount + counters.inProgressCount + counters.returnedCount
+                        ),
                         fontSize = tanweerTextSize(12f),
                         color = TextSecondary
                     )
                 }
+                val refreshCd = stringResource(R.string.hw_student_refresh_cd)
                 IconButton(
                     onClick = { reloadStudentHomeworks() },
                     enabled = !isLoading,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .semantics { contentDescription = "تحديث الواجبات" }
+                        .semantics { contentDescription = refreshCd }
                 ) {
                     if (isLoading) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = CyanAccent)
@@ -214,7 +229,7 @@ fun HomeworkStudentScreen(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     StudentKpiChip(
-                        label = "الكل",
+                        label = stringResource(R.string.common_all),
                         count = counters.total,
                         color = CyanAccent,
                         selected = selectedStatusFilter == null,
@@ -223,7 +238,7 @@ fun HomeworkStudentScreen(
                 }
                 item {
                     StudentKpiChip(
-                        label = "مطلوب حله",
+                        label = stringResource(R.string.hw_student_kpi_pending),
                         count = counters.notStartedCount + counters.inProgressCount + counters.returnedCount,
                         color = WarmAmber,
                         selected = selectedStatusFilter == "PENDING",
@@ -232,7 +247,7 @@ fun HomeworkStudentScreen(
                 }
                 item {
                     StudentKpiChip(
-                        label = "بانتظار المراجعة",
+                        label = stringResource(R.string.hw_student_kpi_review),
                         count = counters.submittedOrReviewCount,
                         color = ElectricBlue,
                         selected = selectedStatusFilter == "REVIEW",
@@ -241,7 +256,7 @@ fun HomeworkStudentScreen(
                 }
                 item {
                     StudentKpiChip(
-                        label = "مقيّم",
+                        label = stringResource(R.string.hw_student_kpi_graded),
                         count = counters.gradedCount,
                         color = EmeraldGreen,
                         selected = selectedStatusFilter == "GRADED",
@@ -250,7 +265,7 @@ fun HomeworkStudentScreen(
                 }
                 item {
                     StudentKpiChip(
-                        label = "فائت",
+                        label = stringResource(R.string.hw_student_kpi_missed),
                         count = counters.missedCount,
                         color = RubyRed,
                         selected = selectedStatusFilter == "MISSED",
@@ -271,7 +286,7 @@ fun HomeworkStudentScreen(
                         FilterChip(
                             selected = selectedSubjectId == null,
                             onClick = { selectedSubjectId = null },
-                            label = { Text("كل المواد (${counters.total})") }
+                            label = { Text(stringResource(R.string.hw_student_all_subjects, counters.total)) }
                         )
                     }
                     items(subjectFilters, key = { it.subjectId }) { sub ->
@@ -282,7 +297,7 @@ fun HomeworkStudentScreen(
                                     if (selectedSubjectId.equals(sub.subjectId, ignoreCase = true)) null
                                     else sub.subjectId
                             },
-                            label = { Text("${sub.subjectIcon ?: "📘"} ${sub.subjectName} (${sub.publishedCount})") }
+                            label = { Text("${sub.subjectIcon ?: "📘"} ${sub.subjectName} (${sub.effectiveCount})") }
                         )
                     }
                 }
@@ -299,7 +314,7 @@ fun HomeworkStudentScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("ابحث عن واجب أو مادة...") },
+                    placeholder = { Text(stringResource(R.string.hw_student_search_ph)) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier
@@ -309,7 +324,7 @@ fun HomeworkStudentScreen(
                 FilterChip(
                     selected = !sortByDueAsc,
                     onClick = { sortByDueAsc = !sortByDueAsc },
-                    label = { Text(if (sortByDueAsc) "الأقرب" else "الأحدث") },
+                    label = { Text(if (sortByDueAsc) stringResource(R.string.hw_student_sort_soonest) else stringResource(R.string.hw_student_sort_newest)) },
                     leadingIcon = { Icon(Icons.Default.Sort, contentDescription = null, modifier = Modifier.size(16.dp)) }
                 )
             }
@@ -329,7 +344,7 @@ fun HomeworkStudentScreen(
                     ) {
                         Text(errorMessage!!, color = WarmAmber, fontSize = tanweerTextSize(12f), modifier = Modifier.weight(1f))
                         TextButton(onClick = { reloadStudentHomeworks() }) {
-                            Text("إعادة المحاولة", color = CyanAccent)
+                            Text(stringResource(R.string.common_retry), color = CyanAccent)
                         }
                     }
                 }
@@ -339,8 +354,8 @@ fun HomeworkStudentScreen(
         if (!isLoading && filteredCards.isEmpty()) {
             item {
                 EmptyStateGlass(
-                    title = "لا توجد واجبات مطابقة",
-                    subtitle = if (allCards.isEmpty()) "لم ينشر المعلمون واجبات في هذه الشعبة بعد." else "جرّب تغيير الفلتر أو عبارة البحث.",
+                    title = stringResource(R.string.hw_student_empty_title),
+                    subtitle = if (allCards.isEmpty()) stringResource(R.string.hw_student_empty_no_data) else stringResource(R.string.hw_student_empty_filtered),
                     icon = "📭"
                 )
             }
@@ -363,9 +378,10 @@ fun HomeworkStudentScreen(
                 activeDetailHomeworkId = null
                 activeQuizHomework = card
             },
-            onOpenNotebookSubmission = { card, returnedReason ->
+            onOpenNotebookSubmission = { card, returnedReason, pagesToRetake ->
                 activeDetailHomeworkId = null
                 notebookReturnReason = returnedReason
+                notebookPagesToRetake = pagesToRetake
                 activeNotebookHomework = card
             }
         )
@@ -398,6 +414,7 @@ private fun StudentKpiChip(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StudentHomeworkCardItem(
     card: StudentHomeworkCardV2,
@@ -422,12 +439,15 @@ internal fun StudentHomeworkCardItem(
         borderColor = if (card.studentStatus == "RETURNED") WarmAmber.copy(alpha = 0.7f) else GlassBorderSubtle
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     GlassPill(
                         text = "${card.subjectIcon ?: "📘"} ${card.subjectName.ifBlank { card.subjectId }}",
                         color = CyanAccent,
@@ -439,7 +459,24 @@ internal fun StudentHomeworkCardItem(
                         bgColor = GlassSurface
                     )
                     if (card.isNew) {
-                        GlassPill(text = "جديد ✨", color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.18f))
+                        GlassPill(text = stringResource(R.string.hw_student_pill_new), color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.18f))
+                    }
+                    card.versionNumber?.let { ver ->
+                        GlassPill(
+                            text = "v$ver",
+                            color = TextMuted,
+                            bgColor = GlassSurface
+                        )
+                    }
+                    if (card.effectiveHwStatus.equals("CLOSED", ignoreCase = true)) {
+                        GlassPill(text = stringResource(R.string.hw_student_pill_closed), color = RubyRed, bgColor = RubyRed.copy(alpha = 0.15f))
+                    }
+                    if (card.offlinePendingSync) {
+                        GlassPill(
+                            text = stringResource(R.string.hw_v2_offline_pending_badge),
+                            color = WarmAmber,
+                            bgColor = WarmAmber.copy(alpha = 0.15f)
+                        )
                     }
                 }
                 GlassPill(
@@ -468,13 +505,14 @@ internal fun StudentHomeworkCardItem(
                 )
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "📅 التسليم: ${card.dueDate}" + if (card.isLate) " (متأخر)" else "",
+                    text = stringResource(R.string.hw_student_due_date, card.dueDate) +
+                        if (card.isLate) stringResource(R.string.hw_student_late_suffix) else "",
                     fontSize = tanweerTextSize(11f),
                     color = if (card.isLate) RubyRed else TextMuted
                 )
@@ -482,7 +520,12 @@ internal fun StudentHomeworkCardItem(
                 when {
                     card.gradeVisible && card.approvedScore != null -> {
                         Text(
-                            text = "الدرجة: ${card.approvedScore} / ${card.totalPoints} (${card.approvedPercentage?.toInt() ?: 0}%)",
+                            text = stringResource(
+                                R.string.hw_student_score_label,
+                                card.approvedScore.toString(),
+                                card.totalPoints.toString(),
+                                (card.approvedPercentage?.toInt() ?: 0).toString()
+                            ),
                             fontSize = tanweerTextSize(12f),
                             fontWeight = FontWeight.Bold,
                             color = EmeraldGreen
@@ -490,14 +533,14 @@ internal fun StudentHomeworkCardItem(
                     }
                     card.studentStatus in listOf("SUBMITTED", "NEEDS_REVIEW") -> {
                         Text(
-                            text = "بانتظار مراجعة المعلم",
+                            text = stringResource(R.string.hw_student_awaiting_review),
                             fontSize = tanweerTextSize(11f),
                             color = WarmAmber
                         )
                     }
                     card.questionCount > 0 -> {
                         Text(
-                            text = "${card.questionCount} سؤال • ${card.totalPoints} درجة",
+                            text = stringResource(R.string.hw_student_q_summary, card.questionCount, card.totalPoints.toString()),
                             fontSize = tanweerTextSize(11f),
                             color = CyanAccent
                         )
@@ -514,16 +557,18 @@ private fun StudentHomeworkDetailDialog(
     homeworkId: String,
     onDismiss: () -> Unit,
     onStartInteractiveQuiz: (StudentHomeworkCardV2) -> Unit,
-    onOpenNotebookSubmission: (StudentHomeworkCardV2, returnedReason: String?) -> Unit
+    onOpenNotebookSubmission: (StudentHomeworkCardV2, returnedReason: String?, pagesToRetake: List<Int>) -> Unit
 ) {
     val context = LocalContext.current
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val studentId = currentUser?.id.orEmpty()
     var detail by remember { mutableStateOf<StudentHomeworkDetailV2Response?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(homeworkId) {
+    LaunchedEffect(homeworkId, studentId) {
         isLoading = true
-        val res = viewModel.homeworkV2Repository.getStudentHomeworkDetail(homeworkId)
+        val res = viewModel.homeworkV2Repository.getStudentHomeworkDetail(homeworkId, studentId)
         isLoading = false
         res.onSuccess { detail = it }
             .onFailure { errorMsg = it.message }
@@ -534,7 +579,7 @@ private fun StudentHomeworkDetailDialog(
         containerColor = MidnightSurface,
         title = {
             Text(
-                text = detail?.homework?.title ?: "تفاصيل الواجب",
+                text = detail?.homework?.title ?: stringResource(R.string.hw_student_detail_title),
                 color = TextPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = tanweerTextSize(16f)
@@ -551,8 +596,15 @@ private fun StudentHomeworkDetailDialog(
                     Text(errorMsg!!, color = RubyRed, fontSize = tanweerTextSize(13f))
                 }
                 detail?.homework != null -> {
-                    val hw = detail!!.homework!!
-                    val latestHandwritten = detail!!.handwrittenSubmissions.lastOrNull()
+                    val d = detail!!
+                    val hw = d.homework!!
+                    val effectiveStatus = d.effectiveStudentStatus
+                    val effectiveUsed = d.effectiveAttemptsUsed
+                    val effectiveScore = d.effectiveApprovedScore
+                    val effectivePct = d.effectiveApprovedPercentage
+                    val effectiveGradeVisible = d.effectiveGradeVisible
+                    val effectiveMedia = d.effectiveMediaUrls
+                    val latestHandwritten = d.handwrittenSubmissions.lastOrNull()
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -562,7 +614,7 @@ private fun StudentHomeworkDetailDialog(
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GlassPill(
-                                text = HomeworkV2StatusLabels.studentStatusLabel(hw.studentStatus),
+                                text = HomeworkV2StatusLabels.studentStatusLabel(effectiveStatus),
                                 color = CyanAccent,
                                 bgColor = CyanAccent.copy(alpha = 0.16f)
                             )
@@ -571,6 +623,27 @@ private fun StudentHomeworkDetailDialog(
                                 color = TextSecondary,
                                 bgColor = GlassSurface
                             )
+                            (hw.versionNumber ?: hw.activeVersionNumber)?.let { ver ->
+                                GlassPill(
+                                    text = stringResource(R.string.hw_v2_version_badge, ver),
+                                    color = WarmAmber,
+                                    bgColor = WarmAmber.copy(alpha = 0.14f)
+                                )
+                            }
+                        }
+
+                        if (hw.effectiveHwStatus.equals("CLOSED", ignoreCase = true)) {
+                            GlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                backgroundColor = RubyRed.copy(alpha = 0.10f),
+                                borderColor = RubyRed.copy(alpha = 0.45f)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.hw_v2_closed_preserved_banner),
+                                    color = TextPrimary,
+                                    fontSize = tanweerTextSize(11.5f)
+                                )
+                            }
                         }
 
                         if (!hw.details.isNullOrBlank()) {
@@ -578,7 +651,7 @@ private fun StudentHomeworkDetailDialog(
                         }
 
                         Text(
-                            text = "📅 موعد التسليم: ${hw.dueDate} • المحاولات المستخدمة: ${hw.attemptsUsed}/${hw.maxAttempts}",
+                            text = stringResource(R.string.hw_student_detail_meta, hw.dueDate, effectiveUsed, hw.maxAttempts),
                             color = TextMuted,
                             fontSize = tanweerTextSize(11f)
                         )
@@ -589,48 +662,61 @@ private fun StudentHomeworkDetailDialog(
                                 backgroundColor = WarmAmber.copy(alpha = 0.12f),
                                 borderColor = WarmAmber
                             ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("ملاحظة المعلم لإعادة التعديل:", color = WarmAmber, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f))
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(stringResource(R.string.hw_student_teacher_return_note), color = WarmAmber, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f))
                                     Text(latestHandwritten.returnedReason, color = TextPrimary, fontSize = tanweerTextSize(12f))
+                                    if (latestHandwritten.pagesToRetake.isNotEmpty()) {
+                                        Text(
+                                            text = stringResource(R.string.hw_v2_pages_to_retake_title) + ": " +
+                                                latestHandwritten.pagesToRetake.joinToString(", ") { context.getString(R.string.hw_notebook_page_item, it) },
+                                            color = WarmAmber,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = tanweerTextSize(11f)
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        if (hw.gradeVisible && hw.approvedScore != null) {
+                        if (effectiveGradeVisible && effectiveScore != null) {
                             GlassCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 backgroundColor = EmeraldGreen.copy(alpha = 0.14f),
                                 borderColor = EmeraldGreen
                             ) {
                                 Text(
-                                    text = "الدرجة المعتمدة: ${hw.approvedScore} / ${hw.totalPoints} (${hw.approvedPercentage?.toInt() ?: 0}%)",
+                                    text = stringResource(
+                                        R.string.hw_student_approved_score,
+                                        effectiveScore.toString(),
+                                        hw.totalPoints.toString(),
+                                        effectivePct?.toInt() ?: 0
+                                    ),
                                     color = EmeraldGreen,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = tanweerTextSize(13f)
                                 )
                             }
-                        } else if (hw.studentStatus in listOf("SUBMITTED", "NEEDS_REVIEW")) {
+                        } else if (effectiveStatus in listOf("SUBMITTED", "NEEDS_REVIEW")) {
                             GlassCard(
                                 modifier = Modifier.fillMaxWidth(),
                                 backgroundColor = GlassSurface,
                                 borderColor = WarmAmber.copy(alpha = 0.45f)
                             ) {
                                 Text(
-                                    text = "تم استلام إجابتك وهي بانتظار مراجعة واعتماد المعلم.",
+                                    text = stringResource(R.string.hw_student_received_awaiting),
                                     color = WarmAmber,
                                     fontSize = tanweerTextSize(12f)
                                 )
                             }
                         }
 
-                        // Teacher reference media
-                        if (detail!!.mediaUrls.isNotEmpty()) {
-                            Text("المرفقات والصور المرجعية:", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f))
+                        if (effectiveMedia.isNotEmpty()) {
+                            Text(stringResource(R.string.hw_student_attachments_header), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(detail!!.mediaUrls) { url ->
+                                items(effectiveMedia) { url ->
                                     AsyncImage(
                                         model = NetworkModule.resolveApiUrl(url),
-                                        contentDescription = "صورة مرفقة بالواجب",
+                                        contentDescription = stringResource(R.string.hw_student_attachment_cd),
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .size(110.dp)
@@ -641,15 +727,14 @@ private fun StudentHomeworkDetailDialog(
                             }
                         }
 
-                        // Closed review answers if teacher enabled them after closing
-                        if (detail!!.showCorrectAnswersAfterClose && detail!!.closedReviewAnswers.isNotEmpty()) {
-                            Text("الإجابات النموذجية بعد الإغلاق:", color = EmeraldGreen, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f))
-                            detail!!.closedReviewAnswers.forEach { ans ->
+                        if (d.effectiveShowCorrectAnswersAfterClose && d.closedReviewAnswers.isNotEmpty()) {
+                            Text(stringResource(R.string.hw_student_model_answers_header), color = EmeraldGreen, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f))
+                            d.closedReviewAnswers.forEach { ans ->
                                 GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(ans.promptText, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f))
                                         if (!ans.modelAnswerSummary.isNullOrBlank()) {
-                                            Text("الإجابة: ${ans.modelAnswerSummary}", color = EmeraldGreen, fontSize = tanweerTextSize(12f))
+                                            Text(stringResource(R.string.hw_student_model_answer_line, ans.modelAnswerSummary), color = EmeraldGreen, fontSize = tanweerTextSize(12f))
                                         }
                                         if (!ans.explanationText.isNullOrBlank()) {
                                             Text(ans.explanationText, color = TextSecondary, fontSize = tanweerTextSize(11f))
@@ -667,29 +752,34 @@ private fun StudentHomeworkDetailDialog(
             val hw = d?.homework
             if (d != null && hw != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (d.canStartAttempt) {
+                    if (d.effectiveCanStartAttempt) {
                         Button(
                             onClick = { onStartInteractiveQuiz(hw) },
                             colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
                             modifier = Modifier.testTag("student_start_quiz_btn")
                         ) {
                             Text(
-                                text = if (d.activeAttemptId != null) "متابعة الحل ⚡" else "بدء الحل ⚡",
+                                text = if (d.effectiveActiveAttemptId != null) stringResource(R.string.hw_student_continue_quiz) else stringResource(R.string.hw_student_start_quiz),
                                 color = TextOnAccent,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
-                    if (d.canSubmitNotebook) {
+                    if (d.effectiveCanSubmitNotebook) {
+                        val latest = d.handwrittenSubmissions.lastOrNull()
                         Button(
                             onClick = {
-                                onOpenNotebookSubmission(hw, d.handwrittenSubmissions.lastOrNull()?.returnedReason)
+                                onOpenNotebookSubmission(
+                                    hw,
+                                    latest?.returnedReason,
+                                    latest?.pagesToRetake.orEmpty()
+                                )
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = WarmAmber),
                             modifier = Modifier.testTag("student_submit_notebook_btn")
                         ) {
                             Text(
-                                text = if (hw.studentStatus == "RETURNED") "إعادة رفع الدفتر 📷" else "رفع صور الدفتر 📷",
+                                text = if (d.effectiveStudentStatus == "RETURNED") stringResource(R.string.hw_student_resubmit_notebook) else stringResource(R.string.hw_student_submit_notebook),
                                 color = TextOnAccent,
                                 fontWeight = FontWeight.Bold
                             )
@@ -701,11 +791,11 @@ private fun StudentHomeworkDetailDialog(
         dismissButton = {
             TextButton(onClick = {
                 if (detail?.homework?.kind == "LEGACY") {
-                    Toast.makeText(context, "واجب سابق محفوظ للأرشفة", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.hw_student_legacy_toast), Toast.LENGTH_SHORT).show()
                 }
                 onDismiss()
             }) {
-                Text("إغلاق", color = TextSecondary)
+                Text(stringResource(R.string.common_close), color = TextSecondary)
             }
         }
     )

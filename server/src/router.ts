@@ -65,11 +65,13 @@ import { handleCreateRoleRequest, handleGetMyRoleRequests, handleGetRoleMetadata
 import { handleCreateBugReport, handleGetMyBugReports } from './services/bugReports';
 import { handleCreateProfileChangeRequest, handleGetMyProfileChangeRequests, handleGetProfileChangeInbox, handleDecideProfileChangeRequest } from './services/profileRequests';
 import { handleGetMyAttendanceStatus, handleStudentAttendanceCheckIn, handleGetAttendanceGroups, handleUpdateAttendanceSetting, handleGetAttendanceRoster, handleCorrectAttendanceRecord } from './services/attendance';
-import { handleRecordStudentContentProgress, handleGetMyContentProgress } from './services/lessonProgress';
+import { handleRecordStudentContentProgress, handleRecordLessonPageView, handleGetMyContentProgress } from './services/lessonProgress';
 import {
   handleGetTeacherReportsOverview,
   handleGetTeacherHomeworkAnalytics,
   handleGetTeacherStudentsTable,
+  handleGetGradingPolicies,
+  handleUpsertGradingPolicy,
 } from './services/homeworkAnalytics';
 import {
   handleGetTeacherAssignments,
@@ -77,6 +79,10 @@ import {
   handleCreateHomeworkV2,
   handleGetTeacherHomeworkDetail,
   handleUpdateHomeworkV2,
+  handleCreateOrUpdateDraftVersionV2,
+  handlePreviewDraftVersionV2,
+  handlePublishDraftVersionV2,
+  handleGetHomeworkVersionsV2,
   handlePublishHomeworkV2,
   handleTransitionHomeworkStatusV2,
   handleSendHomeworkReminderV2,
@@ -85,6 +91,15 @@ import {
   handleGetStudentHomeworkSubmissionDetail,
   handleReviewStudentSubmission,
 } from './services/homeworkV2Teacher';
+import {
+  handleGetAdminTeacherAssignmentsMeta,
+  handleListAdminTeacherAssignments,
+  handleCreateAdminTeacherAssignment,
+  handleDeleteAdminTeacherAssignment,
+  handleGetTeacherAssignmentsAuditReport,
+} from './services/teacherAssignments';
+import { retryPendingPushDeliveries } from './services/push';
+import { Role, normalizeRole } from './lib/roles';
 import {
   handleGetStudentHomeworksV2,
   handleGetStudentHomeworkDetailV2,
@@ -254,6 +269,28 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
   if (path.startsWith('/api/v1/admin/students/') && path.endsWith('/class-membership') && method === 'DELETE') {
     const targetUserId = path.split('/')[5];
     return handleRemoveSchoolStudentFromClass(targetUserId, user, env);
+  }
+  if (path === '/api/v1/admin/teacher-assignments/meta' && method === 'GET') {
+    return handleGetAdminTeacherAssignmentsMeta(user, env);
+  }
+  if (path === '/api/v1/admin/teacher-assignments/audit-report' && method === 'GET') {
+    return handleGetTeacherAssignmentsAuditReport(user, env);
+  }
+  if (path === '/api/v1/admin/teacher-assignments') {
+    if (method === 'GET') return handleListAdminTeacherAssignments(user, request, env);
+    if (method === 'POST') return handleCreateAdminTeacherAssignment(user, request, env);
+  }
+  const adminTaMatch = path.match(/^\/api\/v1\/admin\/teacher-assignments\/([^/]+)$/);
+  if (adminTaMatch && method === 'DELETE') {
+    return handleDeleteAdminTeacherAssignment(decodeURIComponent(adminTaMatch[1]), user, request, env);
+  }
+  if (path === '/api/v1/admin/push/retry' && method === 'POST') {
+    const role = normalizeRole(user.role);
+    if (role !== Role.ADMIN && role !== Role.SYSTEM_OWNER) {
+      return errorResponse('FORBIDDEN_ADMIN_ONLY', 'صلاحية إعادة محاولة إشعارات الدفع للإدارة فقط.', 403);
+    }
+    const result = await retryPendingPushDeliveries(env);
+    return jsonResponse({ success: true, ...result });
   }
   // Account-owned active device management. These endpoints never use the Owner Dashboard.
   if (path === '/api/v1/auth/devices' && method === 'GET') {
@@ -551,6 +588,15 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
     if (!groupId) return errorResponse('GROUP_REQUIRED', 'حدد المجموعة المدرسية المطلوبة أولاً.', 400);
     return handleGetMyContentProgress(groupId, user, env);
   }
+  const contentPageViewMatch = path.match(/^\/api\/v1\/contents\/([^/]+)\/pages\/([^/]+)\/view$/);
+  if (contentPageViewMatch && method === 'POST') {
+    return handleRecordLessonPageView(
+      decodeURIComponent(contentPageViewMatch[1]),
+      decodeURIComponent(contentPageViewMatch[2]),
+      user,
+      env
+    );
+  }
   const contentProgressMatch = path.match(/^\/api\/v1\/contents\/([^/]+)\/progress$/);
   if (contentProgressMatch && method === 'POST') {
     return handleRecordStudentContentProgress(decodeURIComponent(contentProgressMatch[1]), user, request, env);
@@ -605,6 +651,14 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
   if (teacherHwReportMatch && method === 'GET') {
     return handleGetTeacherHomeworkAnalytics(decodeURIComponent(teacherHwReportMatch[1]), user, env);
   }
+  if (path === '/api/v1/teacher/grading-policies') {
+    if (method === 'GET') return handleGetGradingPolicies(user, request, env);
+    if (method === 'POST') return handleUpsertGradingPolicy(null, user, request, env);
+  }
+  const gradingPolicyMatch = path.match(/^\/api\/v1\/teacher\/grading-policies\/([^/]+)$/);
+  if (gradingPolicyMatch && (method === 'PUT' || method === 'PATCH')) {
+    return handleUpsertGradingPolicy(decodeURIComponent(gradingPolicyMatch[1]), user, request, env);
+  }
 
   // Homeworks v2
   if (path === '/api/v1/homeworks/v2/student' && method === 'GET') {
@@ -654,13 +708,29 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
     if (method === 'GET') return handleGetHomeworkSubmissionsRoster(hwId, user, request, env);
     if (method === 'POST') return handleSubmitHandwrittenNotebookV2(hwId, user, request, env);
   }
+  const hwV2DraftPreviewMatch = path.match(/^\/api\/v1\/homeworks\/v2\/([^/]+)\/draft-version\/preview$/);
+  if (hwV2DraftPreviewMatch && method === 'GET') {
+    return handlePreviewDraftVersionV2(decodeURIComponent(hwV2DraftPreviewMatch[1]), user, env);
+  }
+  const hwV2DraftPublishMatch = path.match(/^\/api\/v1\/homeworks\/v2\/([^/]+)\/draft-version\/publish$/);
+  if (hwV2DraftPublishMatch && method === 'POST') {
+    return handlePublishDraftVersionV2(decodeURIComponent(hwV2DraftPublishMatch[1]), user, request, env);
+  }
+  const hwV2DraftMatch = path.match(/^\/api\/v1\/homeworks\/v2\/([^/]+)\/draft-version$/);
+  if (hwV2DraftMatch && (method === 'POST' || method === 'PUT' || method === 'PATCH')) {
+    return handleCreateOrUpdateDraftVersionV2(decodeURIComponent(hwV2DraftMatch[1]), user, request, env);
+  }
+  const hwV2VersionsMatch = path.match(/^\/api\/v1\/homeworks\/v2\/([^/]+)\/versions$/);
+  if (hwV2VersionsMatch && method === 'GET') {
+    return handleGetHomeworkVersionsV2(decodeURIComponent(hwV2VersionsMatch[1]), user, env);
+  }
   const hwV2ActionMatch = path.match(/^\/api\/v1\/homeworks\/v2\/([^/]+)\/(teacher|student|publish|close|archive|remind)$/);
   if (hwV2ActionMatch) {
     const hwId = decodeURIComponent(hwV2ActionMatch[1]);
     const action = hwV2ActionMatch[2];
     if (action === 'teacher' && method === 'GET') return handleGetTeacherHomeworkDetail(hwId, user, env);
     if (action === 'student' && method === 'GET') return handleGetStudentHomeworkDetailV2(hwId, user, env);
-    if (action === 'publish' && method === 'POST') return handlePublishHomeworkV2(hwId, user, env);
+    if (action === 'publish' && method === 'POST') return handlePublishHomeworkV2(hwId, user, env, request);
     if (action === 'close' && method === 'POST') return handleTransitionHomeworkStatusV2(hwId, 'CLOSED', user, env);
     if (action === 'archive' && method === 'POST') return handleTransitionHomeworkStatusV2(hwId, 'ARCHIVED', user, env);
     if (action === 'remind' && method === 'POST') return handleSendHomeworkReminderV2(hwId, user, env);

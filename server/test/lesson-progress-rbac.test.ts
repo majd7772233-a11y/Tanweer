@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { Env, UserContext } from '../src/env';
 import { handleGetMyContentProgress, handleRecordStudentContentProgress } from '../src/services/lessonProgress';
 

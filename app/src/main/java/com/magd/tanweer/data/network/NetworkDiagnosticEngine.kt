@@ -4,6 +4,7 @@ import android.content.Context
 import com.magd.tanweer.BuildConfig
 import com.magd.tanweer.R
 import com.magd.tanweer.data.model.ApiError
+import com.magd.tanweer.util.AppLocaleManager
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CancellationException
@@ -279,19 +280,19 @@ object NetworkExceptionClassifier {
                 NetworkFailureCategory.HTTP_401_UNAUTHORIZED,
                 DiagnosticStage.SERVER_APP,
                 false,
-                serverMsg ?: "بيانات الدخول غير صحيحة أو انتهت الجلسة"
+                serverMsg ?: AppLocaleManager.str(R.string.net_http_401, "بيانات الدخول غير صحيحة أو انتهت الجلسة")
             )
             403 -> Quad(
                 NetworkFailureCategory.HTTP_403_FORBIDDEN,
                 DiagnosticStage.SERVER_APP,
                 false,
-                serverMsg ?: "ليس لديك صلاحية لإتمام هذه العملية"
+                serverMsg ?: AppLocaleManager.str(R.string.net_http_403, "ليس لديك صلاحية لإتمام هذه العملية")
             )
             404 -> Quad(
                 NetworkFailureCategory.HTTP_404_NOT_FOUND,
                 DiagnosticStage.HTTP_RESPONSE,
                 false,
-                serverMsg ?: "الخدمة أو المورد المطلوب غير موجود على الخادم (404)"
+                serverMsg ?: AppLocaleManager.str(R.string.net_http_404, "الخدمة أو المورد المطلوب غير موجود على الخادم (404)")
             )
             409 -> {
                 val retryableConflict = code == "REGISTRATION_IN_PROGRESS"
@@ -306,13 +307,13 @@ object NetworkExceptionClassifier {
                 NetworkFailureCategory.HTTP_429_RATE_LIMITED,
                 DiagnosticStage.HTTP_RESPONSE,
                 true,
-                serverMsg ?: "طلبات كثيرة جداً حالياً، يرجى الانتظار قليلاً ثم المحاولة."
+                serverMsg ?: AppLocaleManager.str(R.string.net_http_429, "طلبات كثيرة جداً حالياً، يرجى الانتظار قليلاً ثم المحاولة.")
             )
             in 500..599 -> Quad(
                 NetworkFailureCategory.HTTP_5XX_SERVER,
                 DiagnosticStage.SERVER_APP,
                 true,
-                serverMsg ?: "الخادم يواجه عطلاً مؤقتاً ($statusCode)، يرجى المحاولة بعد قليل."
+                serverMsg ?: AppLocaleManager.str(R.string.net_http_5xx, "الخادم يواجه عطلاً مؤقتاً (%1\$d)، يرجى المحاولة بعد قليل.", statusCode)
             )
             else -> Quad(
                 NetworkFailureCategory.HTTP_400_CLIENT,

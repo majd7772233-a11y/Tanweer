@@ -1,5 +1,8 @@
 package com.magd.tanweer.util
 
+import androidx.annotation.StringRes
+import com.magd.tanweer.R
+
 data class ValidationResult(
     val isValid: Boolean,
     val errorMessage: String? = null,
@@ -17,14 +20,20 @@ object SmartNameValidator {
     fun validate(fullName: String): ValidationResult {
         val trimmed = fullName.trim().replace("\\s+".toRegex(), " ")
         if (trimmed.isEmpty()) {
-            return ValidationResult(false, "يرجى كتابة الاسم الثلاثي (عربي أو إنجليزي)")
+            return ValidationResult(
+                false,
+                AppLocaleManager.str(R.string.validation_name_empty, "يرجى كتابة الاسم الثلاثي (عربي أو إنجليزي)")
+            )
         }
 
         // Check for forbidden symbols/numbers/emojis
         if (forbiddenCharsRegex.containsMatchIn(trimmed)) {
             return ValidationResult(
                 false,
-                "الاسم يحتوي على رموز أو أرقام أو أشكال غير مسموح بها. يجب أن يتكون من حروف فقط"
+                AppLocaleManager.str(
+                    R.string.validation_name_forbidden_chars,
+                    "الاسم يحتوي على رموز أو أرقام أو أشكال غير مسموح بها. يجب أن يتكون من حروف فقط"
+                )
             )
         }
 
@@ -34,14 +43,21 @@ object SmartNameValidator {
         if (parts.size < 3) {
             return ValidationResult(
                 false,
-                "يجب أن يكون الاسم ثلاثياً على الأقل: الاسم الأول، اسم الأب، واسم العائلة (أدخلت ${parts.size} فقط)"
+                AppLocaleManager.str(
+                    R.string.validation_name_min_parts,
+                    "يجب أن يكون الاسم ثلاثياً على الأقل: الاسم الأول، اسم الأب، واسم العائلة (أدخلت %1\$d فقط)",
+                    parts.size
+                )
             )
         }
 
         if (parts.size > 6) {
             return ValidationResult(
                 false,
-                "الاسم طويل جداً، يرجى الاكتفاء بالاسم الثلاثي أو الرباعي"
+                AppLocaleManager.str(
+                    R.string.validation_name_max_parts,
+                    "الاسم طويل جداً، يرجى الاكتفاء بالاسم الثلاثي أو الرباعي"
+                )
             )
         }
 
@@ -55,7 +71,11 @@ object SmartNameValidator {
             if (!isArabic && !isEnglish) {
                 return ValidationResult(
                     false,
-                    "المقطع «$part» يحتوي على حروف مختلطة أو غير صالحة"
+                    AppLocaleManager.str(
+                        R.string.validation_name_mixed_segment,
+                        "المقطع «%1\$s» يحتوي على حروف مختلطة أو غير صالحة",
+                        part
+                    )
                 )
             }
 
@@ -66,14 +86,22 @@ object SmartNameValidator {
             if (part.length < 2) {
                 return ValidationResult(
                     false,
-                    "المقطع «$part» قصير جداً (حرف واحد). كل اسم يجب أن يتكون من حرفين على الأقل"
+                    AppLocaleManager.str(
+                        R.string.validation_name_short_segment,
+                        "المقطع «%1\$s» قصير جداً (حرف واحد). كل اسم يجب أن يتكون من حرفين على الأقل",
+                        part
+                    )
                 )
             }
 
             if (part.length > 25) {
                 return ValidationResult(
                     false,
-                    "المقطع «$part» طويل جداً بشكل غير طبيعي"
+                    AppLocaleManager.str(
+                        R.string.validation_name_long_segment,
+                        "المقطع «%1\$s» طويل جداً بشكل غير طبيعي",
+                        part
+                    )
                 )
             }
 
@@ -81,7 +109,11 @@ object SmartNameValidator {
             if (hasAbnormalRepetition(part)) {
                 return ValidationResult(
                     false,
-                    "المقطع «$part» يحتوي على تكرار غير طبيعي للحروف"
+                    AppLocaleManager.str(
+                        R.string.validation_name_repetition,
+                        "المقطع «%1\$s» يحتوي على تكرار غير طبيعي للحروف",
+                        part
+                    )
                 )
             }
         }
@@ -90,7 +122,10 @@ object SmartNameValidator {
         if (arabicCount > 0 && englishCount > 0) {
             return ValidationResult(
                 false,
-                "يرجى كتابة الاسم كاملاً باللغة العربية أو كاملاً باللغة الإنجليزية، دون خلط اللغتين"
+                AppLocaleManager.str(
+                    R.string.validation_name_mixed_scripts,
+                    "يرجى كتابة الاسم كاملاً باللغة العربية أو كاملاً باللغة الإنجليزية، دون خلط اللغتين"
+                )
             )
         }
 
@@ -176,7 +211,10 @@ object YemenPhoneValidator {
                 formattedDisplay = "",
                 localDigits = "",
                 fullE164 = "+967",
-                errorMessage = "يرجى إدخال رقم الهاتف المكون من 9 أرقام"
+                errorMessage = AppLocaleManager.str(
+                    R.string.validation_phone_empty,
+                    "يرجى إدخال رقم الهاتف المكون من 9 أرقام"
+                )
             )
         }
 
@@ -187,7 +225,10 @@ object YemenPhoneValidator {
                 formattedDisplay = formatted,
                 localDigits = localDigits,
                 fullE164 = fullE164,
-                errorMessage = "رقم الهاتف اليمني يجب أن يبدأ دائماً بالرقم 7 (مثل 77 أو 73 أو 71 أو 78 أو 70)"
+                errorMessage = AppLocaleManager.str(
+                    R.string.validation_phone_must_start_7,
+                    "رقم الهاتف اليمني يجب أن يبدأ دائماً بالرقم 7 (مثل 77 أو 73 أو 71 أو 78 أو 70)"
+                )
             )
         }
 
@@ -197,7 +238,11 @@ object YemenPhoneValidator {
                 formattedDisplay = formatted,
                 localDigits = localDigits,
                 fullE164 = fullE164,
-                errorMessage = "أدخلت ${localDigits.length} أرقام من أصل 9 أرقام مطلوبة"
+                errorMessage = AppLocaleManager.str(
+                    R.string.validation_phone_short,
+                    "أدخلت %1\$d أرقام من أصل 9 أرقام مطلوبة",
+                    localDigits.length
+                )
             )
         }
 
@@ -211,12 +256,19 @@ object YemenPhoneValidator {
     }
 }
 
-enum class PasswordStrengthLevel(val label: String, val scorePercent: Float, val colorHex: Long) {
-    VERY_WEAK("ضعيفة جداً (غير مقبولة)", 0.15f, 0xFFFF3366),
-    WEAK("ضعيفة", 0.35f, 0xFFFF9100),
-    MEDIUM("متوسطة ومقبولة", 0.65f, 0xFFFFD54F),
-    STRONG("قوية ومحمية", 0.85f, 0xFF00E676),
-    LEGENDARY("أسطورية فائقة الأمان 🛡️", 1.0f, 0xFF00E5FF)
+enum class PasswordStrengthLevel(
+    @StringRes val labelRes: Int,
+    private val fallbackLabel: String,
+    val scorePercent: Float,
+    val colorHex: Long
+) {
+    VERY_WEAK(R.string.password_strength_very_weak, "ضعيفة جداً (غير مقبولة)", 0.15f, 0xFFFF3366),
+    WEAK(R.string.password_strength_weak, "ضعيفة", 0.35f, 0xFFFF9100),
+    MEDIUM(R.string.password_strength_medium, "متوسطة ومقبولة", 0.65f, 0xFFFFD54F),
+    STRONG(R.string.password_strength_strong, "قوية ومحمية", 0.85f, 0xFF00E676),
+    LEGENDARY(R.string.password_strength_legendary, "أسطورية فائقة الأمان 🛡️", 1.0f, 0xFF00E5FF);
+
+    val label: String get() = AppLocaleManager.str(labelRes, fallbackLabel)
 }
 
 data class PasswordAnalysisResult(
@@ -255,7 +307,7 @@ object PasswordStrengthAnalyzer {
                 hasSymbols = false,
                 hasMixedCase = false,
                 isAcceptable = false,
-                feedbackMessage = "يرجى كتابة كلمة المرور"
+                feedbackMessage = AppLocaleManager.str(R.string.password_feedback_empty, "يرجى كتابة كلمة المرور")
             )
         }
 
@@ -296,14 +348,39 @@ object PasswordStrengthAnalyzer {
         val isAcceptable = hasMinLength && level != PasswordStrengthLevel.VERY_WEAK && (hasLetters && hasNumbers)
 
         val feedback = when {
-            isTrivialSequence -> "تحتوي كلمة المرور على تسلسل سهل التخمين (مثل 123456). يرجى تعقيدها."
-            !hasMinLength -> "كلمة المرور قصيرة (أدخلت $length أحرف). يجب أن تكون 8 أحرف على الأقل."
-            !hasLetters -> "يرجى إضافة حروف أبجدية إلى كلمة المرور."
-            !hasNumbers -> "يرجى إضافة أرقام لتعزيز حماية كلمة المرور."
-            !hasSymbols && scoreNormalized < 0.7f -> "أضف رموزاً خاصة (مثل @, #, $, %) للوصول لقوة فائقة."
-            level == PasswordStrengthLevel.MEDIUM -> "كلمة مرور جيدة ومقبولة للنظام."
-            level == PasswordStrengthLevel.STRONG -> "كلمة مرور قوية ومحمية بشكل ممتاز! 🔒"
-            else -> "كلمة مرور أسطورية فائقة الحماية والتعقيد! 🛡️✨"
+            isTrivialSequence -> AppLocaleManager.str(
+                R.string.password_feedback_trivial,
+                "تحتوي كلمة المرور على تسلسل سهل التخمين (مثل 123456). يرجى تعقيدها."
+            )
+            !hasMinLength -> AppLocaleManager.str(
+                R.string.password_feedback_short,
+                "كلمة المرور قصيرة (أدخلت %1\$d أحرف). يجب أن تكون 8 أحرف على الأقل.",
+                length
+            )
+            !hasLetters -> AppLocaleManager.str(
+                R.string.password_feedback_no_letters,
+                "يرجى إضافة حروف أبجدية إلى كلمة المرور."
+            )
+            !hasNumbers -> AppLocaleManager.str(
+                R.string.password_feedback_no_numbers,
+                "يرجى إضافة أرقام لتعزيز حماية كلمة المرور."
+            )
+            !hasSymbols && scoreNormalized < 0.7f -> AppLocaleManager.str(
+                R.string.password_feedback_add_symbols,
+                "أضف رموزاً خاصة (مثل @, #, $, %) للوصول لقوة فائقة."
+            )
+            level == PasswordStrengthLevel.MEDIUM -> AppLocaleManager.str(
+                R.string.password_feedback_medium,
+                "كلمة مرور جيدة ومقبولة للنظام."
+            )
+            level == PasswordStrengthLevel.STRONG -> AppLocaleManager.str(
+                R.string.password_feedback_strong,
+                "كلمة مرور قوية ومحمية بشكل ممتاز! 🔒"
+            )
+            else -> AppLocaleManager.str(
+                R.string.password_feedback_legendary,
+                "كلمة مرور أسطورية فائقة الحماية والتعقيد! 🛡️✨"
+            )
         }
 
         return PasswordAnalysisResult(

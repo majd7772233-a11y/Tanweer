@@ -68,13 +68,13 @@ fun EventsScreen(
     var activeTab by remember { mutableIntStateOf(0) } // 0 = قادمة, 1 = أرشيف سابقة
 
     val categories = listOf(
-        "ALL" to "الكل 🎪",
-        "ACTIVITY" to "أنشطة ومسابقات 🏆",
-        "CELEBRATION" to "مناسبات واحتفالات 🎉",
-        "HOLIDAY" to "عطل وإجازات 🏖️",
-        "WORKSHOP" to "ورش ومراجعات 💡",
-        "ANNOUNCEMENT" to "تعاميم رسمية 📢",
-        "GENERAL" to "عام 📌"
+        "ALL" to stringResource(R.string.event_cat_all),
+        "ACTIVITY" to stringResource(R.string.event_cat_activity),
+        "CELEBRATION" to stringResource(R.string.event_cat_celebration),
+        "HOLIDAY" to stringResource(R.string.event_cat_holiday),
+        "WORKSHOP" to stringResource(R.string.event_cat_workshop),
+        "ANNOUNCEMENT" to stringResource(R.string.event_cat_announcement),
+        "GENERAL" to stringResource(R.string.event_cat_general)
     )
 
     val filteredEvents = remember(events, selectedCategory, activeTab) {
@@ -100,7 +100,7 @@ fun EventsScreen(
                     .size(56.dp)
                     .border(2.dp, PurpleAccent.copy(alpha = 0.6f), CircleShape)
             ) {
-                Icon(Icons.Default.Add, contentDescription = "إضافة فعالية جديدة", modifier = Modifier.size(28.dp))
+                Icon(Icons.Default.Add, contentDescription = stringResource(R.string.event_fab_add_cd), modifier = Modifier.size(28.dp))
             }
         },
         containerColor = MidnightBackground
@@ -122,20 +122,20 @@ fun EventsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "الفعاليات والأنشطة المدرسية 🎪",
+                            text = stringResource(R.string.event_header_title),
                             fontSize = tanweerTextSize(18f),
                             fontWeight = FontWeight.Black,
                             color = CyanAccent
                         )
                         Text(
-                            text = "المسابقات، المناسبات، الإجازات وورش العمل",
+                            text = stringResource(R.string.event_header_subtitle),
                             fontSize = tanweerTextSize(11f),
                             color = TextSecondary
                         )
                     }
 
                     GlassButton(
-                        text = "إضافة فعالية",
+                        text = stringResource(R.string.event_add_btn),
                         icon = Icons.Default.Add,
                         onClick = { isLocalAddDialog = true },
                         modifier = Modifier.height(36.dp)
@@ -143,7 +143,7 @@ fun EventsScreen(
                 }
             }
 
-            // Tabs: القادمة vs السابقة
+            // Tabs: Upcoming vs Past
             item {
                 Row(
                     modifier = Modifier
@@ -164,7 +164,7 @@ fun EventsScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (hasEventsSnapshot) "الفعاليات القادمة (${events.count { it.eventDate >= todayStr }}) ⏳" else "الفعاليات القادمة ⏳",
+                            text = if (hasEventsSnapshot) stringResource(R.string.event_tab_upcoming_count, events.count { it.eventDate >= todayStr }) else stringResource(R.string.event_tab_upcoming),
                             fontSize = tanweerTextSize(12f),
                             fontWeight = if (activeTab == 0) FontWeight.Bold else FontWeight.Normal,
                             color = if (activeTab == 0) PurpleAccent else TextSecondary
@@ -182,7 +182,7 @@ fun EventsScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (hasEventsSnapshot) "الأرشيف والسابقات (${events.count { it.eventDate < todayStr }}) 📦" else "الأرشيف والسابقات 📦",
+                            text = if (hasEventsSnapshot) stringResource(R.string.event_tab_archive_count, events.count { it.eventDate < todayStr }) else stringResource(R.string.event_tab_archive),
                             fontSize = tanweerTextSize(12f),
                             fontWeight = if (activeTab == 1) FontWeight.Bold else FontWeight.Normal,
                             color = if (activeTab == 1) CyanAccent else TextSecondary
@@ -228,13 +228,13 @@ fun EventsScreen(
                     if (hasEventsSnapshot) {
                         EmptyStateGlass(
                             title = if (events.isEmpty()) {
-                                if (activeTab == 0) "لا توجد فعاليات قادمة مجدولة" else "لا توجد فعاليات سابقة"
+                                if (activeTab == 0) stringResource(R.string.event_empty_upcoming_title) else stringResource(R.string.event_empty_past_title)
                             } else {
-                                "لا توجد فعاليات تطابق التصفية الحالية"
+                                stringResource(R.string.event_empty_filtered_title)
                             },
-                            subtitle = "يمكن لأي عضو في الشعبة أو المدرسة إضافة وتوثيق فعالية جديدة ليراها الجميع في التقويم وصفحة الفعاليات.",
+                            subtitle = stringResource(R.string.event_empty_subtitle),
                             icon = "🎪",
-                            actionButtonText = if (events.isEmpty()) "إضافة فعالية للشعبة" else "عرض جميع الفعاليات",
+                            actionButtonText = if (events.isEmpty()) stringResource(R.string.event_empty_add_cta) else stringResource(R.string.event_empty_show_all_cta),
                             onActionClick = {
                                 if (events.isEmpty()) isLocalAddDialog = true
                                 else {
@@ -244,7 +244,7 @@ fun EventsScreen(
                             }
                         )
                     } else {
-                        PendingSyncEmptyState(dataLabel = "الفعاليات", syncState = scopedEventsSyncState)
+                        PendingSyncEmptyState(dataLabel = stringResource(R.string.event_pending_label), syncState = scopedEventsSyncState)
                     }
                 }
             } else {
@@ -288,14 +288,14 @@ fun EventsScreen(
                                 GlassMetadataBlock(
                                     badges = {
                                         GlassPill(
-                                            text = if (isToday) "اليوم! 🔥" else localizedEventCategoryLabel(event.category),
+                                            text = if (isToday) stringResource(R.string.event_today_badge) else localizedEventCategoryLabel(event.category),
                                             color = if (isToday) EmeraldGreen else PurpleAccent,
                                             bgColor = if (isToday) EmeraldGreen.copy(alpha = 0.15f) else PurpleAccent.copy(alpha = 0.15f)
                                         )
                                     },
                                     supportingContent = {
                                         Text(
-                                            text = "التاريخ: " + event.eventDate +
+                                            text = stringResource(R.string.event_date_prefix, event.eventDate) +
                                                 (event.timeStr?.let { " • " + it } ?: ""),
                                             fontSize = tanweerTextSize(12f),
                                             color = if (isToday) EmeraldGreen else CyanAccent,
@@ -313,12 +313,12 @@ fun EventsScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     GlassPill(
-                                        text = "صادر عن ${event.sourceName ?: "إدارة المدرسة"}",
+                                        text = stringResource(R.string.event_issued_by, event.sourceName ?: stringResource(R.string.event_school_admin_name)),
                                         color = WarmAmber,
                                         bgColor = AmberGlow
                                     )
                                     Text(
-                                        text = "رسمي ✓",
+                                        text = stringResource(R.string.event_official_mark),
                                         fontSize = tanweerTextSize(10f),
                                         fontWeight = FontWeight.Bold,
                                         color = EmeraldGreen
@@ -342,12 +342,12 @@ fun EventsScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Place,
-                                        contentDescription = "المكان",
+                                        contentDescription = stringResource(R.string.event_place_cd),
                                         tint = WarmAmber,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
-                                        text = "المكان: ${event.location}",
+                                        text = stringResource(R.string.event_place_label, event.location),
                                         fontSize = tanweerTextSize(11f),
                                         color = WarmAmber
                                     )
@@ -411,7 +411,7 @@ fun EventsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "🎪 إضافة فعالية أو مناسبة جديدة",
+                            text = stringResource(R.string.event_add_dialog_title),
                             fontSize = tanweerTextSize(16f),
                             fontWeight = FontWeight.Bold,
                             color = CyanAccent
@@ -420,15 +420,15 @@ fun EventsScreen(
                         OutlinedTextField(
                             value = title,
                             onValueChange = { title = it },
-                            label = { Text("عنوان الفعالية *", fontSize = tanweerTextSize(12f)) },
-                            placeholder = { Text("مثال: معرض العلوم السنوي", fontSize = tanweerTextSize(12f)) },
+                            label = { Text(stringResource(R.string.event_title_label), fontSize = tanweerTextSize(12f)) },
+                            placeholder = { Text(stringResource(R.string.event_add_title_placeholder), fontSize = tanweerTextSize(12f)) },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                             singleLine = true
                         )
 
                         Column {
-                            Text("التصنيف:", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                            Text(stringResource(R.string.event_add_category_label), fontSize = tanweerTextSize(11f), color = TextSecondary)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -436,10 +436,10 @@ fun EventsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 listOf(
-                                    "ACTIVITY" to "نشاط",
-                                    "CELEBRATION" to "احتفال",
-                                    "HOLIDAY" to "عطلة",
-                                    "WORKSHOP" to "ورشة"
+                                    "ACTIVITY" to stringResource(R.string.event_cat_short_activity),
+                                    "CELEBRATION" to stringResource(R.string.event_cat_short_celebration),
+                                    "HOLIDAY" to stringResource(R.string.event_cat_short_holiday),
+                                    "WORKSHOP" to stringResource(R.string.event_cat_short_workshop)
                                 ).forEach { (catKey, catName) ->
                                     val isCat = category == catKey
                                     Box(
@@ -470,7 +470,7 @@ fun EventsScreen(
                             OutlinedTextField(
                                 value = eventDate,
                                 onValueChange = { eventDate = it },
-                                label = { Text("التاريخ (YYYY-MM-DD) *", fontSize = tanweerTextSize(11f)) },
+                                label = { Text(stringResource(R.string.event_date_label), fontSize = tanweerTextSize(11f)) },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp),
                                 singleLine = true
@@ -479,8 +479,8 @@ fun EventsScreen(
                             OutlinedTextField(
                                 value = timeStr,
                                 onValueChange = { timeStr = it },
-                                label = { Text("الوقت (اختياري)", fontSize = tanweerTextSize(11f)) },
-                                placeholder = { Text("09:00 ص", fontSize = tanweerTextSize(11f)) },
+                                label = { Text(stringResource(R.string.event_time_label), fontSize = tanweerTextSize(11f)) },
+                                placeholder = { Text(stringResource(R.string.event_add_time_placeholder), fontSize = tanweerTextSize(11f)) },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp),
                                 singleLine = true
@@ -490,8 +490,8 @@ fun EventsScreen(
                         OutlinedTextField(
                             value = location,
                             onValueChange = { location = it },
-                            label = { Text("المكان / القاعة (اختياري)", fontSize = tanweerTextSize(12f)) },
-                            placeholder = { Text("مسرح المدرسة / القاعة الرياضية", fontSize = tanweerTextSize(12f)) },
+                            label = { Text(stringResource(R.string.event_add_location_label), fontSize = tanweerTextSize(12f)) },
+                            placeholder = { Text(stringResource(R.string.event_add_location_placeholder), fontSize = tanweerTextSize(12f)) },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                             singleLine = true
@@ -500,7 +500,7 @@ fun EventsScreen(
                         OutlinedTextField(
                             value = description,
                             onValueChange = { description = it },
-                            label = { Text("تفاصيل وملاحظات الفعالية", fontSize = tanweerTextSize(12f)) },
+                            label = { Text(stringResource(R.string.event_add_description_label), fontSize = tanweerTextSize(12f)) },
                             modifier = Modifier.fillMaxWidth(),
                             minLines = 2,
                             maxLines = 4,
@@ -519,14 +519,14 @@ fun EventsScreen(
                             enabled = !isSavingEvent,
                             onClick = dismissDialog
                         ) {
-                            Text("إلغاء", color = TextSecondary)
+                            Text(stringResource(R.string.common_cancel), color = TextSecondary)
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Button(
                             enabled = title.isNotBlank() && eventDate.isNotBlank() && !isSavingEvent,
                             onClick = {
                                 if (title.isBlank() || eventDate.isBlank() || isSavingEvent) {
-                                    Toast.makeText(context, "يرجى كتابة عنوان الفعالية وتاريخها", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.event_required_fields), Toast.LENGTH_SHORT).show()
                                     return@Button
                                 }
                                 isSavingEvent = true
@@ -546,8 +546,8 @@ fun EventsScreen(
                                             },
                                             onFailure = { error ->
                                                 isSavingEvent = false
-                                                val err = error.message ?: "حدث خطأ أثناء حفظ الفعالية"
-                                                Toast.makeText(context, "تعذر إضافة الفعالية: $err", Toast.LENGTH_LONG).show()
+                                                val err = error.message ?: context.getString(R.string.event_add_save_error_default)
+                                                Toast.makeText(context, context.getString(R.string.event_add_save_failed, err), Toast.LENGTH_LONG).show()
                                             }
                                         )
                                     }
@@ -557,7 +557,7 @@ fun EventsScreen(
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Text(
-                                if (isSavingEvent) "جارٍ النشر..." else "نشر الفعالية ✨",
+                                if (isSavingEvent) stringResource(R.string.event_publishing) else stringResource(R.string.event_publish_cta),
                                 color = TextOnAccent,
                                 fontWeight = FontWeight.Bold
                             )

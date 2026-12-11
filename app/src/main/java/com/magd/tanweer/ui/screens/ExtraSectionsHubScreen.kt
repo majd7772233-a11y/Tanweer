@@ -52,59 +52,121 @@ fun ExtraSectionsHubScreen(
     var selectedCategoryFilter by remember { mutableStateOf("ALL") }
 
     val categories = listOf(
-        "ALL" to "الكل ✨",
-        "ACADEMIC" to "المناهج والتعلم 📚",
-        "COMMUNITY" to "المجتمع والحوكمة 🗳️",
-        "ROLES" to "مراكز الإدارة 🛡️",
-        "SETTINGS" to "النظام والإعدادات ⚙️"
+        "ALL" to stringResource(R.string.hub_cat_all),
+        "ACADEMIC" to stringResource(R.string.hub_cat_academic),
+        "COMMUNITY" to stringResource(R.string.hub_cat_community),
+        "ROLES" to stringResource(R.string.hub_cat_roles),
+        "SETTINGS" to stringResource(R.string.hub_cat_settings)
     )
-
 
     val matchesHubSearch: (String) -> Boolean = { searchableText ->
         ExtraSectionsHubSearchPolicy.matches(searchQuery, searchableText)
     }
-    val showLibraryCard = matchesHubSearch("مكتبة الكتب المناهج pdf دراسية تحميل تخزين")
+    val showLibraryCard = matchesHubSearch(
+        stringResource(R.string.hub_card_library_title) + " " +
+            stringResource(R.string.hub_card_library_subtitle) +
+            " مكتبة الكتب المناهج pdf دراسية تحميل تخزين curriculum books library pdf storage"
+    )
     val showSimulationsCard = matchesHubSearch(
         stringResource(R.string.simulations_hub_title) + " " +
             stringResource(R.string.simulations_hub_description) +
-            " PhET simulations interactive lab physics chemistry mathematics biology"
+            " PhET simulations interactive lab physics chemistry mathematics biology المحاكاة التفاعلية تجارب مختبر"
     )
-    val showCatchUpCard = matchesHubSearch("ماذا فاتني غياب واجبات دروس سابقة استدراك")
-    val showScheduleCard = matchesHubSearch("جدول حصص أسبوعي مواعيد مقترحات")
-    val showTimelineCard = matchesHubSearch("رحلة المادة خط زمني دروس مستودع معرفة")
-    val showArchiveCard = matchesHubSearch("أرشيف أكاديمي سجل سنوي سنوات سابقة")
+    val showCatchUpCard = matchesHubSearch(
+        stringResource(R.string.hub_card_catchup_title) + " " +
+            stringResource(R.string.hub_card_catchup_subtitle) +
+            " ماذا فاتني غياب واجبات دروس سابقة استدراك catch up absence summary"
+    )
+    val showScheduleCard = matchesHubSearch(
+        stringResource(R.string.hub_card_schedule_title) + " " +
+            stringResource(R.string.hub_card_schedule_subtitle) +
+            " جدول حصص أسبوعي مواعيد مقترحات weekly class schedule timetable"
+    )
+    val showTimelineCard = matchesHubSearch(
+        stringResource(R.string.hub_card_timeline_title) + " " +
+            stringResource(R.string.hub_card_timeline_subtitle) +
+            " رحلة المادة خط زمني دروس مستودع معرفة subject journey timeline roadmap"
+    )
+    val showArchiveCard = matchesHubSearch(
+        stringResource(R.string.hub_card_archive_title) + " " +
+            stringResource(R.string.hub_card_archive_subtitle) +
+            " أرشيف أكاديمي سجل سنوي سنوات سابقة academic archive past years"
+    )
     val showAcademicSection = (selectedCategoryFilter == "ALL" || selectedCategoryFilter == "ACADEMIC") &&
         (showLibraryCard || showSimulationsCard || showCatchUpCard || showScheduleCard || showTimelineCard || showArchiveCard)
 
-    val showDecisionsCard = matchesHubSearch("قرارات تصويت جماعي حوكمة ديمقراطية نصاب")
-    val showGroupsCard = matchesHubSearch("مجموعات شعب دردشة حية صف أعضاء")
+    val showDecisionsCard = matchesHubSearch(
+        stringResource(R.string.hub_card_decisions_title) + " " +
+            stringResource(R.string.hub_card_decisions_subtitle) +
+            " قرارات تصويت جماعي حوكمة ديمقراطية نصاب community decisions governance voting"
+    )
+    val showGroupsCard = matchesHubSearch(
+        stringResource(R.string.hub_card_groups_title) + " " +
+            stringResource(R.string.hub_card_groups_subtitle) +
+            " مجموعات شعب دردشة حية صف أعضاء groups sections clubs live chat"
+    )
     val showPrivateChatsCard = matchesHubSearch(
         stringResource(R.string.private_chats_title) + " " +
             stringResource(R.string.private_chats_subtitle) +
-            " private chats direct messages one-to-one private messaging"
+            " private chats direct messages one-to-one private messaging محادثات خاصة رسائل"
     )
-    val showEventsCard = matchesHubSearch("فعاليات انشطة مسابقات مناسبات اجازات احداث")
-    val showGlobalSearchCard = matchesHubSearch("بحث شامل دروس واجبات كتب وسائط")
+    val showEventsCard = matchesHubSearch(
+        stringResource(R.string.hub_card_events_title) + " " +
+            stringResource(R.string.hub_card_events_subtitle) +
+            " فعاليات انشطة مسابقات مناسبات اجازات احداث school events activities holidays"
+    )
+    val showGlobalSearchCard = matchesHubSearch(
+        stringResource(R.string.hub_card_search_title) + " " +
+            stringResource(R.string.hub_card_search_subtitle) +
+            " بحث شامل دروس واجبات كتب وسائط global search engine"
+    )
     val showCommunitySection = (selectedCategoryFilter == "ALL" || selectedCategoryFilter == "COMMUNITY") &&
         (showDecisionsCard || showGroupsCard || showPrivateChatsCard || showEventsCard || showGlobalSearchCard)
 
     val roleCenterAvailability = roleCenterAccess(userRole, selectedCategoryFilter)
     val showTeacherRoleCard = roleCenterAvailability == RoleCenterAccess.AVAILABLE &&
         userRole == Role.TEACHER &&
-        matchesHubSearch("مركز التعليم للأستاذ المعتمد إدارة الواجبات الرسمية الاختبارات الدورية الإجابات النموذجية")
+        matchesHubSearch(
+            stringResource(R.string.hub_card_teacher_title) + " " +
+                stringResource(R.string.hub_card_teacher_subtitle) +
+                " مركز التعليم للأستاذ المعتمد إدارة الواجبات الرسمية الاختبارات الدورية الإجابات النموذجية teacher dashboard"
+        )
     val showModeratorRoleCard = roleCenterAvailability == RoleCenterAccess.AVAILABLE &&
         userRole == Role.MODERATOR &&
-        matchesHubSearch("مركز إشراف الشعبة والتدقيق تقارير المحادثة التصحيحات مقترحات الطلاب")
+        matchesHubSearch(
+            stringResource(R.string.hub_card_moderator_title) + " " +
+                stringResource(R.string.hub_card_moderator_subtitle) +
+                " مركز إشراف الشعبة والتدقيق تقارير المحادثة التصحيحات مقترحات الطلاب moderator center"
+        )
     val showAdminRoleCard = roleCenterAvailability == RoleCenterAccess.AVAILABLE &&
         userRole == Role.ADMIN &&
-        matchesHubSearch("لوحة مدير المدرسة والنظام إدارة الشعب كادر المعلمين سجلات التدقيق")
+        matchesHubSearch(
+            stringResource(R.string.hub_card_admin_title) + " " +
+                stringResource(R.string.hub_card_admin_subtitle) +
+                " لوحة مدير المدرسة والنظام إدارة الشعب كادر المعلمين سجلات التدقيق admin dashboard"
+        )
     val showAvailableRoleCenterSection = showTeacherRoleCard || showModeratorRoleCard || showAdminRoleCard
     val showLockedRoleCenterCard = roleCenterAvailability == RoleCenterAccess.LOCKED &&
-        matchesHubSearch("مراكز الإدارة والرتب مسؤول شعبة أستاذ معتمد مدير المدرسة")
+        matchesHubSearch(
+            stringResource(R.string.hub_section_role_locked) +
+                " مراكز الإدارة والرتب مسؤول شعبة أستاذ معتمد مدير المدرسة role centers"
+        )
 
-    val showProfileCard = matchesHubSearch("ملف شخصي مساهمات رتبة أوسمة ترقية حساب")
-    val showVersionCard = matchesHubSearch("تحديثات إصدار فحص النسخة ترقية changelog")
-    val showSettingsCard = matchesHubSearch("إعدادات حجم الخط سمة مظهر مزامنة إشعارات")
+    val showProfileCard = matchesHubSearch(
+        stringResource(R.string.hub_card_profile_title) + " " +
+            stringResource(R.string.hub_card_profile_subtitle) +
+            " ملف شخصي مساهمات رتبة أوسمة ترقية حساب profile badges"
+    )
+    val showVersionCard = matchesHubSearch(
+        stringResource(R.string.hub_card_version_title) + " " +
+            stringResource(R.string.hub_card_version_subtitle) +
+            " تحديثات إصدار فحص النسخة ترقية changelog version updates"
+    )
+    val showSettingsCard = matchesHubSearch(
+        stringResource(R.string.hub_card_settings_title) + " " +
+            stringResource(R.string.hub_card_settings_subtitle) +
+            " إعدادات حجم الخط سمة مظهر مزامنة إشعارات لغة settings language theme"
+    )
     val showSettingsSection = (selectedCategoryFilter == "ALL" || selectedCategoryFilter == "SETTINGS") &&
         (showProfileCard || showVersionCard || showSettingsCard)
 
@@ -154,13 +216,13 @@ fun ExtraSectionsHubScreen(
                         }
                         Column {
                             Text(
-                                text = "أقسام تـنـويـر والخدمات",
+                                text = stringResource(R.string.hub_hero_title),
                                 fontSize = tanweerTextSize(18f),
                                 fontWeight = FontWeight.Black,
                                 color = CyanAccent
                             )
                             Text(
-                                text = "بوابة الخدمات التعليمية، الحوكمة، الإدارة والملفات",
+                                text = stringResource(R.string.hub_hero_subtitle),
                                 fontSize = tanweerTextSize(12f),
                                 color = TextSecondary
                             )
@@ -171,12 +233,28 @@ fun ExtraSectionsHubScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("ابحث في أقسام المنظومة...", fontSize = tanweerTextSize(12f), color = TextMuted) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = "بحث", tint = CyanAccent) },
+                        placeholder = {
+                            Text(
+                                stringResource(R.string.hub_search_placeholder),
+                                fontSize = tanweerTextSize(12f),
+                                color = TextMuted
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = stringResource(R.string.hub_search_cd),
+                                tint = CyanAccent
+                            )
+                        },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Default.Clear, contentDescription = "مسح", tint = TextSecondary)
+                                    Icon(
+                                        Icons.Default.Clear,
+                                        contentDescription = stringResource(R.string.hub_clear_cd),
+                                        tint = TextSecondary
+                                    )
                                 }
                             }
                         },
@@ -212,19 +290,19 @@ fun ExtraSectionsHubScreen(
             }
         }
 
-        // Section 1: الأكاديمية والتعلم (Academic & Learning Hub)
+        // Section 1: Academic & Learning Hub
         if (showAcademicSection) {
             item {
-                HubCategoryHeader(title = "📚 التعلم والمناهج الأكاديمية", color = CyanAccent)
+                HubCategoryHeader(title = stringResource(R.string.hub_section_academic), color = CyanAccent)
             }
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (showLibraryCard) {
                         HubActionCard(
-                            title = "مكتبة الكتب والمناهج المعتمدة",
-                            subtitle = "الكتب الدراسية المعتمدة مع قارئ PDF الذكي وخاصية القراءة بدون إنترنت",
-                            badge = "PDF تفاعلي 📖",
+                            title = stringResource(R.string.hub_card_library_title),
+                            subtitle = stringResource(R.string.hub_card_library_subtitle),
+                            badge = stringResource(R.string.hub_card_library_badge),
                             badgeColor = CyanAccent,
                             icon = Icons.Default.LocalLibrary,
                             accentColor = CyanAccent,
@@ -246,9 +324,9 @@ fun ExtraSectionsHubScreen(
 
                     if (showCatchUpCard) {
                         HubActionCard(
-                            title = "ماذا فاتني أثناء الغياب؟",
-                            subtitle = "تجميع ذكي وشامل لكل الواجبات والدروس والاختبارات المضافة أثناء الغياب",
-                            badge = "استدراك ذكي 🎒",
+                            title = stringResource(R.string.hub_card_catchup_title),
+                            subtitle = stringResource(R.string.hub_card_catchup_subtitle),
+                            badge = stringResource(R.string.hub_card_catchup_badge),
                             badgeColor = WarmAmber,
                             icon = Icons.Default.WorkHistory,
                             accentColor = WarmAmber,
@@ -258,9 +336,9 @@ fun ExtraSectionsHubScreen(
 
                     if (showScheduleCard) {
                         HubActionCard(
-                            title = "جدول الحصص الأسبوعي",
-                            subtitle = "استعراض جدول الشعبة وتقديم مقترحات تعديل الحصص والتصويت الجماعي عليها",
-                            badge = "تفاعلي 📅",
+                            title = stringResource(R.string.hub_card_schedule_title),
+                            subtitle = stringResource(R.string.hub_card_schedule_subtitle),
+                            badge = stringResource(R.string.hub_card_schedule_badge),
                             badgeColor = EmeraldGreen,
                             icon = Icons.Default.Schedule,
                             accentColor = EmeraldGreen,
@@ -270,9 +348,9 @@ fun ExtraSectionsHubScreen(
 
                     if (showTimelineCard) {
                         HubActionCard(
-                            title = "رحلة المادة والخط الزمني",
-                            subtitle = "الخريطة التراكمية والتسلسل الزمني للدروس والمراجعات الدورية",
-                            badge = "تراكمي 🗺️",
+                            title = stringResource(R.string.hub_card_timeline_title),
+                            subtitle = stringResource(R.string.hub_card_timeline_subtitle),
+                            badge = stringResource(R.string.hub_card_timeline_badge),
                             badgeColor = PurpleAccent,
                             icon = Icons.Default.Timeline,
                             accentColor = PurpleAccent,
@@ -282,9 +360,9 @@ fun ExtraSectionsHubScreen(
 
                     if (showArchiveCard) {
                         HubActionCard(
-                            title = "الأرشيف الأكاديمي والسنوات السابقة",
-                            subtitle = "استعراض سجلات الأعوام والمواد المؤرشفة والرجوع إليها في أي وقت",
-                            badge = "أرشيف 🏛️",
+                            title = stringResource(R.string.hub_card_archive_title),
+                            subtitle = stringResource(R.string.hub_card_archive_subtitle),
+                            badge = stringResource(R.string.hub_card_archive_badge),
                             badgeColor = TextSecondary,
                             icon = Icons.Default.Archive,
                             accentColor = TextSecondary,
@@ -295,19 +373,19 @@ fun ExtraSectionsHubScreen(
             }
         }
 
-        // Section 2: المجتمع والحوكمة (Community & Governance)
+        // Section 2: Community & Governance
         if (showCommunitySection) {
             item {
-                HubCategoryHeader(title = "🗳️ المجتمع والحوكمة المدرسية", color = EmeraldGreen)
+                HubCategoryHeader(title = stringResource(R.string.hub_section_community), color = EmeraldGreen)
             }
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (showDecisionsCard) {
                         HubActionCard(
-                            title = "القرارات والتصويتات الجماعية",
-                            subtitle = "محرك الحوكمة الموحد للتصويت على الحذف، التصويب، وتعديل الجداول",
-                            badge = "حوكمة موحدة 🗳️",
+                            title = stringResource(R.string.hub_card_decisions_title),
+                            subtitle = stringResource(R.string.hub_card_decisions_subtitle),
+                            badge = stringResource(R.string.hub_card_decisions_badge),
                             badgeColor = EmeraldGreen,
                             icon = Icons.Default.HowToVote,
                             accentColor = EmeraldGreen,
@@ -329,9 +407,9 @@ fun ExtraSectionsHubScreen(
 
                     if (showGroupsCard) {
                         HubActionCard(
-                            title = "المجموعات والشعب الدراسية",
-                            subtitle = "الانضمام إلى مجموعات الصف، والمحادثة الفورية التفاعلية مع الزملاء",
-                            badge = "شعب ونوادي 👥",
+                            title = stringResource(R.string.hub_card_groups_title),
+                            subtitle = stringResource(R.string.hub_card_groups_subtitle),
+                            badge = stringResource(R.string.hub_card_groups_badge),
                             badgeColor = CyanAccent,
                             icon = Icons.Default.Groups,
                             accentColor = CyanAccent,
@@ -341,9 +419,9 @@ fun ExtraSectionsHubScreen(
 
                     if (showEventsCard) {
                         HubActionCard(
-                            title = "الفعاليات والأنشطة المدرسية",
-                            subtitle = "جدول المسابقات، الاحتفالات، العطل الرسمية والورش التفاعلية",
-                            badge = "أنشطة ومناسبات 🎪",
+                            title = stringResource(R.string.hub_card_events_title),
+                            subtitle = stringResource(R.string.hub_card_events_subtitle),
+                            badge = stringResource(R.string.hub_card_events_badge),
                             badgeColor = PurpleAccent,
                             icon = Icons.Default.Event,
                             accentColor = PurpleAccent,
@@ -353,9 +431,9 @@ fun ExtraSectionsHubScreen(
 
                     if (showGlobalSearchCard) {
                         HubActionCard(
-                            title = "محرك البحث الشامل",
-                            subtitle = "البحث الفوري الدقيق في كافة الدروس والواجبات والاختبارات والكتب",
-                            badge = "بحث فوري 🔍",
+                            title = stringResource(R.string.hub_card_search_title),
+                            subtitle = stringResource(R.string.hub_card_search_subtitle),
+                            badge = stringResource(R.string.hub_card_search_badge),
                             badgeColor = CyanAccent,
                             icon = Icons.Default.Search,
                             accentColor = CyanAccent,
@@ -366,19 +444,19 @@ fun ExtraSectionsHubScreen(
             }
         }
 
-        // Section 3: مركز الرتبة الحالية (Current Role Center Only)
+        // Section 3: Current Role Center Only
         if (showAvailableRoleCenterSection) {
             item {
-                HubCategoryHeader(title = "🛡️ مركز الرتبة المعتمدة", color = WarmAmber)
+                HubCategoryHeader(title = stringResource(R.string.hub_section_role_active), color = WarmAmber)
             }
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (showTeacherRoleCard) {
                         HubActionCard(
-                            title = "مركز التعليم للأستاذ المعتمد",
-                            subtitle = "إدارة وتثبيت الواجبات الرسمية، الاختبارات الدورية، وتوثيق الإجابات النموذجية",
-                            badge = "أستاذ معتمد 🎓",
+                            title = stringResource(R.string.hub_card_teacher_title),
+                            subtitle = stringResource(R.string.hub_card_teacher_subtitle),
+                            badge = stringResource(R.string.hub_card_teacher_badge),
                             badgeColor = PurpleAccent,
                             icon = Icons.Default.School,
                             accentColor = PurpleAccent,
@@ -388,9 +466,9 @@ fun ExtraSectionsHubScreen(
 
                     if (showModeratorRoleCard) {
                         HubActionCard(
-                            title = "مركز إشراف الشعبة والتدقيق",
-                            subtitle = "مراجعة تقارير المحادثة، اعتماد التصحيحات، وتدقيق مقترحات الطلاب",
-                            badge = "مشرف الشعبة 🛡️",
+                            title = stringResource(R.string.hub_card_moderator_title),
+                            subtitle = stringResource(R.string.hub_card_moderator_subtitle),
+                            badge = stringResource(R.string.hub_card_moderator_badge),
                             badgeColor = WarmAmber,
                             icon = Icons.Default.Shield,
                             accentColor = WarmAmber,
@@ -400,9 +478,9 @@ fun ExtraSectionsHubScreen(
 
                     if (showAdminRoleCard) {
                         HubActionCard(
-                            title = "لوحة مدير المدرسة والنظام",
-                            subtitle = "إدارة كاملة للشعب، كادر المعلمين، سجلات التدقيق، القرارات الإدارية والتنبيهات",
-                            badge = "إدارة المدرسة 👑",
+                            title = stringResource(R.string.hub_card_admin_title),
+                            subtitle = stringResource(R.string.hub_card_admin_subtitle),
+                            badge = stringResource(R.string.hub_card_admin_badge),
                             badgeColor = RubyRed,
                             icon = Icons.Default.AdminPanelSettings,
                             accentColor = RubyRed,
@@ -415,7 +493,7 @@ fun ExtraSectionsHubScreen(
 
         if (showLockedRoleCenterCard) {
             item {
-                HubCategoryHeader(title = "🛡️ مراكز الإدارة والرتب", color = WarmAmber)
+                HubCategoryHeader(title = stringResource(R.string.hub_section_role_locked), color = WarmAmber)
             }
             item {
                 LockedRoleCenterCard(
@@ -424,19 +502,19 @@ fun ExtraSectionsHubScreen(
             }
         }
 
-        // Section 4: الحساب والتحديثات (Account & System Updates)
+        // Section 4: Account & System Updates
         if (showSettingsSection) {
             item {
-                HubCategoryHeader(title = "⚙️ الحساب وإدارة النظام", color = TextSecondary)
+                HubCategoryHeader(title = stringResource(R.string.hub_section_settings), color = TextSecondary)
             }
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (showProfileCard) {
                         HubActionCard(
-                            title = "الملف الشخصي والمساهمات",
-                            subtitle = "بيانات الحساب، الأوسمة المحصلة، وسجل المشاركات الفعالة وطلب الترقية",
-                            badge = "حسابي 👤",
+                            title = stringResource(R.string.hub_card_profile_title),
+                            subtitle = stringResource(R.string.hub_card_profile_subtitle),
+                            badge = stringResource(R.string.hub_card_profile_badge),
                             badgeColor = CyanAccent,
                             icon = Icons.Default.Person,
                             accentColor = CyanAccent,
@@ -446,9 +524,9 @@ fun ExtraSectionsHubScreen(
 
                     if (showVersionCard) {
                         HubActionCard(
-                            title = "فحص التحديثات والإصدار",
-                            subtitle = "التحقق من توافق النسخة، سجل التحديثات، والميزات الجديدة في المنظومة",
-                            badge = "الإصدار ${com.magd.tanweer.BuildConfig.VERSION_NAME} 🚀",
+                            title = stringResource(R.string.hub_card_version_title),
+                            subtitle = stringResource(R.string.hub_card_version_subtitle),
+                            badge = stringResource(R.string.hub_card_version_badge, com.magd.tanweer.BuildConfig.VERSION_NAME),
                             badgeColor = EmeraldGreen,
                             icon = Icons.Default.SystemUpdate,
                             accentColor = EmeraldGreen,
@@ -458,9 +536,9 @@ fun ExtraSectionsHubScreen(
 
                     if (showSettingsCard) {
                         HubActionCard(
-                            title = "إعدادات التطبيق وتخصيص المظهر",
-                            subtitle = "تخصيص حجم الخط المفضل، السمة الليلية، والمزامنة السحابية الذكية",
-                            badge = "تخصيص ⚙️",
+                            title = stringResource(R.string.hub_card_settings_title),
+                            subtitle = stringResource(R.string.hub_card_settings_subtitle),
+                            badge = stringResource(R.string.hub_card_settings_badge),
                             badgeColor = TextSecondary,
                             icon = Icons.Default.Settings,
                             accentColor = TextSecondary,

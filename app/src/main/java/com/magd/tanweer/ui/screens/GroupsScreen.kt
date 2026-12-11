@@ -24,14 +24,18 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
@@ -58,9 +62,9 @@ import com.magd.tanweer.ui.components.*
 import com.magd.tanweer.ui.theme.*
 import kotlinx.coroutines.launch
 
-enum class GroupsTab(val label: String) {
-    MY_GROUPS("مجموعاتي والشعبة"),
-    DISCOVER("اكتشف المجموعات 🔍")
+enum class GroupsTab(@StringRes val labelRes: Int) {
+    MY_GROUPS(R.string.groups_tab_my),
+    DISCOVER(R.string.groups_tab_discover)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -271,7 +275,7 @@ fun GroupsScreen(
         if (!targetGId.isNullOrBlank()) {
             val targetGroup = myGroups.find { it.id == targetGId }
                 ?: discoverGroups.find { it.id == targetGId }
-                ?: GroupItem(id = targetGId, name = "نقاش المجموعة", type = "CLASS")
+                ?: GroupItem(id = targetGId, name = context.getString(R.string.groups_chat_default_name), type = "CLASS")
             activeChatGroup = targetGroup
         }
     }
@@ -494,42 +498,52 @@ fun GroupsScreen(
                     .imePadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                GlassCard(
+                ColorfulGlassCard(
+                    accentColor = ElectricBlue,
+                    secondaryColor = CyanAccent,
                     modifier = Modifier.fillMaxWidth(),
-                    backgroundColor = MidnightSurface,
-                    borderColor = CyanGlow
+                    contentPadding = 12.dp
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             IconButton(onClick = {
                                 activeChatGroup = null
                                 viewModel.disconnectGroupChat()
                             }) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "عودة",
+                                    contentDescription = stringResource(R.string.groups_back_cd),
                                     tint = CyanAccent
                                 )
                             }
                             Text(text = activeChatGroup?.icon ?: "💬", fontSize = tanweerTextSize(22f))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = activeChatGroup?.name ?: "نقاش المجموعة",
+                                    text = activeChatGroup?.name ?: stringResource(R.string.groups_chat_default_name),
                                     fontSize = tanweerTextSize(15f),
                                     fontWeight = FontWeight.Bold,
-                                    color = TextPrimary
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "نقاشات مباشرة ولن تضيع الدروس والواجبات",
-                                    fontSize = tanweerTextSize(11f),
-                                    color = TextSecondary
+                                    text = stringResource(R.string.groups_chat_subtitle),
+                                    fontSize = tanweerTextSize(10f),
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                             }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
                                 onClick = {
                                     activeChatGroup?.id?.let { groupId ->
@@ -550,10 +564,10 @@ fun GroupsScreen(
                                 )
                             }
                             IconButton(onClick = { showGroupPollsDialog = true }, modifier = Modifier.testTag("group_chat_polls_open")) {
-                                Text("\uD83D\uDCCA", fontSize = tanweerTextSize(18f))
+                                Text("\uD83D\uDCCA", fontSize = tanweerTextSize(17f))
                             }
                             IconButton(onClick = { showGroupTopicsDialog = true }, modifier = Modifier.testTag("group_chat_topics_open")) {
-                                Text("\uD83E\uDDE9", fontSize = tanweerTextSize(18f))
+                                Text("\uD83E\uDDE9", fontSize = tanweerTextSize(17f))
                             }
                             IconButton(onClick = { showGroupInformation = true }) {
                                 Icon(
@@ -562,24 +576,23 @@ fun GroupsScreen(
                                     tint = CyanAccent
                                 )
                             }
-                        }
-
-                        when (chatStatus) {
-                            ConnectionStatus.CONNECTED -> GlassPill(
-                                text = "متصل 🟢",
-                                color = EmeraldGreen,
-                                bgColor = Color(0x2200E676)
-                            )
-                            ConnectionStatus.CONNECTING -> GlassPill(
-                                text = "اتصال... 🟡",
-                                color = WarmAmber,
-                                bgColor = AmberGlow
-                            )
-                            ConnectionStatus.DISCONNECTED -> GlassPill(
-                                text = "أوفلاين 🔴",
-                                color = RubyRed,
-                                bgColor = Color(0x22FF3366)
-                            )
+                            when (chatStatus) {
+                                ConnectionStatus.CONNECTED -> GlassPill(
+                                    text = stringResource(R.string.groups_chat_status_connected),
+                                    color = EmeraldGreen,
+                                    bgColor = EmeraldGreen.copy(alpha = 0.16f)
+                                )
+                                ConnectionStatus.CONNECTING -> GlassPill(
+                                    text = stringResource(R.string.groups_chat_status_connecting),
+                                    color = WarmAmber,
+                                    bgColor = AmberGlow
+                                )
+                                ConnectionStatus.DISCONNECTED -> GlassPill(
+                                    text = stringResource(R.string.groups_chat_status_offline),
+                                    color = RubyRed,
+                                    bgColor = RubyRed.copy(alpha = 0.16f)
+                                )
+                            }
                         }
                     }
                 }
@@ -745,44 +758,54 @@ fun GroupsScreen(
                                         else -> Alignment.CenterStart
                                     }
                                 ) {
+                                    val senderPalette = listOf(ElectricBlue, EmeraldGreen, WarmAmber, PurpleAccent, CyanAccent)
+                                    val senderAccent = senderPalette[(msg.senderName.hashCode() and 0x7fffffff) % senderPalette.size]
+                                    val bubbleShape = RoundedCornerShape(
+                                        topStart = 18.dp,
+                                        topEnd = 18.dp,
+                                        bottomStart = if (isMe) 18.dp else 5.dp,
+                                        bottomEnd = if (isMe) 5.dp else 18.dp
+                                    )
+                                    val bubbleBrush = when {
+                                        isHighlighted -> Brush.linearGradient(
+                                            listOf(WarmAmber.copy(alpha = 0.28f), WarmAmber.copy(alpha = 0.16f))
+                                        )
+                                        msg.messageType == "SYSTEM" -> Brush.linearGradient(
+                                            listOf(WarmAmber.copy(alpha = 0.12f), GlassSurface)
+                                        )
+                                        isMe -> Brush.linearGradient(
+                                            listOf(ElectricBlue.copy(alpha = 0.26f), CyanAccent.copy(alpha = 0.18f))
+                                        )
+                                        else -> Brush.linearGradient(
+                                            listOf(senderAccent.copy(alpha = 0.12f), MidnightSurface.copy(alpha = 0.94f))
+                                        )
+                                    }
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth(if (msg.messageType == "SYSTEM") 0.9f else 0.82f)
-                                        .clip(
-                                            RoundedCornerShape(
-                                                topStart = 16.dp,
-                                                topEnd = 16.dp,
-                                                bottomStart = if (isMe) 16.dp else 4.dp,
-                                                bottomEnd = if (isMe) 4.dp else 16.dp
-                                            )
-                                        )
-                                        .background(
-                                            if (isHighlighted) WarmAmber.copy(alpha = 0.25f)
-                                            else if (msg.messageType == "SYSTEM") GlassSurface
-                                            else if (isMe) CyanGlow
-                                            else MidnightSurface
-                                        )
+                                        .clip(bubbleShape)
+                                        .background(bubbleBrush)
                                         .border(
                                             if (isHighlighted) 2.dp else 1.dp,
                                             if (isHighlighted) WarmAmber
-                                            else if (msg.messageType == "SYSTEM") WarmAmber.copy(alpha = 0.3f)
-                                            else if (isMe) CyanAccent.copy(alpha = 0.4f)
-                                            else GlassBorderSubtle,
-                                            RoundedCornerShape(16.dp)
+                                            else if (msg.messageType == "SYSTEM") WarmAmber.copy(alpha = 0.35f)
+                                            else if (isMe) CyanAccent.copy(alpha = 0.50f)
+                                            else senderAccent.copy(alpha = 0.28f),
+                                            bubbleShape
                                         )
                                         .combinedClickable(
                                             enabled = msg.messageType != "SYSTEM",
                                             onClick = {},
                                             onLongClick = { isMessageMenuExpanded = true }
                                         )
-                                        .padding(10.dp)
+                                        .padding(11.dp)
                                 ) {
                                     if (!isMe && msg.messageType != "SYSTEM") {
                                         Text(
                                             text = "${msg.senderName} (${msg.senderGradeSection})",
                                             fontSize = tanweerTextSize(11f),
                                             fontWeight = FontWeight.Bold,
-                                            color = WarmAmber
+                                            color = senderAccent
                                         )
                                     }
 
@@ -889,17 +912,18 @@ fun GroupsScreen(
                                             Spacer(modifier = Modifier.width(6.dp))
                                             when (msg.status) {
                                                 "SENDING" -> {
-                                                    Text("⏳ جاري الإرسال...", fontSize = tanweerTextSize(9f), color = TextMuted)
+                                                    Text(stringResource(R.string.groups_chat_sending), fontSize = tanweerTextSize(9f), color = TextMuted)
                                                 }
                                                 "FAILED" -> {
+                                                    val retryToast = stringResource(R.string.groups_chat_retrying)
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
                                                         modifier = Modifier.clickable {
                                                             viewModel.retryChatMessage(msg)
-                                                            Toast.makeText(context, "إعادة إرسال الرسالة...", Toast.LENGTH_SHORT).show()
+                                                            Toast.makeText(context, retryToast, Toast.LENGTH_SHORT).show()
                                                         }
                                                     ) {
-                                                        Text("⚠️ فشل الإرسال (اضغط للإعادة)", fontSize = tanweerTextSize(9f), color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
+                                                        Text(stringResource(R.string.groups_chat_send_failed), fontSize = tanweerTextSize(9f), color = RubyRed, fontWeight = FontWeight.Bold)
                                                     }
                                                 }
                                                 else -> {
@@ -1187,7 +1211,7 @@ fun GroupsScreen(
                                 activeChatGroupId?.let { viewModel.updateGroupChatTyping(it, value.isNotBlank()) }
                             },
                             label = "",
-                            placeholder = "اكتب رسالة نقاش للمجموعة...",
+                            placeholder = stringResource(R.string.groups_chat_input_placeholder),
                             modifier = Modifier.weight(1f),
                             singleLine = false,
                             minLines = 1,
@@ -1230,7 +1254,7 @@ fun GroupsScreen(
                                 loadedChatDraftScopeKey == chatDraftScopeKey(currentUser?.id, activeChatGroupId) &&
                                 chatInputText.isNotBlank(),
                             modifier = Modifier
-                                .size(46.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .background(if (chatInputText.isNotBlank() && !isSendingChat) CyanAccent else CyanAccent.copy(alpha = 0.5f))
                         ) {
@@ -1241,13 +1265,13 @@ fun GroupsScreen(
                                     strokeWidth = 2.dp
                                 )
                             } else {
-                                Icon(Icons.Default.Send, contentDescription = "إرسال", tint = TextOnAccent)
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.groups_chat_send), tint = TextOnAccent)
                             }
                         }
                     }
                 } else {
                     Text(
-                        text = "🔒 هذه المجموعة للقراءة فقط للطلاب. الإرسال متاح للأساتذة وإدارة المدرسة.",
+                        text = stringResource(R.string.groups_chat_readonly_notice),
                         color = WarmAmber,
                         fontSize = tanweerTextSize(11f),
                         modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
@@ -1808,51 +1832,83 @@ fun GroupsScreen(
             contentPadding = PaddingValues(top = 16.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header
+            // Hero Banner with Canvas Community Wave
             item {
-                Text(
-                    text = "👥 المجموعات والشعب الدراسية",
-                    fontSize = tanweerTextSize(22f),
-                    fontWeight = FontWeight.Black,
-                    color = CyanAccent
-                )
-                Text(
-                    text = "شعبتك الرسمية المعتمدة والمجموعات الدراسية المشتركة",
-                    fontSize = tanweerTextSize(12f),
-                    color = TextSecondary
-                )
-            }
-
-            // Separate private one-to-one inbox (not a group chat).
-            item {
-                Card(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { showPrivateChats = true },
-                    colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MidnightSurface),
-                    border = BorderStroke(1.dp, GlassBorderSubtle),
-                    shape = RoundedCornerShape(18.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .border(1.dp, CyanAccent.copy(alpha = 0.42f), RoundedCornerShape(22.dp))
+                ) {
+                    CanvasCommunityWaveBackdrop(
+                        primaryColor = ElectricBlue,
+                        secondaryColor = EmeraldGreen,
+                        accentColor = WarmAmber,
+                        modifier = Modifier.matchParentSize()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CanvasHexMedallion(color = CyanAccent, modifier = Modifier.size(46.dp)) {
+                            Icon(Icons.Default.Groups, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(22.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = stringResource(R.string.groups_header_title),
+                                fontSize = tanweerTextSize(20f),
+                                fontWeight = FontWeight.Black,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = stringResource(R.string.groups_header_subtitle),
+                                fontSize = tanweerTextSize(12f),
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Separate private one-to-one inbox (fixed icons replacing mojibake).
+            item {
+                ColorfulGlassCard(
+                    accentColor = PurpleAccent,
+                    secondaryColor = WarmAmber,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("groups_private_chats_card"),
+                    onClick = { showPrivateChats = true },
+                    contentPadding = 14.dp
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("??", fontSize = 22.sp)
+                        CanvasHexMedallion(color = PurpleAccent, modifier = Modifier.size(42.dp)) {
+                            Icon(Icons.Default.MarkChatUnread, contentDescription = null, tint = PurpleAccent, modifier = Modifier.size(20.dp))
+                        }
                         Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 stringResource(R.string.private_chat_title),
-                                color = CyanAccent,
+                                color = TextPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = tanweerTextSize(14f)
                             )
                             Text(
                                 stringResource(R.string.private_chat_subtitle),
                                 color = TextSecondary,
-                                fontSize = tanweerTextSize(10f)
+                                fontSize = tanweerTextSize(11f)
                             )
                         }
-                        Text("?", color = CyanAccent, fontSize = 24.sp)
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = stringResource(R.string.private_chat_title),
+                            tint = WarmAmber
+                        )
                     }
                 }
             }
@@ -1862,28 +1918,30 @@ fun GroupsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(MidnightSurface)
-                        .border(1.dp, GlassBorderSubtle, RoundedCornerShape(14.dp))
+                        .border(1.dp, GlassBorderSubtle, RoundedCornerShape(16.dp))
                         .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     GroupsTab.values().forEach { tab ->
                         val isSelected = activeTab == tab
+                        val tabColor = if (tab == GroupsTab.MY_GROUPS) ElectricBlue else EmeraldGreen
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) CyanAccent else Color.Transparent)
+                                .defaultMinSize(minHeight = 42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isSelected) tabColor else Color.Transparent)
                                 .clickable { activeTab = tab }
                                 .padding(vertical = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = tab.label,
+                                text = stringResource(tab.labelRes),
                                 fontSize = tanweerTextSize(12f),
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) TextOnAccent else TextSecondary
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) Color.White else TextSecondary
                             )
                         }
                     }
@@ -1903,58 +1961,60 @@ fun GroupsScreen(
                     trailingIcon = {
                         if (groupSearchQuery.isNotEmpty()) {
                             IconButton(onClick = { groupSearchQuery = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "مسح البحث", tint = TextSecondary)
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.groups_search_clear), tint = TextSecondary)
                             }
                         }
                     },
                     placeholder = {
                         Text(
-                            if (activeTab == GroupsTab.MY_GROUPS) "ابحث في مجموعاتك وأنديتك…" else "ابحث عن مجموعة أو نادٍ…",
+                            stringResource(
+                                if (activeTab == GroupsTab.MY_GROUPS) R.string.groups_search_my_placeholder
+                                else R.string.groups_search_discover_placeholder
+                            ),
                             fontSize = tanweerTextSize(11f),
                             color = TextMuted
                         )
                     },
                     colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MidnightSurface,
+                        unfocusedContainerColor = GlassSurfaceLight,
                         focusedBorderColor = CyanAccent,
                         unfocusedBorderColor = GlassBorderSubtle,
                         focusedTextColor = TextPrimary,
                         unfocusedTextColor = TextPrimary,
                         cursorColor = CyanAccent
                     ),
-                    shape = RoundedCornerShape(13.dp)
+                    shape = RoundedCornerShape(15.dp)
                 )
             }
 
             if (activeTab == GroupsTab.MY_GROUPS) {
-                // Tab 1: MY GROUPS
                 val officialClassGroup = visibleMyGroups.find {
                     it.type == "CLASS" || it.id.startsWith("class_") || it.role == "OFFICIAL"
                 }
                 val sharedGroups = visibleMyGroups.filter { it.id != officialClassGroup?.id }
 
-                // 1. Official Section Group (الشعبة الرسمية الأساسية) - Distinguished Hero Card
                 if (officialClassGroup != null) {
                     item {
-
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(bottom = 6.dp)
+                                modifier = Modifier.padding(bottom = 8.dp)
                             ) {
                                 Text("👑", fontSize = tanweerTextSize(16f))
                                 Text(
-                                    text = "الشعبة الرسمية الأساسية المعتمدة",
+                                    text = stringResource(R.string.groups_official_badge_title),
                                     fontSize = tanweerTextSize(13f),
                                     fontWeight = FontWeight.Black,
                                     color = WarmAmber
                                 )
                             }
 
-                            GlassCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                borderColor = WarmAmber.copy(alpha = 0.8f),
-                                backgroundColor = WarmAmber.copy(alpha = 0.06f)
+                            ColorfulGlassCard(
+                                accentColor = WarmAmber,
+                                secondaryColor = EmeraldGreen,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
                                     Row(
@@ -1962,15 +2022,9 @@ fun GroupsScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(46.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(WarmAmber.copy(alpha = 0.2f)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(text = officialClassGroup.icon ?: "🏫", fontSize = tanweerTextSize(24f))
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            CanvasHexMedallion(color = WarmAmber, modifier = Modifier.size(46.dp)) {
+                                                Text(text = officialClassGroup.icon ?: "🏫", fontSize = tanweerTextSize(22f))
                                             }
                                             Spacer(modifier = Modifier.width(12.dp))
                                             Column {
@@ -1981,21 +2035,21 @@ fun GroupsScreen(
                                                     color = TextPrimary
                                                 )
                                                 Text(
-                                                    text = "${officialClassGroup.memberCount} طالب وطالبة • الصف والشعبة الرسمية",
+                                                    text = stringResource(R.string.groups_official_members_line, officialClassGroup.memberCount),
                                                     fontSize = tanweerTextSize(12f),
                                                     color = WarmAmber
                                                 )
                                             }
                                         }
                                         GlassPill(
-                                            text = "شعبة نشطة ✓",
+                                            text = stringResource(R.string.groups_official_active_pill),
                                             color = EmeraldGreen,
-                                            bgColor = EmeraldGreen.copy(alpha = 0.14f)
+                                            bgColor = EmeraldGreen.copy(alpha = 0.16f)
                                         )
                                     }
 
                                     Text(
-                                        text = officialClassGroup.description ?: "الشعبة الرسمية المرتبطة بمدرستك والتي يُنشر فيها الجدول والواجبات والاختبارات المعتمدة.",
+                                        text = officialClassGroup.description ?: stringResource(R.string.groups_official_default_desc),
                                         fontSize = tanweerTextSize(12f),
                                         color = TextSecondary,
                                         modifier = Modifier.padding(top = 8.dp)
@@ -2008,14 +2062,14 @@ fun GroupsScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         GlassButton(
-                                            text = "نقاش الشعبة 💬",
+                                            text = stringResource(R.string.groups_open_section_chat),
                                             icon = Icons.Default.Chat,
                                             onClick = { activeChatGroup = officialClassGroup },
                                             modifier = Modifier.weight(1f)
                                         )
                                         if (canManageGroupMembers(officialClassGroup)) {
                                             GlassOutlinedButton(
-                                                text = "إدارة الأعضاء 👥",
+                                                text = stringResource(R.string.groups_manage_members),
                                                 onClick = {
                                                     managingGroup = officialClassGroup
                                                     viewModel.loadGroupMembers(officialClassGroup.id)
@@ -2030,10 +2084,9 @@ fun GroupsScreen(
                     }
                 }
 
-                // 2. Shared & Optional Groups
                 item {
                     Text(
-                        text = "المجموعات المشتركة والأندية (${sharedGroups.size}):",
+                        text = stringResource(R.string.groups_shared_heading, sharedGroups.size),
                         fontSize = tanweerTextSize(14f),
                         fontWeight = FontWeight.Bold,
                         color = TextSecondary,
@@ -2043,22 +2096,33 @@ fun GroupsScreen(
 
                 if (sharedGroups.isEmpty() && !hasAuthoritativeSnapshot(groupsSyncState)) {
                     item {
-                        PendingSyncEmptyState(dataLabel = "المجموعات المشتركة", syncState = groupsSyncState)
+                        PendingSyncEmptyState(dataLabel = stringResource(R.string.groups_shared_label), syncState = groupsSyncState)
                     }
                 } else if (sharedGroups.isEmpty()) {
                     item {
                         EmptyStateGlass(
-                            title = if (groupSearchQuery.isBlank()) "لا توجد مجموعات مشتركة بعد" else "لا توجد مجموعات تطابق البحث",
-                            subtitle = if (groupSearchQuery.isBlank()) "يمكنك استكشاف المجموعات العامة والأندية المدرسية من تبويب 'اكتشف المجموعات'." else "جرّب كلمة أخرى أو امسح البحث لعرض جميع مجموعاتك.",
+                            title = stringResource(
+                                if (groupSearchQuery.isBlank()) R.string.groups_empty_shared_title
+                                else R.string.groups_empty_search_title
+                            ),
+                            subtitle = stringResource(
+                                if (groupSearchQuery.isBlank()) R.string.groups_empty_shared_subtitle
+                                else R.string.groups_empty_search_subtitle
+                            ),
                             icon = "👥"
                         )
                     }
                 } else {
                     items(sharedGroups, key = { it.id }) { group ->
-                        GlassCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            borderColor = if (group.visibility == "PRIVATE") WarmAmber.copy(alpha = 0.45f) else GlassBorderSubtle,
-                            backgroundColor = GlassSurface
+                        val cardAccent = when {
+                            group.chatPolicy == "STAFF_ONLY" -> PurpleAccent
+                            group.visibility == "PRIVATE" -> WarmAmber
+                            else -> EmeraldGreen
+                        }
+                        ColorfulGlassCard(
+                            accentColor = cardAccent,
+                            secondaryColor = ElectricBlue,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
@@ -2066,14 +2130,8 @@ fun GroupsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(CyanGlow),
-                                            contentAlignment = Alignment.Center
-                                        ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        CanvasHexMedallion(color = cardAccent, modifier = Modifier.size(42.dp)) {
                                             Text(text = group.icon ?: "👥", fontSize = tanweerTextSize(18f))
                                         }
                                         Spacer(modifier = Modifier.width(10.dp))
@@ -2085,21 +2143,28 @@ fun GroupsScreen(
                                                 color = TextPrimary
                                             )
                                             Text(
-                                                text = "${group.memberCount} عضو • ${if (group.visibility == "PRIVATE") "خاصة بموافقة" else "عامة"}",
+                                                text = stringResource(
+                                                    if (group.visibility == "PRIVATE") R.string.groups_member_line_private
+                                                    else R.string.groups_member_line_public,
+                                                    group.memberCount
+                                                ),
                                                 fontSize = tanweerTextSize(11f),
                                                 color = TextSecondary
                                             )
                                             Text(
-                                                text = if (group.chatPolicy == "STAFF_ONLY") "🔒 الرسائل للهيئة التعليمية والإدارة فقط" else "💬 النقاش متاح للأعضاء",
+                                                text = stringResource(
+                                                    if (group.chatPolicy == "STAFF_ONLY") R.string.groups_policy_staff_only
+                                                    else R.string.groups_policy_members
+                                                ),
                                                 fontSize = tanweerTextSize(10f),
                                                 color = TextMuted
                                             )
                                         }
                                     }
                                     GlassPill(
-                                        text = "عضوية نشطة ✓",
+                                        text = stringResource(R.string.groups_active_member_pill),
                                         color = EmeraldGreen,
-                                        bgColor = EmeraldGreen.copy(alpha = 0.14f)
+                                        bgColor = EmeraldGreen.copy(alpha = 0.16f)
                                     )
                                 }
 
@@ -2119,14 +2184,15 @@ fun GroupsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     GlassButton(
-                                        text = "فتح النقاش 💬",
+                                        text = stringResource(R.string.groups_open_chat),
                                         icon = Icons.Default.Chat,
+                                        color = cardAccent,
                                         onClick = { activeChatGroup = group },
                                         modifier = Modifier.weight(1f)
                                     )
                                     if (canManageGroupMembers(group)) {
                                         GlassOutlinedButton(
-                                            text = "إدارة الأعضاء",
+                                            text = stringResource(R.string.groups_manage_members),
                                             onClick = {
                                                 managingGroup = group
                                                 viewModel.loadGroupMembers(group.id)
@@ -2152,7 +2218,7 @@ fun GroupsScreen(
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                     ) {
                                         Text(
-                                            text = "مغادرة المجموعة",
+                                            text = stringResource(R.string.groups_leave),
                                             fontSize = tanweerTextSize(10f),
                                             color = RubyRed
                                         )
@@ -2163,12 +2229,12 @@ fun GroupsScreen(
                     }
                 }
             } else {
-                // Tab 2: DISCOVER PUBLIC GROUPS
                 if (canManageMembers) {
                     item {
                         GlassButton(
-                            text = "+ إنشاء مجموعة عامة أو خاصة 👥",
+                            text = stringResource(R.string.groups_create_cta),
                             icon = Icons.Default.Add,
+                            color = EmeraldGreen,
                             onClick = { showCreateGroupDialog = true },
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -2177,23 +2243,34 @@ fun GroupsScreen(
 
                 if (visibleDiscoverGroups.isEmpty() && !hasAuthoritativeSnapshot(groupsSyncState)) {
                     item {
-                        PendingSyncEmptyState(dataLabel = "المجموعات المتاحة للاكتشاف", syncState = groupsSyncState)
+                        PendingSyncEmptyState(dataLabel = stringResource(R.string.groups_discover_label), syncState = groupsSyncState)
                     }
                 } else if (visibleDiscoverGroups.isEmpty()) {
                     item {
                         EmptyStateGlass(
-                            title = if (groupSearchQuery.isBlank()) "لا توجد مجموعات جديدة" else "لا توجد نتائج مطابقة",
-                            subtitle = if (groupSearchQuery.isBlank()) "أنت منضم بالفعل إلى كل المجموعات المتاحة لك حالياً." else "غيّر عبارة البحث أو امسحها لاستعراض المجموعات المتاحة.",
+                            title = stringResource(
+                                if (groupSearchQuery.isBlank()) R.string.groups_empty_discover_title
+                                else R.string.groups_empty_discover_search_title
+                            ),
+                            subtitle = stringResource(
+                                if (groupSearchQuery.isBlank()) R.string.groups_empty_discover_subtitle
+                                else R.string.groups_empty_discover_search_subtitle
+                            ),
                             icon = "🔍"
                         )
                     }
                 } else {
                     items(visibleDiscoverGroups, key = { it.id }) { group ->
                         val hasPendingRequest = group.membershipStatus == "PENDING"
-                        GlassCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            backgroundColor = MidnightSurface,
-                            borderColor = GlassBorderSubtle
+                        val discoverAccent = when {
+                            hasPendingRequest -> WarmAmber
+                            group.visibility == "PRIVATE" -> PurpleAccent
+                            else -> ElectricBlue
+                        }
+                        ColorfulGlassCard(
+                            accentColor = discoverAccent,
+                            secondaryColor = CyanAccent,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
@@ -2201,14 +2278,8 @@ fun GroupsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(42.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(CyanGlow),
-                                            contentAlignment = Alignment.Center
-                                        ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        CanvasHexMedallion(color = discoverAccent, modifier = Modifier.size(44.dp)) {
                                             Text(text = group.icon ?: "🌐", fontSize = tanweerTextSize(20f))
                                         }
                                         Spacer(modifier = Modifier.width(12.dp))
@@ -2220,16 +2291,23 @@ fun GroupsScreen(
                                                 color = TextPrimary
                                             )
                                             val groupTypeLabel = when (group.visibility) {
-                                                "PRIVATE" -> "مجموعة خاصة • لا تنضم إلا بعد مراجعة طلبك"
-                                                else -> if (group.chatPolicy == "STAFF_ONLY") "مجموعة الهيئة التعليمية • قراءة للطلاب" else "مجموعة عامة • دخول مباشر"
+                                                "PRIVATE" -> stringResource(R.string.groups_discover_private_desc)
+                                                else -> if (group.chatPolicy == "STAFF_ONLY") {
+                                                    stringResource(R.string.groups_discover_staff_desc)
+                                                } else {
+                                                    stringResource(R.string.groups_discover_public_desc)
+                                                }
                                             }
                                             Text(
-                                                text = "${group.memberCount} عضو • $groupTypeLabel",
+                                                text = stringResource(R.string.groups_discover_members_format, group.memberCount, groupTypeLabel),
                                                 fontSize = tanweerTextSize(12f),
-                                                color = CyanAccent
+                                                color = discoverAccent
                                             )
                                             Text(
-                                                text = if (group.chatPolicy == "STAFF_ONLY") "🔒 الرسائل للمعلمين والإدارة فقط" else "💬 النقاش متاح للأعضاء",
+                                                text = stringResource(
+                                                    if (group.chatPolicy == "STAFF_ONLY") R.string.groups_policy_staff_only
+                                                    else R.string.groups_policy_members
+                                                ),
                                                 fontSize = tanweerTextSize(10f),
                                                 color = TextSecondary
                                             )
@@ -2238,12 +2316,12 @@ fun GroupsScreen(
 
                                     GlassPill(
                                         text = when {
-                                            hasPendingRequest -> "بانتظار الموافقة ⏳"
-                                            group.visibility == "PRIVATE" -> "خاصة 🔐"
-                                            else -> "عامة 🌐"
+                                            hasPendingRequest -> stringResource(R.string.groups_pill_pending)
+                                            group.visibility == "PRIVATE" -> stringResource(R.string.groups_pill_private)
+                                            else -> stringResource(R.string.groups_pill_public)
                                         },
                                         color = if (hasPendingRequest || group.visibility == "PRIVATE") WarmAmber else EmeraldGreen,
-                                        bgColor = if (hasPendingRequest || group.visibility == "PRIVATE") AmberGlow else EmeraldGreen.copy(alpha = 0.15f)
+                                        bgColor = if (hasPendingRequest || group.visibility == "PRIVATE") AmberGlow else EmeraldGreen.copy(alpha = 0.16f)
                                     )
                                 }
 
@@ -2266,12 +2344,13 @@ fun GroupsScreen(
                                 ) {
                                     GlassButton(
                                         text = when {
-                                            hasPendingRequest -> "طلبك قيد المراجعة"
-                                            rejectedRequest -> "إعادة طلب الانضمام"
-                                            requiresApproval -> "طلب الانضمام إلى المجموعة 🔐"
-                                            else -> "انضمام مباشر ➕"
+                                            hasPendingRequest -> stringResource(R.string.groups_join_pending)
+                                            rejectedRequest -> stringResource(R.string.groups_join_retry)
+                                            requiresApproval -> stringResource(R.string.groups_join_request)
+                                            else -> stringResource(R.string.groups_join_direct)
                                         },
                                         icon = Icons.Default.GroupAdd,
+                                        color = discoverAccent,
                                         enabled = !hasPendingRequest,
                                         onClick = {
                                             if (requiresApproval) {
@@ -2283,10 +2362,18 @@ fun GroupsScreen(
                                                     onResult = { isSuccess, status, message ->
                                                         if (isSuccess) {
                                                             if (status == "ACTIVE") {
-                                                                Toast.makeText(context, "تم الانضمام إلى ${group.name} بنجاح! 🎉", Toast.LENGTH_SHORT).show()
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    context.getString(R.string.groups_joined_toast, group.name),
+                                                                    Toast.LENGTH_SHORT
+                                                                ).show()
                                                                 activeTab = GroupsTab.MY_GROUPS
                                                             } else {
-                                                                Toast.makeText(context, "تم إرسال طلب الانضمام إلى ${group.name}، بانتظار موافقة المشرفين ⏳", Toast.LENGTH_LONG).show()
+                                                                Toast.makeText(
+                                                                    context,
+                                                                    context.getString(R.string.groups_request_sent_toast, group.name),
+                                                                    Toast.LENGTH_LONG
+                                                                ).show()
                                                             }
                                                         } else {
                                                             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
@@ -2299,7 +2386,7 @@ fun GroupsScreen(
                                     )
                                     if (canManageGroupMembers(group)) {
                                         GlassOutlinedButton(
-                                            text = "إدارة الطلبات",
+                                            text = stringResource(R.string.groups_manage_requests),
                                             onClick = {
                                                 managingGroup = group
                                                 viewModel.loadGroupMembers(group.id)
@@ -2320,12 +2407,17 @@ fun GroupsScreen(
             AlertDialog(
                 onDismissRequest = { if (!isSubmittingJoin) joinRequestGroup = null },
                 title = {
-                    Text("طلب الانضمام إلى ${targetGroup.name}", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(16f))
+                    Text(
+                        stringResource(R.string.groups_join_dialog_title, targetGroup.name),
+                        color = CyanAccent,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = tanweerTextSize(16f)
+                    )
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "هذه مجموعة خاصة أو شعبة تتطلب موافقة. اكتب سبب الانضمام ليتمكن مشرفو وأساتذة المجموعة من مراجعة طلبك:",
+                            stringResource(R.string.groups_join_dialog_subtitle),
                             fontSize = tanweerTextSize(12f),
                             color = TextSecondary
                         )
@@ -2334,7 +2426,7 @@ fun GroupsScreen(
                             onValueChange = { value ->
                                 if (value.length <= 500) joinReasonText = value
                             },
-                            label = { Text("سبب طلب الانضمام *", fontSize = tanweerTextSize(11f)) },
+                            label = { Text(stringResource(R.string.groups_join_reason_label), fontSize = tanweerTextSize(11f)) },
                             supportingText = {
                                 Text(
                                     text = "${joinReasonText.length}/500",
@@ -2358,7 +2450,7 @@ fun GroupsScreen(
                     Button(
                         onClick = {
                             if (joinReasonText.isBlank()) {
-                                Toast.makeText(context, "يرجى كتابة سبب الانضمام", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.groups_join_reason_required), Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
                             isSubmittingJoin = true
@@ -2370,10 +2462,10 @@ fun GroupsScreen(
                                     if (isSuccess) {
                                         joinRequestGroup = null
                                         if (status == "ACTIVE") {
-                                            Toast.makeText(context, "تم الانضمام بنجاح! 🎉", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, context.getString(R.string.groups_join_reason_success), Toast.LENGTH_SHORT).show()
                                             activeTab = GroupsTab.MY_GROUPS
                                         } else {
-                                            Toast.makeText(context, "تم إرسال طلب الانضمام ومبرر الطلب بنجاح، بانتظار موافقة مشرف الشعبة ⏳", Toast.LENGTH_LONG).show()
+                                            Toast.makeText(context, context.getString(R.string.groups_join_reason_pending), Toast.LENGTH_LONG).show()
                                         }
                                     } else {
                                         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
@@ -2390,7 +2482,7 @@ fun GroupsScreen(
                         if (isSubmittingJoin) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), color = TextOnAccent, strokeWidth = 2.dp)
                         } else {
-                            Text("إرسال الطلب 📤", color = TextOnAccent, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.groups_join_send_cta), color = TextOnAccent, fontWeight = FontWeight.Bold)
                         }
                     }
                 },
@@ -2399,7 +2491,7 @@ fun GroupsScreen(
                         onClick = { joinRequestGroup = null },
                         enabled = !isSubmittingJoin
                     ) {
-                        Text("إلغاء", color = TextSecondary)
+                        Text(stringResource(R.string.groups_cancel), color = TextSecondary)
                     }
                 },
                 containerColor = MidnightSurface,
@@ -2420,11 +2512,11 @@ fun GroupsScreen(
             AlertDialog(
                 onDismissRequest = { if (!isCreating) showCreateGroupDialog = false },
                 title = {
-                    Text("إنشاء مجموعة جديدة 👥", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(16f))
+                    Text(stringResource(R.string.groups_create_title), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(16f))
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("اختر أيقونة للمجموعة:", fontSize = tanweerTextSize(12f), color = TextSecondary)
+                        Text(stringResource(R.string.groups_create_pick_icon), fontSize = tanweerTextSize(12f), color = TextSecondary)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -2447,7 +2539,7 @@ fun GroupsScreen(
                         OutlinedTextField(
                             value = newGroupName,
                             onValueChange = { newGroupName = it },
-                            label = { Text("اسم المجموعة *", fontSize = tanweerTextSize(11f)) },
+                            label = { Text(stringResource(R.string.groups_create_name_label), fontSize = tanweerTextSize(11f)) },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -2459,11 +2551,11 @@ fun GroupsScreen(
                             singleLine = true
                         )
 
-                        Text("نوع المجموعة:", fontSize = tanweerTextSize(12f), color = TextSecondary)
+                        Text(stringResource(R.string.groups_create_type_label), fontSize = tanweerTextSize(12f), color = TextSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             listOf(
-                                "PUBLIC" to "عامة • دخول مباشر",
-                                "PRIVATE" to "خاصة • طلب موافقة"
+                                "PUBLIC" to stringResource(R.string.groups_create_visibility_public),
+                                "PRIVATE" to stringResource(R.string.groups_create_visibility_private)
                             ).forEach { (value, label) ->
                                 Row(
                                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
@@ -2482,11 +2574,11 @@ fun GroupsScreen(
                             }
                         }
 
-                        Text("من يمكنه المشاركة في النقاش؟", fontSize = tanweerTextSize(12f), color = TextSecondary)
+                        Text(stringResource(R.string.groups_create_policy_label), fontSize = tanweerTextSize(12f), color = TextSecondary)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(
-                                "MEMBERS" to "جميع الأعضاء يمكنهم إرسال الرسائل",
-                                "STAFF_ONLY" to "المعلمون والإدارة يرسلون، والطلاب يقرؤون فقط"
+                                "MEMBERS" to stringResource(R.string.groups_create_policy_members),
+                                "STAFF_ONLY" to stringResource(R.string.groups_create_policy_staff)
                             ).forEach { (value, label) ->
                                 Row(
                                     modifier = Modifier
@@ -2519,7 +2611,7 @@ fun GroupsScreen(
                         OutlinedTextField(
                             value = newGroupDesc,
                             onValueChange = { newGroupDesc = it },
-                            label = { Text("وصف المجموعة وأهدافها", fontSize = tanweerTextSize(11f)) },
+                            label = { Text(stringResource(R.string.groups_create_desc_label), fontSize = tanweerTextSize(11f)) },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -2536,7 +2628,7 @@ fun GroupsScreen(
                     Button(
                         onClick = {
                             if (newGroupName.isBlank()) {
-                                Toast.makeText(context, "يرجى كتابة اسم المجموعة", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.groups_create_name_required), Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
                             isCreating = true
@@ -2565,7 +2657,10 @@ fun GroupsScreen(
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), color = TextOnAccent, strokeWidth = 2.dp)
                         } else {
                             Text(
-                                if (newGroupVisibility == "PRIVATE") "إنشاء المجموعة الخاصة 🔒" else "إنشاء المجموعة العامة ✅",
+                                stringResource(
+                                    if (newGroupVisibility == "PRIVATE") R.string.groups_create_submit_private
+                                    else R.string.groups_create_submit_public
+                                ),
                                 color = TextOnAccent,
                                 fontWeight = FontWeight.Bold
                             )
@@ -2577,7 +2672,7 @@ fun GroupsScreen(
                         onClick = { showCreateGroupDialog = false },
                         enabled = !isCreating
                     ) {
-                        Text("إلغاء", color = TextSecondary)
+                        Text(stringResource(R.string.groups_cancel), color = TextSecondary)
                     }
                 },
                 containerColor = MidnightSurface,
@@ -2787,12 +2882,12 @@ fun GroupMembersManagementDialog(
                         verticalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
                         Text(errorMessage, color = RubyRed, fontSize = tanweerTextSize(12f))
-                        GlassButton(text = "إعادة المحاولة", onClick = onRetry)
+                        GlassButton(text = stringResource(R.string.group_members_retry), onClick = onRetry)
                     }
                 }
                 membersResponse == null -> {
                     Text(
-                        "لم تُحمّل قائمة الأعضاء بعد.",
+                        stringResource(R.string.group_members_not_loaded),
                         color = TextSecondary,
                         fontSize = tanweerTextSize(12f),
                         modifier = Modifier.padding(18.dp)
@@ -2804,7 +2899,7 @@ fun GroupMembersManagementDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            "لا يوجد أعضاء أو طلبات انضمام حالياً.",
+                            stringResource(R.string.group_members_empty),
                             fontSize = tanweerTextSize(12f),
                             color = TextSecondary
                         )
@@ -2842,19 +2937,19 @@ fun GroupMembersManagementDialog(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            "طلبات الانضمام المعلقة",
+                                            stringResource(R.string.group_members_pending_heading),
                                             color = WarmAmber,
                                             fontSize = tanweerTextSize(13f),
                                             fontWeight = FontWeight.Bold
                                         )
                                         GlassPill(
-                                            text = "${pendingMembers.size} طلب",
+                                            text = stringResource(R.string.group_members_pending_badge, pendingMembers.size),
                                             color = WarmAmber,
                                             bgColor = AmberGlow
                                         )
                                     }
                                     Text(
-                                        "راجع سبب كل طلب ثم وافق أو ارفض. سيصل إشعار للطالب بالنتيجة.",
+                                        stringResource(R.string.group_members_pending_hint),
                                         color = TextSecondary,
                                         fontSize = tanweerTextSize(10f)
                                     )
@@ -2886,20 +2981,24 @@ fun GroupMembersManagementDialog(
                                                 Text(it, fontSize = tanweerTextSize(10f), color = TextMuted)
                                             }
                                             Text(
-                                                "الصف ${member.gradeId} • الشعبة ${member.sectionId}",
+                                                stringResource(
+                                                    R.string.group_members_grade_section,
+                                                    member.gradeId,
+                                                    member.sectionId
+                                                ),
                                                 fontSize = tanweerTextSize(10f),
                                                 color = TextSecondary
                                             )
                                         }
                                         GlassPill(
-                                            text = "بانتظارك ⏳",
+                                            text = stringResource(R.string.group_members_waiting_pill),
                                             color = WarmAmber,
                                             bgColor = AmberGlow
                                         )
                                     }
                                     if (!member.requestReason.isNullOrBlank()) {
                                         Text(
-                                            text = "سبب الطلب: ${member.requestReason}",
+                                            text = stringResource(R.string.group_members_request_reason, member.requestReason),
                                             fontSize = tanweerTextSize(11f),
                                             color = WarmAmber,
                                             modifier = Modifier
@@ -2910,7 +3009,7 @@ fun GroupMembersManagementDialog(
                                         )
                                     } else {
                                         Text(
-                                            "لم يضف الطالب سبباً للانضمام.",
+                                            stringResource(R.string.group_members_no_reason),
                                             fontSize = tanweerTextSize(10f),
                                             color = TextMuted
                                         )
@@ -2923,7 +3022,7 @@ fun GroupMembersManagementDialog(
                                             shape = RoundedCornerShape(8.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen)
                                         ) {
-                                            Text("قبول الطلب ✓", fontSize = tanweerTextSize(11f), color = Color.White)
+                                            Text(stringResource(R.string.group_members_approve), fontSize = tanweerTextSize(11f), color = Color.White)
                                         }
                                         OutlinedButton(
                                             onClick = { onRejectJoin(member.userId) },
@@ -2932,7 +3031,7 @@ fun GroupMembersManagementDialog(
                                             shape = RoundedCornerShape(8.dp),
                                             border = BorderStroke(1.dp, RubyRed.copy(alpha = 0.7f))
                                         ) {
-                                            Text("رفض الطلب", fontSize = tanweerTextSize(11f), color = RubyRed)
+                                            Text(stringResource(R.string.group_members_reject), fontSize = tanweerTextSize(11f), color = RubyRed)
                                         }
                                     }
                                 }
@@ -2944,7 +3043,7 @@ fun GroupMembersManagementDialog(
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     HorizontalDivider(color = GlassBorderSubtle, thickness = 0.7.dp)
                                     Text(
-                                        "الأعضاء المعتمدون (${activeMembers.size})",
+                                        stringResource(R.string.group_members_active_heading, activeMembers.size),
                                         color = CyanAccent,
                                         fontSize = tanweerTextSize(13f),
                                         fontWeight = FontWeight.Bold,
@@ -2979,12 +3078,14 @@ fun GroupMembersManagementDialog(
                                                 Text(it, fontSize = tanweerTextSize(10f), color = TextMuted)
                                             }
                                         }
-                                        val roleLabel = when (member.memberRole) {
-                                            "ADMIN" -> "👑 مدير"
-                                            "TEACHER" -> "🎓 أستاذ"
-                                            "MODERATOR" -> "🛡️ مشرف"
-                                            else -> "👤 طالب"
-                                        }
+                                        val roleLabel = stringResource(
+                                            when (member.memberRole) {
+                                                "ADMIN" -> R.string.group_members_role_admin
+                                                "TEACHER" -> R.string.group_members_role_teacher
+                                                "MODERATOR" -> R.string.group_members_role_moderator
+                                                else -> R.string.group_members_role_student
+                                            }
+                                        )
                                         GlassPill(
                                             text = roleLabel,
                                             color = CyanAccent,
@@ -3009,7 +3110,7 @@ fun GroupMembersManagementDialog(
                                                     contentPadding = PaddingValues(horizontal = 3.dp),
                                                     shape = RoundedCornerShape(7.dp)
                                                 ) {
-                                                    Text("ترقية لمشرف", fontSize = tanweerTextSize(9f), color = CyanAccent)
+                                                    Text(stringResource(R.string.group_members_promote), fontSize = tanweerTextSize(9f), color = CyanAccent)
                                                 }
                                             } else if (member.memberRole == "MODERATOR") {
                                                 OutlinedButton(
@@ -3018,7 +3119,7 @@ fun GroupMembersManagementDialog(
                                                     contentPadding = PaddingValues(horizontal = 3.dp),
                                                     shape = RoundedCornerShape(7.dp)
                                                 ) {
-                                                    Text("خفض لطالب", fontSize = tanweerTextSize(9f), color = TextSecondary)
+                                                    Text(stringResource(R.string.group_members_demote), fontSize = tanweerTextSize(9f), color = TextSecondary)
                                                 }
                                             }
                                             OutlinedButton(
@@ -3030,7 +3131,7 @@ fun GroupMembersManagementDialog(
                                                 contentPadding = PaddingValues(horizontal = 3.dp),
                                                 shape = RoundedCornerShape(7.dp)
                                             ) {
-                                                Text("إزالة", fontSize = tanweerTextSize(9f), color = RubyRed)
+                                                Text(stringResource(R.string.group_members_remove), fontSize = tanweerTextSize(9f), color = RubyRed)
                                             }
                                             OutlinedButton(
                                                 onClick = { onRemove(member.userId, true) },
@@ -3041,7 +3142,7 @@ fun GroupMembersManagementDialog(
                                                 contentPadding = PaddingValues(horizontal = 3.dp),
                                                 shape = RoundedCornerShape(7.dp)
                                             ) {
-                                                Text("حظر", fontSize = tanweerTextSize(9f), color = RubyRed)
+                                                Text(stringResource(R.string.group_members_ban), fontSize = tanweerTextSize(9f), color = RubyRed)
                                             }
                                         }
                                     }
@@ -3052,7 +3153,7 @@ fun GroupMembersManagementDialog(
                         if (canManage && bannedMembers.isNotEmpty()) {
                             item(key = "banned-members-heading") {
                                 Text(
-                                    "الحسابات المحظورة (${bannedMembers.size})",
+                                    stringResource(R.string.group_members_banned_heading, bannedMembers.size),
                                     color = RubyRed,
                                     fontSize = tanweerTextSize(12f),
                                     fontWeight = FontWeight.Bold,
@@ -3074,7 +3175,7 @@ fun GroupMembersManagementDialog(
                                         Text(member.fullName, color = TextPrimary, fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold)
                                         member.phoneNumber?.let { Text(it, color = TextMuted, fontSize = tanweerTextSize(10f)) }
                                     }
-                                    GlassPill(text = "محظور 🚫", color = RubyRed, bgColor = RubyRed.copy(alpha = 0.12f))
+                                    GlassPill(text = stringResource(R.string.group_members_banned_pill), color = RubyRed, bgColor = RubyRed.copy(alpha = 0.12f))
                                 }
                             }
                         }
@@ -3084,7 +3185,7 @@ fun GroupMembersManagementDialog(
             }
         },
         confirmButton = {
-            GlassButton(text = "إغلاق", onClick = onDismiss)
+            GlassButton(text = stringResource(R.string.group_members_close), onClick = onDismiss)
         },
         containerColor = MidnightSurface,
         shape = RoundedCornerShape(18.dp)

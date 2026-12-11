@@ -1,5 +1,6 @@
 package com.magd.tanweer.util
 
+import com.magd.tanweer.R
 import java.io.IOException
 import java.net.URL
 
@@ -43,7 +44,12 @@ internal fun buildMediaRequestHeaders(
     if (!isTanweerApiOrigin(remoteUrl, apiBaseUrl)) return emptyMap()
 
     val token = authToken?.trim()?.takeIf { it.isNotEmpty() }
-        ?: throw IOException("جلسة الدخول غير جاهزة. أعد فتح التطبيق أو سجّل الدخول ثم حاول مجدداً.")
+        ?: throw IOException(
+            AppLocaleManager.str(
+                R.string.media_auth_session_not_ready,
+                "جلسة الدخول غير جاهزة. أعد فتح التطبيق أو سجّل الدخول ثم حاول مجدداً."
+            )
+        )
 
     return buildMap {
         put("Authorization", "Bearer $token")

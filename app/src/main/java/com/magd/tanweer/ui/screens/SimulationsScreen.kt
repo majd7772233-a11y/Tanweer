@@ -7,33 +7,47 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SignalWifiOff
-import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,7 +61,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,21 +74,36 @@ import com.magd.tanweer.R
 import com.magd.tanweer.data.network.NetworkHealthMonitor
 import com.magd.tanweer.data.simulations.SimulationInfo
 import com.magd.tanweer.data.simulations.SimulationRepository
-import com.magd.tanweer.ui.components.GlassCard
+import com.magd.tanweer.ui.components.CanvasHexMedallion
+import com.magd.tanweer.ui.components.CanvasScienceAtomGraphic
+import com.magd.tanweer.ui.components.ColorfulGlassCard
+import com.magd.tanweer.ui.components.EmptyStateGlass
+import com.magd.tanweer.ui.components.GlassPill
+import com.magd.tanweer.ui.components.GlassProgressBar
 import com.magd.tanweer.ui.theme.CyanAccent
 import com.magd.tanweer.ui.theme.ElectricBlue
+import com.magd.tanweer.ui.theme.EmeraldGreen
+import com.magd.tanweer.ui.theme.GlassBorderSubtle
+import com.magd.tanweer.ui.theme.GlassSurface
+import com.magd.tanweer.ui.theme.GlassSurfaceLight
 import com.magd.tanweer.ui.theme.MidnightBackground
 import com.magd.tanweer.ui.theme.MidnightSurface
 import com.magd.tanweer.ui.theme.PurpleAccent
+import com.magd.tanweer.ui.theme.RubyRed
 import com.magd.tanweer.ui.theme.TextMuted
+import com.magd.tanweer.ui.theme.TextOnAccent
 import com.magd.tanweer.ui.theme.TextPrimary
 import com.magd.tanweer.ui.theme.TextSecondary
+import com.magd.tanweer.ui.theme.WarmAmber
+import com.magd.tanweer.ui.theme.tanweerTextSize
+import com.magd.tanweer.util.AppLocaleManager
 import java.util.Locale
 import kotlinx.coroutines.launch
 
 @Composable
 fun SimulationsScreen() {
     val context = LocalContext.current
+    val isArabic = AppLocaleManager.isArabic(AppLocaleManager.getLanguage(context))
     val repository = remember(context) { SimulationRepository(context) }
     val scope = rememberCoroutineScope()
     var simulations by remember { mutableStateOf<List<SimulationInfo>>(emptyList()) }
@@ -113,6 +144,7 @@ fun SimulationsScreen() {
     if (openedSimulation != null) {
         SimulationViewer(
             simulation = openedSimulation!!,
+            isArabic = isArabic,
             html = openedHtml,
             remoteUrl = runCatching { repository.assetUrl(openedSimulation!!.htmlUrl) }.getOrNull(),
             onClose = {
@@ -138,54 +170,152 @@ fun SimulationsScreen() {
     }
     val savedCount = savedIds.size
     val savedBytes = simulations.filter { it.id in savedIds }.sumOf { it.htmlSizeBytes }
+    val savedRatio = if (simulations.isEmpty()) 0f else savedCount.toFloat() / simulations.size.toFloat()
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(MidnightBackground).padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 44.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MidnightBackground)
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 52.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            GlassCard(
-                modifier = Modifier.fillMaxWidth(),
-                backgroundColor = MidnightSurface,
-                borderColor = CyanAccent.copy(alpha = 0.45f)
+            ColorfulGlassCard(
+                accentColor = CyanAccent,
+                secondaryColor = ElectricBlue,
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.SimCard, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(30.dp))
-                        Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
-                            Text(stringResource(R.string.simulations_title), color = TextPrimary, fontWeight = FontWeight.Bold)
-                            Text(stringResource(R.string.simulations_catalog_count, simulations.size), color = TextSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CanvasScienceAtomGraphic(
+                            modifier = Modifier.size(64.dp),
+                            primaryColor = CyanAccent,
+                            accentColors = listOf(ElectricBlue, EmeraldGreen, WarmAmber, RubyRed)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            GlassPill(
+                                text = stringResource(R.string.simulations_hero_badge),
+                                color = WarmAmber,
+                                bgColor = WarmAmber.copy(alpha = 0.16f)
+                            )
+                            Text(
+                                text = stringResource(R.string.simulations_title),
+                                color = TextPrimary,
+                                fontSize = tanweerTextSize(19f),
+                                fontWeight = FontWeight.Black
+                            )
+                            Text(
+                                text = stringResource(R.string.simulations_catalog_count, simulations.size),
+                                color = TextSecondary,
+                                fontSize = tanweerTextSize(12f)
+                            )
                         }
-                        IconButton(onClick = { refreshCatalog(showLoading = false) }, enabled = !isRefreshing) {
-                            if (isRefreshing) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            else Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.simulations_refresh), tint = CyanAccent)
+                        IconButton(
+                            onClick = { refreshCatalog(showLoading = false) },
+                            enabled = !isRefreshing,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MidnightSurface.copy(alpha = 0.7f))
+                        ) {
+                            if (isRefreshing) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = CyanAccent)
+                            } else {
+                                Icon(
+                                    Icons.Default.Refresh,
+                                    contentDescription = stringResource(R.string.simulations_refresh),
+                                    tint = CyanAccent
+                                )
+                            }
                         }
                     }
-                    Text(
-                        text = stringResource(R.string.simulations_saved_summary, savedCount, formatBytes(savedBytes)),
-                        color = PurpleAccent,
-                        fontWeight = FontWeight.SemiBold
-                    )
+
+                    // Offline Lab Storage Gauge
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = stringResource(R.string.simulations_saved_summary, savedCount, formatBytes(savedBytes)),
+                            color = EmeraldGreen,
+                            fontSize = tanweerTextSize(12f),
+                            fontWeight = FontWeight.Bold
+                        )
+                        GlassProgressBar(
+                            progress = savedRatio,
+                            primaryColor = EmeraldGreen
+                        )
+                    }
+
+                    // Search Bar
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("simulations_search_input"),
                         singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
                         placeholder = { Text(stringResource(R.string.simulations_search), color = TextMuted) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CyanAccent) }
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CyanAccent) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MidnightSurface,
+                            unfocusedContainerColor = GlassSurfaceLight,
+                            focusedBorderColor = CyanAccent,
+                            unfocusedBorderColor = GlassBorderSubtle,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary,
+                            cursorColor = CyanAccent
+                        )
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        categories.forEach { category ->
+
+                    Text(
+                        text = stringResource(R.string.simulations_category_filter_label),
+                        color = TextMuted,
+                        fontSize = tanweerTextSize(11f),
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(categories, key = { it }) { category ->
+                            val chipAccent = categoryAccentColor(category)
+                            val selected = selectedCategory == category
                             FilterChip(
-                                selected = selectedCategory == category,
+                                selected = selected,
                                 onClick = { selectedCategory = category },
                                 label = {
-                                    Text(if (category == "all") stringResource(R.string.simulations_all_categories) else categoryLabel(category))
-                                }
+                                    Text(
+                                        text = if (category == "all") {
+                                            stringResource(R.string.simulations_all_categories)
+                                        } else {
+                                            categoryLabel(category)
+                                        },
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MidnightSurface,
+                                    labelColor = TextSecondary,
+                                    selectedContainerColor = chipAccent.copy(alpha = 0.22f),
+                                    selectedLabelColor = chipAccent
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = GlassBorderSubtle,
+                                    selectedBorderColor = chipAccent
+                                )
                             )
                         }
                     }
@@ -195,31 +325,50 @@ fun SimulationsScreen() {
 
         if (isLoading) {
             item {
-                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = CyanAccent)
                 }
             }
         } else if (loadError != null && simulations.isEmpty()) {
             item {
-                GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = PurpleAccent) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Default.SignalWifiOff, contentDescription = null, tint = PurpleAccent)
-                        Text(stringResource(R.string.simulations_load_failed), color = TextPrimary, fontWeight = FontWeight.Bold)
-                        Text(loadError.orEmpty(), color = TextSecondary)
-                        Button(onClick = { refreshCatalog(showLoading = true) }) {
-                            Text(stringResource(R.string.simulations_retry))
+                ColorfulGlassCard(
+                    accentColor = RubyRed,
+                    secondaryColor = WarmAmber,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CanvasHexMedallion(color = RubyRed) {
+                                Icon(Icons.Default.SignalWifiOff, contentDescription = null, tint = RubyRed)
+                            }
+                            Text(stringResource(R.string.simulations_load_failed), color = TextPrimary, fontWeight = FontWeight.Bold)
+                        }
+                        Text(loadError.orEmpty(), color = TextSecondary, fontSize = tanweerTextSize(12f))
+                        Button(
+                            onClick = { refreshCatalog(showLoading = true) },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = RubyRed, contentColor = Color.White)
+                        ) {
+                            Text(stringResource(R.string.simulations_retry), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         } else if (filtered.isEmpty()) {
-            item { Text(stringResource(R.string.simulations_no_results), color = TextSecondary, modifier = Modifier.padding(24.dp)) }
+            item {
+                EmptyStateGlass(
+                    title = stringResource(R.string.simulations_title),
+                    subtitle = stringResource(R.string.simulations_no_results),
+                    icon = "🧪"
+                )
+            }
         } else {
             items(filtered, key = { it.id }) { simulation ->
                 val isSaved = simulation.id in savedIds
                 val isDownloading = downloadingId == simulation.id
                 SimulationCard(
                     simulation = simulation,
+                    isArabic = isArabic,
                     repository = repository,
                     isSaved = isSaved,
                     isDownloading = isDownloading,
@@ -261,13 +410,20 @@ fun SimulationsScreen() {
             }
         }
 
-        if (actionError != null) item { Text(actionError.orEmpty(), color = PurpleAccent, modifier = Modifier.padding(8.dp)) }
+        if (actionError != null) {
+            item {
+                ColorfulGlassCard(accentColor = RubyRed, modifier = Modifier.fillMaxWidth(), contentPadding = 12.dp) {
+                    Text(actionError.orEmpty(), color = RubyRed, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun SimulationCard(
     simulation: SimulationInfo,
+    isArabic: Boolean,
     repository: SimulationRepository,
     isSaved: Boolean,
     isDownloading: Boolean,
@@ -275,52 +431,144 @@ private fun SimulationCard(
     onDownload: () -> Unit,
     onDelete: () -> Unit
 ) {
-    GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        backgroundColor = MidnightSurface,
-        borderColor = if (isSaved) CyanAccent.copy(alpha = 0.7f) else ElectricBlue.copy(alpha = 0.25f)
+    val accent = categoryAccentColor(simulation.category)
+    val primaryTitle = if (isArabic) simulation.titleAr.ifBlank { simulation.titleEn } else simulation.titleEn.ifBlank { simulation.titleAr }
+    val secondaryTitle = if (isArabic) simulation.titleEn else simulation.titleAr
+
+    ColorfulGlassCard(
+        accentColor = if (isSaved) EmeraldGreen else accent,
+        secondaryColor = accent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("simulation_card_${simulation.id}"),
+        contentPadding = 14.dp
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassPill(
+                    text = categoryLabel(simulation.category),
+                    color = accent,
+                    bgColor = accent.copy(alpha = 0.16f)
+                )
+                GlassPill(
+                    text = if (isSaved) stringResource(R.string.simulations_offline_ready_badge) else formatBytes(simulation.htmlSizeBytes),
+                    color = if (isSaved) EmeraldGreen else TextSecondary,
+                    bgColor = if (isSaved) EmeraldGreen.copy(alpha = 0.16f) else GlassSurface
+                )
+            }
+
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AsyncImage(
                     model = runCatching { repository.assetUrl(simulation.thumbnailUrl) }.getOrNull(),
-                    contentDescription = simulation.titleAr,
-                    modifier = Modifier.size(width = 104.dp, height = 72.dp).clip(RoundedCornerShape(12.dp))
+                    contentDescription = primaryTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(width = 108.dp, height = 76.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MidnightSurface)
+                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                 )
-                Column(modifier = Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(simulation.titleAr, color = TextPrimary, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(simulation.titleEn, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = categoryLabel(simulation.category) + "  •  " + formatBytes(simulation.htmlSizeBytes),
-                        color = TextMuted
+                        text = primaryTitle,
+                        color = TextPrimary,
+                        fontSize = tanweerTextSize(15f),
+                        fontWeight = FontWeight.Black,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    if (secondaryTitle.isNotBlank() && secondaryTitle != primaryTitle) {
+                        Text(
+                            text = secondaryTitle,
+                            color = TextSecondary,
+                            fontSize = tanweerTextSize(11f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Default.CloudDone else Icons.Default.Science,
+                            contentDescription = null,
+                            tint = if (isSaved) EmeraldGreen else accent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (isSaved) {
+                                stringResource(R.string.simulations_available_offline)
+                            } else {
+                                formatBytes(simulation.htmlSizeBytes)
+                            },
+                            color = if (isSaved) EmeraldGreen else TextMuted,
+                            fontSize = tanweerTextSize(11f)
+                        )
+                    }
                 }
             }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(onClick = onOpen, modifier = Modifier.weight(1f), enabled = !isDownloading) {
-                    Text(stringResource(R.string.simulations_open))
+                Button(
+                    onClick = onOpen,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp),
+                    enabled = !isDownloading,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = TextOnAccent)
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.simulations_open), fontWeight = FontWeight.Bold)
                 }
                 if (isSaved) {
-                    TextButton(onClick = onDelete) {
-                        Icon(Icons.Default.DeleteOutline, contentDescription = stringResource(R.string.simulations_remove_offline), tint = PurpleAccent)
+                    OutlinedButton(
+                        onClick = onDelete,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, RubyRed.copy(alpha = 0.6f))
+                    ) {
+                        Icon(
+                            Icons.Default.DeleteOutline,
+                            contentDescription = stringResource(R.string.simulations_remove_offline),
+                            tint = RubyRed
+                        )
                     }
                 } else {
-                    TextButton(onClick = onDownload, enabled = !isDownloading) {
-                        if (isDownloading) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.Default.CloudDownload, contentDescription = stringResource(R.string.simulations_save_offline), tint = CyanAccent)
-                        if (!isDownloading) Text(stringResource(R.string.simulations_save_offline))
+                    OutlinedButton(
+                        onClick = onDownload,
+                        enabled = !isDownloading,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.5f))
+                    ) {
+                        if (isDownloading) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = CyanAccent)
+                        } else {
+                            Icon(
+                                Icons.Default.CloudDownload,
+                                contentDescription = stringResource(R.string.simulations_save_offline),
+                                tint = CyanAccent
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.simulations_save_offline), color = CyanAccent)
+                        }
                     }
                 }
             }
+
             if (isDownloading) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = CyanAccent)
-                Text(stringResource(R.string.simulations_downloading), color = TextSecondary)
+                Text(stringResource(R.string.simulations_downloading), color = TextSecondary, fontSize = tanweerTextSize(11f))
             }
-            if (isSaved) Text(stringResource(R.string.simulations_available_offline), color = CyanAccent)
         }
     }
 }
@@ -328,23 +576,36 @@ private fun SimulationCard(
 @Composable
 private fun SimulationViewer(
     simulation: SimulationInfo,
+    isArabic: Boolean,
     html: String?,
     remoteUrl: String?,
     onClose: () -> Unit
 ) {
+    val viewerTitle = if (isArabic) simulation.titleAr.ifBlank { simulation.titleEn } else simulation.titleEn.ifBlank { simulation.titleAr }
     Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         Row(
-            modifier = Modifier.fillMaxWidth().background(MidnightSurface).padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MidnightSurface)
+                .border(BorderStroke(0.5.dp, CyanAccent.copy(alpha = 0.25f)))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onClose) { Text(stringResource(R.string.simulations_back_to_list), color = CyanAccent) }
+            TextButton(
+                onClick = onClose,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = CyanAccent)
+                Spacer(Modifier.width(4.dp))
+                Text(stringResource(R.string.simulations_back_to_list), color = CyanAccent, fontWeight = FontWeight.Bold)
+            }
             Text(
-                text = simulation.titleAr,
+                text = viewerTitle,
                 color = TextPrimary,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
             )
         }
         if (html == null && remoteUrl == null) {
@@ -400,6 +661,16 @@ private fun SimulationViewer(
 
 private fun hasInternet(context: Context): Boolean {
     return NetworkHealthMonitor.getInstance(context).isProbablyOnline()
+}
+
+private fun categoryAccentColor(category: String): Color = when (category) {
+    "physics" -> ElectricBlue
+    "chemistry" -> EmeraldGreen
+    "mathematics" -> WarmAmber
+    "biology" -> CyanAccent
+    "earth-and-space" -> PurpleAccent
+    "general-science" -> RubyRed
+    else -> CyanAccent
 }
 
 @Composable

@@ -6,7 +6,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 
 private val TanweerDarkColorScheme = darkColorScheme(
     primary = CyanAccent,
@@ -62,9 +64,11 @@ private val TanweerAmoledColorScheme = darkColorScheme(
 fun TanweerTheme(
     fontScale: Float = 1.0f,
     themeMode: String = "DARK",
+    layoutDirection: LayoutDirection? = null,
     content: @Composable () -> Unit
 ) {
     val currentDensity = LocalDensity.current
+    val resolvedLayoutDirection = layoutDirection ?: LocalLayoutDirection.current
     val customDensity = Density(
         density = currentDensity.density,
         fontScale = fontScale
@@ -73,7 +77,8 @@ fun TanweerTheme(
     val colorScheme = if (themeMode == "AMOLED") TanweerAmoledColorScheme else TanweerDarkColorScheme
 
     CompositionLocalProvider(
-        LocalDensity provides customDensity
+        LocalDensity provides customDensity,
+        LocalLayoutDirection provides resolvedLayoutDirection
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

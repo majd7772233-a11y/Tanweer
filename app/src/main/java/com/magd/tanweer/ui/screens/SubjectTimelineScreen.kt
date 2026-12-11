@@ -18,11 +18,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.SubjectItem
 import com.magd.tanweer.data.model.ContentItem
 import com.magd.tanweer.data.model.HomeworkItem
@@ -70,8 +73,10 @@ fun SubjectTimelineScreen(
         viewModel.getScheduleSubjectsForCurrentGrade()
     }
 
+    val context = LocalContext.current
+    val defaultMathSubject = stringResource(R.string.timeline_default_subject_math)
     var selectedSubject by remember {
-        mutableStateOf(gradeSubjects.firstOrNull() ?: SubjectItem("math", "الرياضيات", "📐", "#00E5FF"))
+        mutableStateOf(gradeSubjects.firstOrNull() ?: SubjectItem("math", defaultMathSubject, "📐", "#00E5FF"))
     }
 
     var sortDescending by remember { mutableStateOf(true) }
@@ -92,7 +97,7 @@ fun SubjectTimelineScreen(
     val todayStr = remember { TanweerViewModel.getTodayDateString() }
 
     // Build real chronological timeline across all historical and upcoming events of this subject
-    val realTimelineEvents = remember(selectedSubject, subjectContents, homeworks, exams, sortDescending) {
+    val realTimelineEvents = remember(selectedSubject, subjectContents, homeworks, exams, sortDescending, context) {
         val list = mutableListOf<RealTimelineItem>()
 
         subjectContents.forEach { c ->
@@ -101,9 +106,9 @@ fun SubjectTimelineScreen(
                     id = "lesson:${c.id}",
                     rawDate = c.studyDate,
                     formattedDate = TanweerViewModel.getFormattedArabicDate(c.studyDate),
-                    title = "درس: ${c.title}",
-                    description = c.description ?: "توثيق درس رسمي للشعبة",
-                    author = c.authorName.ifBlank { "طالب مساهم" },
+                    title = context.getString(R.string.timeline_lesson_prefix, c.title),
+                    description = c.description ?: context.getString(R.string.timeline_lesson_default_desc),
+                    author = c.authorName.ifBlank { context.getString(R.string.timeline_lesson_default_author) },
                     type = "LESSON",
                     content = c
                 )
@@ -115,10 +120,10 @@ fun SubjectTimelineScreen(
                 RealTimelineItem(
                     id = "homework:${h.id}",
                     rawDate = h.dueDate.ifBlank { h.studyDate },
-                    formattedDate = "تسليم: ${h.dueDate}",
-                    title = "واجب: ${h.title}",
-                    description = h.details ?: (h.pageNumbers?.let { "صفحات: $it" } ?: "واجب منزلي مقرر"),
-                    author = if (h.isCompleted) "منجز بواسطةك ✓" else "مهمة شعبة",
+                    formattedDate = context.getString(R.string.timeline_hw_due_prefix, h.dueDate),
+                    title = context.getString(R.string.timeline_hw_prefix, h.title),
+                    description = h.details ?: (h.pageNumbers?.let { context.getString(R.string.timeline_hw_pages, it) } ?: context.getString(R.string.timeline_hw_default_desc)),
+                    author = if (h.isCompleted) context.getString(R.string.timeline_hw_completed_author) else context.getString(R.string.timeline_hw_section_task),
                     type = "HOMEWORK",
                     isCompleted = h.isCompleted,
                     homework = h
@@ -131,10 +136,10 @@ fun SubjectTimelineScreen(
                 RealTimelineItem(
                     id = "exam:${e.id}",
                     rawDate = e.examDate,
-                    formattedDate = "موعد: ${e.examDate}",
-                    title = "اختبار: ${e.title}",
-                    description = e.requiredChapters ?: "اختبار رسمي معتمد",
-                    author = e.notes ?: "إدارة الشعبة",
+                    formattedDate = context.getString(R.string.timeline_exam_date_prefix, e.examDate),
+                    title = context.getString(R.string.timeline_exam_prefix, e.title),
+                    description = e.requiredChapters ?: context.getString(R.string.timeline_exam_default_desc),
+                    author = e.notes ?: context.getString(R.string.timeline_exam_default_author),
                     type = "EXAM",
                     exam = e
                 )
@@ -171,13 +176,13 @@ fun SubjectTimelineScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "🗺️ رحلة المادة والخط الزمني",
+                        text = stringResource(R.string.timeline_header_title),
                         fontSize = tanweerTextSize(18f),
                         fontWeight = FontWeight.Black,
                         color = CyanAccent
                     )
                     Text(
-                        text = "التسلسل الزمني الكامل للدروس والواجبات والاختبارات",
+                        text = stringResource(R.string.timeline_header_subtitle),
                         fontSize = tanweerTextSize(11f),
                         color = TextSecondary
                     )
@@ -192,7 +197,7 @@ fun SubjectTimelineScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.SwapVert,
-                        contentDescription = "ترتيب زمني",
+                        contentDescription = stringResource(R.string.timeline_sort_cd),
                         tint = CyanAccent
                     )
                 }
@@ -256,14 +261,19 @@ fun SubjectTimelineScreen(
                                 color = TextPrimary
                             )
                             Text(
-                                text = "${formatVerifiedCount(subjectContents.size, hasTimelineSnapshot)} دروس • ${formatVerifiedCount(homeworks.count { it.subjectId == selectedSubject.id }, hasTimelineSnapshot)} واجبات • ${formatVerifiedCount(exams.count { it.subjectId == selectedSubject.id }, hasTimelineSnapshot)} اختبارات",
+                                text = stringResource(
+                                    R.string.timeline_overview_counts,
+                                    formatVerifiedCount(subjectContents.size, hasTimelineSnapshot),
+                                    formatVerifiedCount(homeworks.count { it.subjectId == selectedSubject.id }, hasTimelineSnapshot),
+                                    formatVerifiedCount(exams.count { it.subjectId == selectedSubject.id }, hasTimelineSnapshot)
+                                ),
                                 fontSize = tanweerTextSize(11f),
                                 color = TextSecondary
                             )
                         }
                     }
                     GlassPill(
-                        text = if (sortDescending) "الأحدث أولاً ⏳" else "من البداية ⏳",
+                        text = if (sortDescending) stringResource(R.string.timeline_sort_newest) else stringResource(R.string.timeline_sort_oldest),
                         color = subjectThemeColor,
                         bgColor = subjectThemeColor.copy(alpha = 0.15f)
                     )
@@ -276,15 +286,15 @@ fun SubjectTimelineScreen(
             item {
                 if (hasTimelineSnapshot) {
                     EmptyStateGlass(
-                        title = "لا توجد محطات مسجلة لمادة ${selectedSubject.name}",
-                        subtitle = "لم يقم أي طالب بتوثيق دروس أو واجبات لهذه المادة بعد. بادر بتوثيق أول درس للشعبة الآن.",
+                        title = stringResource(R.string.timeline_empty_title, selectedSubject.name),
+                        subtitle = stringResource(R.string.timeline_empty_subtitle),
                         icon = selectedSubject.icon,
-                        actionButtonText = "توثيق درس لمادة ${selectedSubject.name}",
+                        actionButtonText = stringResource(R.string.timeline_empty_action, selectedSubject.name),
                         onActionClick = { viewModel.openUploadDialog(selectedSubject.id) }
                     )
                 } else {
                     PendingSyncEmptyState(
-                        dataLabel = "المسار الزمني لمادة ${selectedSubject.name}",
+                        dataLabel = stringResource(R.string.timeline_pending_label, selectedSubject.name),
                         syncState = timelineSyncState
                     )
                 }
@@ -337,13 +347,11 @@ fun SubjectTimelineScreen(
                                 when (event.type) {
                                     "LESSON" -> event.content?.let { lesson ->
                                         previewContent = lesson
-                                        val pagesTotal = maxOf(1, lesson.media.size)
                                         viewModel.recordLessonProgress(
                                             contentId = lesson.id,
                                             groupId = activeGroupId,
-                                            viewedPagesCount = pagesTotal,
-                                            totalPagesCount = pagesTotal,
-                                            markCompleted = true
+                                            viewedPageIds = emptyList(),
+                                            totalPagesCount = lesson.media.size
                                         )
                                     }
                                     "HOMEWORK" -> event.homework?.let { previewHomework = it }
@@ -367,9 +375,9 @@ fun SubjectTimelineScreen(
                                 )
                                 GlassPill(
                                     text = when (event.type) {
-                                        "EXAM" -> "اختبار 🔴"
-                                        "HOMEWORK" -> if (event.isCompleted) "واجب منجز ✓" else "واجب 📝"
-                                        else -> "درس 📖"
+                                        "EXAM" -> stringResource(R.string.timeline_pill_exam)
+                                        "HOMEWORK" -> if (event.isCompleted) stringResource(R.string.timeline_pill_hw_done) else stringResource(R.string.timeline_pill_hw)
+                                        else -> stringResource(R.string.timeline_pill_lesson)
                                     },
                                     color = when (event.type) {
                                         "EXAM" -> RubyRed
@@ -397,7 +405,7 @@ fun SubjectTimelineScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "بواسطة: ${event.author}",
+                                    text = stringResource(R.string.timeline_by_author, event.author),
                                     fontSize = tanweerTextSize(10f),
                                     color = TextMuted
                                 )
@@ -419,7 +427,17 @@ fun SubjectTimelineScreen(
     previewContent?.let { item ->
         AcademicContentPreviewDialog(
             content = item,
-            onDismiss = { previewContent = null }
+            onDismiss = { previewContent = null },
+            onAttachmentOpened = { attachment ->
+                if (currentUser?.role.equals("STUDENT", ignoreCase = true)) {
+                    viewModel.recordLessonPageView(
+                        contentId = item.id,
+                        pageId = attachment.id,
+                        groupId = activeGroupId,
+                        totalPagesCountHint = item.media.size
+                    )
+                }
+            }
         )
     }
     previewHomework?.let { item ->

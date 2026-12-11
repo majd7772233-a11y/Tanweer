@@ -21,11 +21,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.CommunityDecisionItem
 import com.magd.tanweer.data.model.ContentCorrectionItem
 import com.magd.tanweer.data.model.GroupMemberItem
@@ -105,20 +107,20 @@ fun ModeratorDashboardScreen(
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = "مركز إشراف الشعبة",
+                                        text = stringResource(R.string.mod_title),
                                         fontSize = tanweerTextSize(17f),
                                         fontWeight = FontWeight.Bold,
                                         color = TextPrimary
                                     )
                                     GlassPill(
-                                        text = "مسؤول الشعبة 🛡️",
+                                        text = stringResource(R.string.mod_badge),
                                         color = WarmAmber,
                                         bgColor = WarmAmber.copy(alpha = 0.15f)
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "تدقيق المحتوى، فض النزاعات، وإدارة حوكمة الشعبة",
+                                    text = stringResource(R.string.mod_subtitle),
                                     fontSize = tanweerTextSize(12f),
                                     color = TextSecondary
                                 )
@@ -141,7 +143,7 @@ fun ModeratorDashboardScreen(
                             if (isDashboardLoading || isGroupCorrectionsLoading || isCommunityDecisionsLoading || isGroupMembersLoading) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = CyanAccent)
                             } else {
-                                Icon(Icons.Default.Refresh, contentDescription = "تحديث بيانات الإشراف", tint = CyanAccent, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.mod_refresh_cd), tint = CyanAccent, modifier = Modifier.size(20.dp))
                             }
                         }
                     }
@@ -171,21 +173,21 @@ fun ModeratorDashboardScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             TeacherStatCard(
-                                title = "تصويبات معلقة",
+                                title = stringResource(R.string.mod_stat_pending_corrections),
                                 count = formatVerifiedCount(pendingCorrectionsCount, pendingCorrectionsCount != null),
                                 icon = "✍️",
                                 color = WarmAmber,
                                 modifier = Modifier.weight(1f)
                             )
                             TeacherStatCard(
-                                title = "قرارات وجدول",
+                                title = stringResource(R.string.mod_stat_decisions_schedule),
                                 count = if (hasCommunityDecisionsSnapshot && communityDecisionsError.isNullOrBlank() && !isCommunityDecisionsLoading) "$totalDecisionsAndProposals" else "—",
                                 icon = "🗳️",
                                 color = EmeraldGreen,
                                 modifier = Modifier.weight(1f)
                             )
                             TeacherStatCard(
-                                title = "أعضاء الشعبة",
+                                title = stringResource(R.string.mod_stat_members),
                                 count = formatVerifiedCount(activeGroupMembersCount, activeGroupMembersCount != null && groupMembersError.isNullOrBlank() && !isGroupMembersLoading),
                                 icon = "👥",
                                 color = TextPrimary,
@@ -198,15 +200,15 @@ fun ModeratorDashboardScreen(
         }
 
         if (dashboardData == null && isDashboardLoading) {
-            item { GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) { Text("جارٍ تحميل بيانات الإشراف...", color = TextSecondary, modifier = Modifier.padding(12.dp)) } }
+            item { GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) { Text(stringResource(R.string.mod_loading_dashboard), color = TextSecondary, modifier = Modifier.padding(12.dp)) } }
         }
         if (!dashboardError.isNullOrBlank()) {
             item {
                 GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = WarmAmber.copy(alpha = 0.55f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("تعذر تحميل بيانات لوحة الإشراف", color = WarmAmber, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.mod_error_dashboard), color = WarmAmber, fontWeight = FontWeight.Bold)
                         Text(dashboardError ?: "", color = TextSecondary, fontSize = tanweerTextSize(11f))
-                        GlassButton(text = "إعادة المحاولة", color = CyanAccent, textColor = TextOnAccent, onClick = { viewModel.loadModeratorDashboard() })
+                        GlassButton(text = stringResource(R.string.common_retry), color = CyanAccent, textColor = TextOnAccent, onClick = { viewModel.loadModeratorDashboard() })
                     }
                 }
             }
@@ -215,9 +217,9 @@ fun ModeratorDashboardScreen(
             item {
                 GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = WarmAmber.copy(alpha = 0.55f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("تعذر تحميل طلبات التصويب", color = WarmAmber, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.mod_error_corrections), color = WarmAmber, fontWeight = FontWeight.Bold)
                         Text(groupCorrectionsError ?: "", color = TextSecondary, fontSize = tanweerTextSize(11f))
-                        GlassButton(text = "إعادة محاولة التصويبات", color = CyanAccent, textColor = TextOnAccent, onClick = { viewModel.loadGroupCorrections(activeGroupId) })
+                        GlassButton(text = stringResource(R.string.mod_retry_corrections), color = CyanAccent, textColor = TextOnAccent, onClick = { viewModel.loadGroupCorrections(activeGroupId) })
                     }
                 }
             }
@@ -226,9 +228,9 @@ fun ModeratorDashboardScreen(
             item {
                 GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = WarmAmber.copy(alpha = 0.55f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("تعذر تحميل القرارات الجماعية", color = WarmAmber, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.mod_error_decisions), color = WarmAmber, fontWeight = FontWeight.Bold)
                         Text(communityDecisionsError ?: "", color = TextSecondary, fontSize = tanweerTextSize(11f))
-                        GlassButton(text = "إعادة محاولة القرارات", color = CyanAccent, textColor = TextOnAccent, onClick = { viewModel.loadCommunityDecisions(activeGroupId) })
+                        GlassButton(text = stringResource(R.string.mod_retry_decisions), color = CyanAccent, textColor = TextOnAccent, onClick = { viewModel.loadCommunityDecisions(activeGroupId) })
                     }
                 }
             }
@@ -239,7 +241,7 @@ fun ModeratorDashboardScreen(
                 GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
                     Row(modifier = Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = CyanAccent)
-                        Text("جارٍ تحميل أعضاء الشعبة...", color = TextSecondary)
+                        Text(stringResource(R.string.mod_loading_members), color = TextSecondary)
                     }
                 }
             }
@@ -248,9 +250,9 @@ fun ModeratorDashboardScreen(
             item {
                 GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = WarmAmber.copy(alpha = 0.55f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("تعذر تحميل أعضاء الشعبة", color = WarmAmber, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.mod_error_members), color = WarmAmber, fontWeight = FontWeight.Bold)
                         Text(groupMembersError ?: "", color = TextSecondary, fontSize = tanweerTextSize(11f))
-                        GlassButton(text = "إعادة محاولة الأعضاء", color = CyanAccent, textColor = TextOnAccent, onClick = { viewModel.loadGroupMembers(activeGroupId) })
+                        GlassButton(text = stringResource(R.string.mod_retry_members), color = CyanAccent, textColor = TextOnAccent, onClick = { viewModel.loadGroupMembers(activeGroupId) })
                     }
                 }
             }
@@ -267,9 +269,9 @@ fun ModeratorDashboardScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 listOf(
-                    "التصويبات ✍️",
-                    "القرارات والجدول 🗳️",
-                    "الأعضاء 👥"
+                    stringResource(R.string.mod_tab_corrections),
+                    stringResource(R.string.mod_tab_decisions),
+                    stringResource(R.string.mod_tab_members)
                 ).forEachIndexed { index, title ->
                     val isSelected = selectedSection == index
                     Box(
@@ -301,10 +303,10 @@ fun ModeratorDashboardScreen(
                 if (pending.isEmpty() && !hasGroupCorrectionsSnapshot) {
                     item {
                         PendingSyncEmptyState(
-                            dataLabel = "طلبات تصويب الشعبة",
+                            dataLabel = stringResource(R.string.mod_pending_sync_corrections_label),
                             syncState = when {
                                 isGroupCorrectionsLoading -> com.magd.tanweer.data.model.SyncState.Loading
-                                !groupCorrectionsError.isNullOrBlank() -> com.magd.tanweer.data.model.SyncState.Error(groupCorrectionsError ?: "تعذر تحميل التصويبات", false)
+                                !groupCorrectionsError.isNullOrBlank() -> com.magd.tanweer.data.model.SyncState.Error(groupCorrectionsError ?: stringResource(R.string.mod_sync_err_corrections), false)
                                 else -> com.magd.tanweer.data.model.SyncState.Idle
                             }
                         )
@@ -319,13 +321,13 @@ fun ModeratorDashboardScreen(
                             ) {
                                 Text("✨", fontSize = tanweerTextSize(32f))
                                 Text(
-                                    text = "لا توجد طلبات تصحيح معلقة حالياً",
+                                    text = stringResource(R.string.mod_empty_corrections_title),
                                     fontSize = tanweerTextSize(14f),
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary
                                 )
                                 Text(
-                                    text = "جميع الدروس والشروحات مدققة ومحدثة في الشعبة.",
+                                    text = stringResource(R.string.mod_empty_corrections_desc),
                                     fontSize = tanweerTextSize(12f),
                                     color = TextSecondary,
                                     textAlign = TextAlign.Center
@@ -372,9 +374,9 @@ fun ModeratorDashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf(
-                            Triple("ALL", "كل القرارات", decisions.size),
-                            Triple("SCHEDULE", "قرارات الجدول 📅", scheduleDecisions.size),
-                            Triple("COMMUNITY", "القرارات الجماعية 🗳️", communityOnlyDecisions.size)
+                            Triple("ALL", stringResource(R.string.mod_filter_all), decisions.size),
+                            Triple("SCHEDULE", stringResource(R.string.mod_filter_schedule), scheduleDecisions.size),
+                            Triple("COMMUNITY", stringResource(R.string.mod_filter_community), communityOnlyDecisions.size)
                         ).forEach { (key, label, count) ->
                             val isSel = decisionFilter == key
                             Box(
@@ -405,10 +407,10 @@ fun ModeratorDashboardScreen(
                 if (visibleCount == 0 && !hasCommunityDecisionsSnapshot) {
                     item {
                         PendingSyncEmptyState(
-                            dataLabel = "قرارات الشعبة",
+                            dataLabel = stringResource(R.string.mod_pending_sync_decisions_label),
                             syncState = when {
                                 isCommunityDecisionsLoading -> com.magd.tanweer.data.model.SyncState.Loading
-                                !communityDecisionsError.isNullOrBlank() -> com.magd.tanweer.data.model.SyncState.Error(communityDecisionsError ?: "تعذر تحميل القرارات", false)
+                                !communityDecisionsError.isNullOrBlank() -> com.magd.tanweer.data.model.SyncState.Error(communityDecisionsError ?: stringResource(R.string.mod_sync_err_decisions), false)
                                 else -> com.magd.tanweer.data.model.SyncState.Idle
                             }
                         )
@@ -423,13 +425,13 @@ fun ModeratorDashboardScreen(
                             ) {
                                 Text("🗳️", fontSize = tanweerTextSize(32f))
                                 Text(
-                                    text = "لا توجد قرارات في هذا التصنيف",
+                                    text = stringResource(R.string.mod_empty_decisions_title),
                                     fontSize = tanweerTextSize(14f),
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary
                                 )
                                 Text(
-                                    text = "تظهر مقترحات الجدول هنا ضمن محرك القرارات الموحد، مع التصويت والحالة والنتيجة في سجل واحد.",
+                                    text = stringResource(R.string.mod_empty_decisions_desc),
                                     fontSize = tanweerTextSize(12f),
                                     color = TextSecondary,
                                     textAlign = TextAlign.Center
@@ -441,7 +443,7 @@ fun ModeratorDashboardScreen(
                     if (showSchedule && scheduleDecisions.isNotEmpty()) {
                         item {
                             Text(
-                                text = "📅 قرارات ومقترحات الجدول (${scheduleDecisions.size}):",
+                                text = stringResource(R.string.mod_section_schedule_decisions, scheduleDecisions.size),
                                 fontSize = tanweerTextSize(13f),
                                 fontWeight = FontWeight.Bold,
                                 color = CyanAccent,
@@ -463,7 +465,7 @@ fun ModeratorDashboardScreen(
                     if (showCommunity && communityOnlyDecisions.isNotEmpty()) {
                         item {
                             Text(
-                                text = "🗳️ القرارات الجماعية (${communityOnlyDecisions.size}):",
+                                text = stringResource(R.string.mod_section_community_decisions, communityOnlyDecisions.size),
                                 fontSize = tanweerTextSize(13f),
                                 fontWeight = FontWeight.Bold,
                                 color = EmeraldGreen,
@@ -501,13 +503,13 @@ fun ModeratorDashboardScreen(
                                 Text("👥", fontSize = tanweerTextSize(24f))
                                 Column {
                                     Text(
-                                        text = "إدارة صلاحيات ورتب أعضاء الشعبة",
+                                        text = stringResource(R.string.mod_members_shortcut_title),
                                         fontSize = tanweerTextSize(14f),
                                         fontWeight = FontWeight.Bold,
                                         color = TextPrimary
                                     )
                                     Text(
-                                        text = "الترقيات، معالجة طلبات الانضمام، وحظر الحسابات المسيئة",
+                                        text = stringResource(R.string.mod_members_shortcut_desc),
                                         fontSize = tanweerTextSize(11f),
                                         color = TextSecondary
                                     )
@@ -542,14 +544,14 @@ fun CorrectionItemCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("✍️", fontSize = tanweerTextSize(18f))
                     Text(
-                        text = "طلب تصويب: ${corr.fieldName}",
+                        text = stringResource(R.string.mod_corr_title, corr.fieldName),
                         fontSize = tanweerTextSize(14f),
                         fontWeight = FontWeight.Bold,
                         color = WarmAmber
                     )
                 }
                 GlassPill(
-                    text = "قيد المراجعة ⏳",
+                    text = stringResource(R.string.mod_corr_status_pending),
                     color = WarmAmber,
                     bgColor = WarmAmber.copy(alpha = 0.15f)
                 )
@@ -557,7 +559,7 @@ fun CorrectionItemCard(
 
             if (!corr.contentTitle.isNullOrBlank()) {
                 Text(
-                    text = "📚 على الدرس: ${corr.contentTitle}",
+                    text = stringResource(R.string.mod_corr_lesson, corr.contentTitle),
                     fontSize = tanweerTextSize(12f),
                     fontWeight = FontWeight.SemiBold,
                     color = CyanAccent
@@ -573,7 +575,7 @@ fun CorrectionItemCard(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "القيمة المصوبة المقترحة:",
+                        text = stringResource(R.string.mod_corr_proposed_label),
                         fontSize = tanweerTextSize(11f),
                         color = TextMuted
                     )
@@ -585,7 +587,7 @@ fun CorrectionItemCard(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "سبب التصويب: ${corr.reason}",
+                        text = stringResource(R.string.mod_corr_reason, corr.reason),
                         fontSize = tanweerTextSize(11f),
                         color = TextSecondary
                     )
@@ -598,21 +600,21 @@ fun CorrectionItemCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "بواسطة: ${corr.authorName ?: "طالب في الشعبة"}",
+                    text = stringResource(R.string.mod_corr_by, corr.authorName ?: stringResource(R.string.mod_corr_default_author)),
                     fontSize = tanweerTextSize(11f),
                     color = TextMuted
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassOutlinedButton(
-                        text = "رفض ❌",
+                        text = stringResource(R.string.mod_corr_reject_btn),
                         borderColor = RubyRed,
                         textColor = RubyRed,
                         onClick = onReject,
                         modifier = Modifier.height(34.dp)
                     )
                     GlassButton(
-                        text = "اعتماد وتطبيق ✅",
+                        text = stringResource(R.string.mod_corr_approve_btn),
                         color = EmeraldGreen,
                         textColor = TextOnAccent,
                         onClick = onApprove,
@@ -630,10 +632,10 @@ fun CommunityDecisionModeratorCard(
     onVote: (Int) -> Unit
 ) {
     val reqTypeLabel = when (decision.requestType) {
-        "DELETION", "CONTENT_DELETION" -> "طلب حذف محتوى 🗑️"
-        "CORRECTION" -> "تصويب جماعي ✍️"
-        "SCHEDULE", "SCHEDULE_CHANGE" -> "مقترح تعديل الجدول 📅"
-        else -> "قرار جماعي 🗳️"
+        "DELETION", "CONTENT_DELETION" -> stringResource(R.string.mod_dec_type_deletion)
+        "CORRECTION" -> stringResource(R.string.mod_dec_type_correction)
+        "SCHEDULE", "SCHEDULE_CHANGE" -> stringResource(R.string.mod_dec_type_schedule)
+        else -> stringResource(R.string.mod_dec_type_general)
     }
 
     val totalVotes = decision.votesFor + decision.votesAgainst
@@ -673,11 +675,11 @@ fun CommunityDecisionModeratorCard(
                     else -> WarmAmber
                 }
                 val statusText = when (decision.status) {
-                    "APPLIED" -> "مقبول وتم التنفيذ ✅"
-                    "APPROVED" -> "مقبول بالأغلبية ✅"
-                    "REJECTED" -> "مرفوض ❌"
-                    "EXPIRED" -> "انتهت مهلة التصويت ⌛"
-                    else -> "قيد التصويت ⏳"
+                    "APPLIED" -> stringResource(R.string.mod_dec_status_applied)
+                    "APPROVED" -> stringResource(R.string.mod_dec_status_approved)
+                    "REJECTED" -> stringResource(R.string.mod_dec_status_rejected)
+                    "EXPIRED" -> stringResource(R.string.mod_dec_status_expired)
+                    else -> stringResource(R.string.mod_dec_status_pending)
                 }
                 GlassPill(text = statusText, color = statusColor, bgColor = statusColor.copy(alpha = 0.15f))
             }
@@ -705,19 +707,19 @@ fun CommunityDecisionModeratorCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "مؤيد 👍 ${decision.votesFor}",
+                        text = stringResource(R.string.mod_dec_votes_for, decision.votesFor),
                         fontSize = tanweerTextSize(10f),
                         color = EmeraldGreen,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "معارض 👎 ${decision.votesAgainst}",
+                        text = stringResource(R.string.mod_dec_votes_against, decision.votesAgainst),
                         fontSize = tanweerTextSize(10f),
                         color = RubyRed,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "الإجمالي $totalVotes / ${decision.totalEligibleVoters}",
+                        text = stringResource(R.string.mod_dec_votes_total, totalVotes, decision.totalEligibleVoters),
                         fontSize = tanweerTextSize(10f),
                         color = TextMuted
                     )
@@ -727,12 +729,12 @@ fun CommunityDecisionModeratorCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "النصاب المطلوب: $requiredVotes صوت موافق",
+                        text = stringResource(R.string.mod_dec_quorum_required, requiredVotes),
                         fontSize = tanweerTextSize(10f),
                         color = CyanAccent
                     )
                     Text(
-                        text = "نسبة النصاب: ${(progress * 100).toInt()}%",
+                        text = stringResource(R.string.mod_dec_quorum_percent, (progress * 100).toInt()),
                         fontSize = tanweerTextSize(10f),
                         color = TextMuted
                     )
@@ -754,14 +756,14 @@ fun CommunityDecisionModeratorCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     GlassButton(
-                        text = "أؤيد القرار 👍 (${decision.votesFor})",
+                        text = stringResource(R.string.mod_dec_vote_for_btn, decision.votesFor),
                         color = if (decision.myVote == 1) EmeraldGreen else GlassSurface,
                         textColor = if (decision.myVote == 1) TextOnAccent else EmeraldGreen,
                         onClick = { onVote(1) },
                         modifier = Modifier.weight(1f).height(36.dp)
                     )
                     GlassOutlinedButton(
-                        text = "أعارض 👎 (${decision.votesAgainst})",
+                        text = stringResource(R.string.mod_dec_vote_against_btn, decision.votesAgainst),
                         borderColor = if (decision.myVote == 0) RubyRed else GlassBorder,
                         textColor = if (decision.myVote == 0) RubyRed else TextSecondary,
                         onClick = { onVote(0) },

@@ -98,6 +98,73 @@ function extractInternalMediaId(value: string): string | null {
   }
 }
 
+function parseJsonSafe<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+async function loadHomeworkVersionRow(db: D1Database, versionId: string | null | undefined): Promise<any | null> {
+  if (!versionId) return null;
+  try {
+    return await db.prepare(`SELECT * FROM homework_versions WHERE id = ? LIMIT 1`).bind(versionId).first<any>();
+  } catch {
+    return null;
+  }
+}
+
+function resolveEffectiveVersionPolicy(hw: any, verRow: any | null) {
+  const snap = parseJsonSafe<Record<string, any>>(verRow?.snapshot_json, {});
+  return {
+    versionId: verRow?.id ?? hw.published_version_id ?? null,
+    versionNumber: verRow?.version_number != null
+      ? Number(verRow.version_number)
+      : (hw.published_version_id ? 1 : null),
+    title: verRow?.title ?? snap.title ?? hw.title,
+    details: verRow?.details !== undefined ? verRow.details : (snap.details !== undefined ? snap.details : (hw.details ?? null)),
+    kind: verRow?.kind ?? snap.kind ?? hw.kind ?? 'NOTEBOOK',
+    dueDate: verRow?.due_date ?? snap.dueDate ?? hw.due_date,
+    dueAt: verRow?.due_at !== undefined ? verRow.due_at : (snap.dueAt !== undefined ? snap.dueAt : (hw.due_at ?? null)),
+    availableFrom: verRow?.available_from !== undefined
+      ? verRow.available_from
+      : (snap.availableFrom !== undefined ? snap.availableFrom : (hw.available_from ?? null)),
+    durationMinutes: verRow?.duration_minutes !== undefined
+      ? verRow.duration_minutes
+      : (snap.durationMinutes !== undefined ? snap.durationMinutes : (hw.duration_minutes ?? null)),
+    maxAttempts: Number(verRow?.max_attempts ?? snap.maxAttempts ?? hw.max_attempts ?? 1),
+    allowRetry: verRow ? Number(verRow.allow_retry ?? 0) === 1 : (snap.allowRetry !== undefined ? Boolean(snap.allowRetry) : hw.allow_retry === 1),
+    allowLateSubmission: verRow
+      ? Number(verRow.allow_late_submission ?? 1) !== 0
+      : (snap.allowLateSubmission !== undefined ? Boolean(snap.allowLateSubmission) : hw.allow_late_submission !== 0),
+    shuffleQuestions: verRow
+      ? Number(verRow.shuffle_questions ?? 1) !== 0
+      : (snap.shuffleQuestions !== undefined ? Boolean(snap.shuffleQuestions) : hw.shuffle_questions !== 0),
+    shuffleOptions: verRow
+      ? Number(verRow.shuffle_options ?? 1) !== 0
+      : (snap.shuffleOptions !== undefined ? Boolean(snap.shuffleOptions) : hw.shuffle_options !== 0),
+    resultVisibility: String(verRow?.result_visibility ?? snap.resultVisibility ?? hw.result_visibility ?? 'AFTER_REVIEW'),
+    showCorrectAnswersAfterClose: verRow
+      ? Number(verRow.show_correct_answers_after_close ?? 0) === 1
+      : (snap.showCorrectAnswersAfterClose !== undefined
+        ? Boolean(snap.showCorrectAnswersAfterClose)
+        : hw.show_correct_answers_after_close === 1),
+    allowResubmission: verRow
+      ? Number(verRow.allow_resubmission ?? 1) !== 0
+      : (snap.allowResubmission !== undefined ? Boolean(snap.allowResubmission) : hw.allow_resubmission !== 0),
+    allowMultipleFiles: verRow
+      ? Number(verRow.allow_multiple_files ?? 1) !== 0
+      : (snap.allowMultipleFiles !== undefined ? Boolean(snap.allowMultipleFiles) : hw.allow_multiple_files !== 0),
+    totalPoints: Number(verRow?.total_points ?? snap.totalPoints ?? hw.total_points ?? 0),
+    mediaUrls: verRow?.media_urls_json
+      ? parseMediaUrlsJson(verRow.media_urls_json)
+      : (Array.isArray(snap.mediaUrls) ? snap.mediaUrls.map(String) : parseMediaUrlsJson(hw.media_urls)),
+    snapshotQuestions: Array.isArray(snap.questions) ? snap.questions : null,
+  };
+}
+
 export async function handleGetStudentHomeworksV2(
   user: UserContext,
   request: Request,
@@ -126,7 +193,7 @@ export async function handleGetStudentHomeworksV2(
             h.homework_mode, h.kind, h.status, h.available_from, h.duration_minutes,
             h.max_attempts, h.allow_retry, h.allow_late_submission, h.result_visibility,
             h.show_correct_answers_after_close, h.allow_resubmission, h.allow_multiple_files,
-            h.total_points, h.published_at, h.created_at, h.media_urls, h.is_official,
+            h.total_points, h.published_at, h.published_version_id, h.created_at, h.media_urls, h.is_official,
             COALESCE(s.name_ar, h.subject_id) AS subject_name,
             COALESCE(s.icon, '📝') AS subject_icon,
             COALESCE(s.color_hex, '#00E5FF') AS color_hex,
@@ -149,6 +216,32 @@ export async function handleGetStudentHomeworksV2(
     `SELECT homework_id FROM homework_completions WHERE user_id = ?`
   ).bind(user.userId).all<{ homework_id: string }>()).results || [];
   const legacyCompletedSet = new Set(legacyCompletionRows.map(r => r.homework_id));
+
+  const versionMap = new Map<string, any>();
+  const studentAttemptVerByHw = new Map<string, string>();
+  try {
+    const stuAttRows = (await env.DB.prepare(
+      `SELECT homework_id, version_id, status, attempt_number
+       FROM homework_attempts
+       WHERE group_id = ? AND student_id = ?
+       ORDER BY attempt_number DESC`
+    ).bind(groupId, user.userId).all<any>()).results || [];
+    for (const a of stuAttRows) {
+      if (a.version_id && (!studentAttemptVerByHw.has(a.homework_id) || a.status === 'IN_PROGRESS')) {
+        studentAttemptVerByHw.set(a.homework_id, a.version_id);
+      }
+    }
+    const verIds = Array.from(
+      new Set([
+        ...hwRows.map(h => h.published_version_id).filter(Boolean),
+        ...Array.from(studentAttemptVerByHw.values()),
+      ])
+    );
+    for (const vid of verIds) {
+      const vr = await loadHomeworkVersionRow(env.DB, vid);
+      if (vr) versionMap.set(vid, vr);
+    }
+  } catch {}
 
   const now = Date.now();
   const subjectCounts = new Map<string, {
@@ -174,7 +267,11 @@ export async function handleGetStudentHomeworksV2(
 
   let items = [];
   for (const hw of hwRows) {
-    if (hw.available_from && Number(hw.available_from) > now) {
+    const effectiveVerId = studentAttemptVerByHw.get(hw.id) || hw.published_version_id || null;
+    const effectiveVer = effectiveVerId ? versionMap.get(effectiveVerId) ?? null : null;
+    const resolved = resolveEffectiveVersionPolicy(hw, effectiveVer);
+
+    if (resolved.availableFrom && Number(resolved.availableFrom) > now) {
       continue;
     }
 
@@ -186,17 +283,17 @@ export async function handleGetStudentHomeworksV2(
           progressStatus: p?.status ?? null,
           reviewStatus: p?.review_status ?? null,
           submittedAt: p?.submitted_at ?? null,
-          dueDate: hw.due_date,
-          dueAt: hw.due_at ?? null,
+          dueDate: resolved.dueDate,
+          dueAt: resolved.dueAt ?? null,
           hwStatus: hw.status || 'PUBLISHED',
           now,
         });
 
     const visibleGrade = isResultVisibleToStudent({
-      resultVisibility: hw.result_visibility,
+      resultVisibility: resolved.resultVisibility,
       hwStatus: hw.status || 'PUBLISHED',
-      dueDate: hw.due_date,
-      dueAt: hw.due_at ?? null,
+      dueDate: resolved.dueDate,
+      dueAt: resolved.dueAt ?? null,
       progressStatus: p?.status ?? null,
       reviewStatus: p?.review_status ?? null,
       now,
@@ -228,7 +325,7 @@ export async function handleGetStudentHomeworksV2(
     }
     subjectCounts.set(subKey, existingSub);
 
-    const dueTs = computeHomeworkDueTs(hw.due_date, hw.due_at ?? null);
+    const dueTs = computeHomeworkDueTs(resolved.dueDate, resolved.dueAt ?? null);
     items.push({
       id: hw.id,
       groupId: hw.group_id,
@@ -236,33 +333,37 @@ export async function handleGetStudentHomeworksV2(
       subjectName: hw.subject_name,
       subjectIcon: hw.subject_icon,
       colorHex: hw.color_hex,
-      title: hw.title,
-      details: hw.details ?? null,
+      title: resolved.title,
+      details: resolved.details,
       studyDate: hw.study_date,
-      dueDate: hw.due_date,
+      dueDate: resolved.dueDate,
       dueAt: dueTs,
       homeworkMode: hw.homework_mode || 'LEGACY',
-      kind: hw.kind || 'NOTEBOOK',
+      kind: resolved.kind,
       hwStatus: hw.status || 'PUBLISHED',
       studentStatus,
       isNew,
       isLate: p?.is_late === 1,
-      questionCount: Number(hw.question_count || 0),
-      totalPoints: Number(hw.total_points || 0),
-      durationMinutes: hw.duration_minutes ?? null,
-      maxAttempts: Number(hw.max_attempts ?? 1),
+      questionCount: Number(
+        hw.question_count || (resolved.snapshotQuestions ? resolved.snapshotQuestions.length : 0)
+      ),
+      totalPoints: resolved.totalPoints,
+      durationMinutes: resolved.durationMinutes,
+      maxAttempts: resolved.maxAttempts,
       attemptsUsed: Number(p?.attempts_used ?? 0),
-      allowRetry: hw.allow_retry === 1,
-      allowLateSubmission: hw.allow_late_submission !== 0,
-      allowResubmission: hw.allow_resubmission !== 0,
-      allowMultipleFiles: hw.allow_multiple_files !== 0,
-      resultVisibility: hw.result_visibility || 'AFTER_REVIEW',
+      allowRetry: resolved.allowRetry,
+      allowLateSubmission: resolved.allowLateSubmission,
+      allowResubmission: resolved.allowResubmission,
+      allowMultipleFiles: resolved.allowMultipleFiles,
+      resultVisibility: resolved.resultVisibility,
+      versionId: effectiveVerId,
+      versionNumber: resolved.versionNumber,
       publishedAt: hw.published_at ?? hw.created_at,
       submittedAt: p?.submitted_at ?? null,
       approvedScore: visibleGrade && p?.approved_score != null ? Number(p.approved_score) : null,
       approvedPercentage: visibleGrade && p?.approved_percentage != null ? Number(p.approved_percentage) : null,
       gradeVisible: visibleGrade,
-      mediaUrls: parseMediaUrlsJson(hw.media_urls),
+      mediaUrls: resolved.mediaUrls,
     });
   }
 
@@ -323,7 +424,27 @@ export async function handleGetStudentHomeworkDetailV2(
   if (hw.status === 'DRAFT' || hw.status === 'ARCHIVED') {
     return errorResponse('HOMEWORK_NOT_PUBLISHED', 'هذا الواجب غير متاح للطلبة حالياً.', 403);
   }
-  if (hw.available_from && Number(hw.available_from) > now) {
+  const attempts = (await env.DB.prepare(
+    `SELECT id, attempt_number, version_id, status, started_at, expires_at, submitted_at,
+            is_late, final_score, max_score, percentage, review_status, grading_status, teacher_feedback
+     FROM homework_attempts
+     WHERE homework_id = ? AND student_id = ?
+     ORDER BY attempt_number DESC`
+  ).bind(homeworkId, user.userId).all<any>()).results || [];
+
+  const inProgressAttempt = attempts.find(a => a.status === 'IN_PROGRESS');
+  const pinnedAttempt = inProgressAttempt || attempts[0] || null;
+  const effectiveVersionId: string | null = pinnedAttempt?.version_id || hw.published_version_id || null;
+  const effectiveVer = await loadHomeworkVersionRow(env.DB, effectiveVersionId);
+  const publishedVer = effectiveVersionId === hw.published_version_id
+    ? effectiveVer
+    : await loadHomeworkVersionRow(env.DB, hw.published_version_id);
+  const resolved = resolveEffectiveVersionPolicy(hw, effectiveVer);
+  const activeVersionNumber = publishedVer?.version_number != null
+    ? Number(publishedVer.version_number)
+    : (hw.published_version_id ? 1 : null);
+
+  if (resolved.availableFrom && Number(resolved.availableFrom) > now) {
     return errorResponse('HOMEWORK_NOT_AVAILABLE_YET', 'لم يحن موعد بدء إتاحة هذا الواجب بعد.', 403);
   }
 
@@ -336,7 +457,7 @@ export async function handleGetStudentHomeworkDetailV2(
        opened_at = COALESCE(homework_student_progress.opened_at, excluded.opened_at),
        last_activity_at = excluded.last_activity_at,
        updated_at = excluded.updated_at`
-  ).bind(homeworkId, user.userId, hw.group_id, now, now, Number(hw.total_points || 0), now).run();
+  ).bind(homeworkId, user.userId, hw.group_id, now, now, Number(resolved.totalPoints || 0), now).run();
 
   const progress = await env.DB.prepare(
     `SELECT * FROM homework_student_progress WHERE homework_id = ? AND student_id = ? LIMIT 1`
@@ -345,20 +466,24 @@ export async function handleGetStudentHomeworkDetailV2(
   const questionCountRow = await env.DB.prepare(
     `SELECT COUNT(*) AS cnt FROM homework_questions
      WHERE homework_id = ? AND (? IS NULL OR version_id = ?)`
-  ).bind(homeworkId, hw.published_version_id ?? null, hw.published_version_id ?? null)
+  ).bind(homeworkId, effectiveVersionId, effectiveVersionId)
     .first<{ cnt: number }>();
 
-  const attempts = (await env.DB.prepare(
-    `SELECT id, attempt_number, version_id, status, started_at, expires_at, submitted_at,
-            is_late, final_score, max_score, percentage, review_status, grading_status, teacher_feedback
-     FROM homework_attempts
-     WHERE homework_id = ? AND student_id = ?
-     ORDER BY attempt_number DESC`
-  ).bind(homeworkId, user.userId).all<any>()).results || [];
+  const attemptVersionNums = new Map<string, number>();
+  for (const att of attempts) {
+    if (att.version_id && !attemptVersionNums.has(att.version_id)) {
+      const vr = att.version_id === effectiveVersionId
+        ? effectiveVer
+        : await loadHomeworkVersionRow(env.DB, att.version_id);
+      if (vr?.version_number != null) {
+        attemptVersionNums.set(att.version_id, Number(vr.version_number));
+      }
+    }
+  }
 
   const handwrittenSubmissions = (await env.DB.prepare(
-    `SELECT id, submission_number, status, student_note, is_late, submitted_at,
-            max_score, awarded_score, teacher_feedback, returned_reason
+    `SELECT id, version_id, submission_number, status, student_note, is_late, submitted_at,
+            max_score, awarded_score, teacher_feedback, returned_reason, pages_to_retake_json
      FROM homework_handwritten_submissions
      WHERE homework_id = ? AND student_id = ?
      ORDER BY submission_number DESC`
@@ -376,10 +501,10 @@ export async function handleGetStudentHomeworkDetailV2(
     const isSubGradedAndVisible =
       sub.status === 'GRADED' &&
       isResultVisibleToStudent({
-        resultVisibility: hw.result_visibility,
+        resultVisibility: resolved.resultVisibility,
         hwStatus: hw.status,
-        dueDate: hw.due_date,
-        dueAt: hw.due_at ?? null,
+        dueDate: resolved.dueDate,
+        dueAt: resolved.dueAt ?? null,
         progressStatus: progress?.status ?? 'GRADED',
         reviewStatus: progress?.review_status ?? 'APPROVED',
         now,
@@ -387,6 +512,8 @@ export async function handleGetStudentHomeworkDetailV2(
 
     enrichedNotebook.push({
       id: sub.id,
+      versionId: sub.version_id ?? null,
+      versionNumber: sub.version_id ? (attemptVersionNums.get(sub.version_id) ?? resolved.versionNumber) : resolved.versionNumber,
       submissionNumber: Number(sub.submission_number),
       status: sub.status,
       studentNote: sub.student_note ?? null,
@@ -396,6 +523,7 @@ export async function handleGetStudentHomeworkDetailV2(
       awardedScore: isSubGradedAndVisible ? sub.awarded_score : null,
       teacherFeedback: sub.teacher_feedback ?? null,
       returnedReason: sub.returned_reason ?? null,
+      pagesToRetake: parseJsonSafe<number[]>(sub.pages_to_retake_json, []),
       pages: pages.map(p => ({
         id: p.id,
         mediaId: p.media_id,
@@ -408,40 +536,42 @@ export async function handleGetStudentHomeworkDetailV2(
   }
 
   const gradeVisible = isResultVisibleToStudent({
-    resultVisibility: hw.result_visibility,
+    resultVisibility: resolved.resultVisibility,
     hwStatus: hw.status,
-    dueDate: hw.due_date,
-    dueAt: hw.due_at ?? null,
+    dueDate: resolved.dueDate,
+    dueAt: resolved.dueAt ?? null,
     progressStatus: progress?.status ?? null,
     reviewStatus: progress?.review_status ?? null,
     now,
   });
 
-  const dueTs = computeHomeworkDueTs(hw.due_date, hw.due_at ?? null);
+  const dueTs = computeHomeworkDueTs(resolved.dueDate, resolved.dueAt ?? null);
   const isPastDue = dueTs !== null && now > dueTs;
   const isClosed = hw.status === 'CLOSED';
-  const canSubmitWindow = !isClosed && (!isPastDue || hw.allow_late_submission !== 0);
+  const canSubmitWindow = !isClosed && (!isPastDue || resolved.allowLateSubmission);
 
-  const inProgressAttempt = attempts.find(a => a.status === 'IN_PROGRESS');
   const submittedAttemptsCount = attempts.filter(a => a.status !== 'IN_PROGRESS').length;
   const hasReturnedAttempt = attempts.some(a => a.status === 'RETURNED');
+  const resolvedQuestionCount = Number(
+    questionCountRow?.cnt || (resolved.snapshotQuestions ? resolved.snapshotQuestions.length : 0)
+  );
   const canStartAttempt =
-    Number(questionCountRow?.cnt || 0) > 0 &&
+    resolvedQuestionCount > 0 &&
     canSubmitWindow &&
     (Boolean(inProgressAttempt) ||
-      submittedAttemptsCount < Math.max(1, Number(hw.max_attempts ?? 1)) ||
-      (hw.allow_retry === 1 && hasReturnedAttempt));
+      submittedAttemptsCount < Math.max(1, resolved.maxAttempts) ||
+      (resolved.allowRetry && hasReturnedAttempt));
 
-  const kind = String(hw.kind || 'NOTEBOOK').toUpperCase();
+  const kind = String(resolved.kind || 'NOTEBOOK').toUpperCase();
   const hasReturnedNotebook = handwrittenSubmissions.some(s => s.status === 'RETURNED');
   const hasSubmittedNotebook = handwrittenSubmissions.length > 0;
   const canSubmitNotebook =
     (kind === 'NOTEBOOK' || kind === 'HYBRID') &&
     canSubmitWindow &&
-    (!hasSubmittedNotebook || hasReturnedNotebook || hw.allow_resubmission !== 0);
+    (!hasSubmittedNotebook || hasReturnedNotebook || resolved.allowResubmission);
 
   const showCorrectAnswersAfterClose =
-    hw.show_correct_answers_after_close === 1 &&
+    resolved.showCorrectAnswersAfterClose &&
     (isClosed || isPastDue) &&
     submittedAttemptsCount > 0;
 
@@ -450,7 +580,9 @@ export async function handleGetStudentHomeworkDetailV2(
   if (showCorrectAnswersAfterClose && attempts[0]) {
     const ansRows = (await env.DB.prepare(
       `SELECT ha.question_id, ha.question_type, ha.original_answer_text, ha.selected_ids_json,
-              ha.auto_decision, ha.decision_reason, ha.awarded_score, ha.max_score, ha.review_note,
+              ha.similarity_score, ha.auto_decision, ha.decision_reason, ha.awarded_score, ha.max_score, ha.review_note,
+              ha.matched_alternate_text, ha.matched_keywords_json, ha.achieved_points_json,
+              ha.missing_points_json, ha.has_semantic_conflict, ha.is_teacher_locked,
               hq.prompt_text, hqk.explanation_text
        FROM homework_answers ha
        JOIN homework_questions hq ON hq.id = ha.question_id
@@ -465,11 +597,18 @@ export async function handleGetStudentHomeworkDetailV2(
       promptText: a.prompt_text,
       originalAnswerText: a.original_answer_text ?? null,
       selectedIds: a.selected_ids_json ? JSON.parse(a.selected_ids_json) : [],
+      similarityScore: a.similarity_score ?? null,
       decision: a.auto_decision,
       decisionReason: a.decision_reason,
       awardedScore: a.awarded_score,
       maxScore: a.max_score,
       reviewNote: a.review_note ?? null,
+      matchedAlternateText: a.matched_alternate_text ?? null,
+      matchedKeywords: parseJsonSafe<string[]>(a.matched_keywords_json, []),
+      achievedPoints: parseJsonSafe<string[]>(a.achieved_points_json, []),
+      missingPoints: parseJsonSafe<string[]>(a.missing_points_json, []),
+      hasSemanticConflict: a.has_semantic_conflict === 1,
+      isTeacherLocked: a.is_teacher_locked === 1,
       explanationText: a.explanation_text ?? null,
     }));
   }
@@ -484,32 +623,36 @@ export async function handleGetStudentHomeworkDetailV2(
       subjectName: hw.subject_name,
       subjectIcon: hw.subject_icon,
       colorHex: hw.color_hex,
-      title: hw.title,
-      details: hw.details ?? null,
+      title: resolved.title,
+      details: resolved.details,
       studyDate: hw.study_date,
-      dueDate: hw.due_date,
+      dueDate: resolved.dueDate,
       dueAt: dueTs,
       homeworkMode: hw.homework_mode || 'LEGACY',
       kind,
       status: hw.status,
-      durationMinutes: hw.duration_minutes ?? null,
-      maxAttempts: Number(hw.max_attempts ?? 1),
-      allowRetry: hw.allow_retry === 1,
-      allowLateSubmission: hw.allow_late_submission !== 0,
-      resultVisibility: hw.result_visibility || 'AFTER_REVIEW',
-      showCorrectAnswersAfterClose: hw.show_correct_answers_after_close === 1,
-      allowResubmission: hw.allow_resubmission !== 0,
-      allowMultipleFiles: hw.allow_multiple_files !== 0,
-      totalPoints: Number(hw.total_points || 0),
-      questionCount: Number(questionCountRow?.cnt || 0),
-      mediaUrls: parseMediaUrlsJson(hw.media_urls),
+      durationMinutes: resolved.durationMinutes,
+      maxAttempts: resolved.maxAttempts,
+      allowRetry: resolved.allowRetry,
+      allowLateSubmission: resolved.allowLateSubmission,
+      resultVisibility: resolved.resultVisibility,
+      showCorrectAnswersAfterClose: resolved.showCorrectAnswersAfterClose,
+      allowResubmission: resolved.allowResubmission,
+      allowMultipleFiles: resolved.allowMultipleFiles,
+      totalPoints: resolved.totalPoints,
+      questionCount: resolvedQuestionCount,
+      versionId: effectiveVersionId,
+      versionNumber: resolved.versionNumber,
+      activeVersionId: hw.published_version_id ?? null,
+      activeVersionNumber,
+      mediaUrls: resolved.mediaUrls,
     },
     progress: {
       status: resolveStudentCardStatus({
         progressStatus: progress?.status ?? null,
         reviewStatus: progress?.review_status ?? null,
         submittedAt: progress?.submitted_at ?? null,
-        dueDate: hw.due_date,
+        dueDate: resolved.dueDate,
         dueAt: dueTs,
         hwStatus: hw.status,
         now,
@@ -527,6 +670,8 @@ export async function handleGetStudentHomeworkDetailV2(
     },
     attempts: attempts.map(a => ({
       id: a.id,
+      versionId: a.version_id ?? null,
+      versionNumber: a.version_id ? (attemptVersionNums.get(a.version_id) ?? null) : null,
       attemptNumber: Number(a.attempt_number),
       status: a.status,
       startedAt: a.started_at,
@@ -686,20 +831,14 @@ export async function handleStartOrResumeAttemptV2(
   if (memberCheck) return memberCheck;
 
   const now = Date.now();
+  if (hw.status === 'CLOSED') {
+    return errorResponse('HOMEWORK_CLOSED', 'تم إغلاق هذا الواجب ولا يمكن بدء أو متابعة الحل.', 403);
+  }
   if (hw.status !== 'PUBLISHED') {
     return errorResponse('HOMEWORK_NOT_OPEN', 'الواجب غير مفتوح حالياً للحل.', 403);
   }
-  if (hw.available_from && Number(hw.available_from) > now) {
-    return errorResponse('HOMEWORK_NOT_AVAILABLE_YET', 'لم يحن وقت بدء هذا الواجب بعد.', 403);
-  }
 
-  const dueTs = computeHomeworkDueTs(hw.due_date, hw.due_at ?? null);
-  const isPastDue = dueTs !== null && now > dueTs;
-  if (isPastDue && hw.allow_late_submission === 0) {
-    return errorResponse('HOMEWORK_DEADLINE_PASSED', 'انتهت مهلة تسليم هذا الواجب ولا يسمح بالتسليم المتأخر.', 403);
-  }
-
-  // Check if an IN_PROGRESS attempt exists — NEVER re-shuffle a running attempt!
+  // Check if an IN_PROGRESS attempt exists — NEVER re-shuffle a running attempt and KEEP its started version_id!
   const existingInProgress = await env.DB.prepare(
     `SELECT * FROM homework_attempts
      WHERE homework_id = ? AND student_id = ? AND status = 'IN_PROGRESS'
@@ -707,6 +846,13 @@ export async function handleStartOrResumeAttemptV2(
   ).bind(homeworkId, user.userId).first<any>();
 
   if (existingInProgress) {
+    const attVer = await loadHomeworkVersionRow(env.DB, existingInProgress.version_id ?? null);
+    const attPolicy = resolveEffectiveVersionPolicy(hw, attVer);
+    const attDueTs = computeHomeworkDueTs(attPolicy.dueDate, attPolicy.dueAt ?? null);
+    if (attDueTs !== null && now > attDueTs && !attPolicy.allowLateSubmission) {
+      return errorResponse('HOMEWORK_DEADLINE_PASSED', 'انتهت مهلة تسليم هذا الواجب ولا يسمح بالتسليم المتأخر.', 403);
+    }
+
     const shufflePlan: AttemptShufflePlan = {
       questionOrder: JSON.parse(existingInProgress.question_order_json || '[]'),
       optionOrders: JSON.parse(existingInProgress.option_orders_json || '{}'),
@@ -725,14 +871,29 @@ export async function handleStartOrResumeAttemptV2(
         id: existingInProgress.id,
         homeworkId,
         versionId: existingInProgress.version_id ?? null,
+        versionNumber: attPolicy.versionNumber,
         attemptNumber: Number(existingInProgress.attempt_number),
         status: existingInProgress.status,
         startedAt: existingInProgress.started_at,
         expiresAt: existingInProgress.expires_at ?? null,
-        maxScore: Number(existingInProgress.max_score || hw.total_points || 0),
+        maxScore: Number(existingInProgress.max_score || attPolicy.totalPoints || 0),
       },
       questions,
     });
+  }
+
+  const activeVersionId: string | null = hw.published_version_id ?? null;
+  const activeVer = await loadHomeworkVersionRow(env.DB, activeVersionId);
+  const resolved = resolveEffectiveVersionPolicy(hw, activeVer);
+
+  if (resolved.availableFrom && Number(resolved.availableFrom) > now) {
+    return errorResponse('HOMEWORK_NOT_AVAILABLE_YET', 'لم يحن وقت بدء هذا الواجب بعد.', 403);
+  }
+
+  const dueTs = computeHomeworkDueTs(resolved.dueDate, resolved.dueAt ?? null);
+  const isPastDue = dueTs !== null && now > dueTs;
+  if (isPastDue && !resolved.allowLateSubmission) {
+    return errorResponse('HOMEWORK_DEADLINE_PASSED', 'انتهت مهلة تسليم هذا الواجب ولا يسمح بالتسليم المتأخر.', 403);
   }
 
   const previousAttempts = (await env.DB.prepare(
@@ -741,13 +902,12 @@ export async function handleStartOrResumeAttemptV2(
      ORDER BY attempt_number DESC`
   ).bind(homeworkId, user.userId).all<{ attempt_number: number; status: string }>()).results || [];
 
-  const maxAttempts = Math.max(1, Number(hw.max_attempts ?? 1));
+  const maxAttempts = Math.max(1, resolved.maxAttempts);
   const hasReturnedAttempt = previousAttempts.some(a => a.status === 'RETURNED');
-  if (previousAttempts.length >= maxAttempts && !(hw.allow_retry === 1 && hasReturnedAttempt)) {
+  if (previousAttempts.length >= maxAttempts && !(resolved.allowRetry && hasReturnedAttempt)) {
     return errorResponse('MAX_ATTEMPTS_REACHED', 'تم استنفاد العدد الأقصى للمحاولات المسموح بها لهذا الواجب.', 409);
   }
 
-  const activeVersionId: string | null = hw.published_version_id ?? null;
   const qRows = (await env.DB.prepare(
     `SELECT id, question_type, points FROM homework_questions
      WHERE homework_id = ? AND (? IS NULL OR version_id = ?)
@@ -781,13 +941,13 @@ export async function handleStartOrResumeAttemptV2(
     homeworkId,
     studentId: user.userId,
     attemptNumber: nextAttemptNumber,
-    shuffleQuestions: hw.shuffle_questions !== 0,
-    shuffleOptions: hw.shuffle_options !== 0,
+    shuffleQuestions: resolved.shuffleQuestions,
+    shuffleOptions: resolved.shuffleOptions,
     questions: shuffleInputs,
   });
 
-  const expiresAt = hw.duration_minutes
-    ? now + Number(hw.duration_minutes) * 60 * 1000
+  const expiresAt = resolved.durationMinutes
+    ? now + Number(resolved.durationMinutes) * 60 * 1000
     : null;
   const maxScore = qRows.reduce((acc, q) => acc + Number(q.points || 0), 0);
 
@@ -844,6 +1004,7 @@ export async function handleStartOrResumeAttemptV2(
       id: attemptId,
       homeworkId,
       versionId: activeVersionId,
+      versionNumber: resolved.versionNumber,
       attemptNumber: nextAttemptNumber,
       status: 'IN_PROGRESS',
       startedAt: now,
@@ -874,14 +1035,16 @@ export async function handleSaveAttemptDraftV2(
   }
 
   const hw = await env.DB.prepare(
-    `SELECT status, due_date, due_at, allow_late_submission FROM homeworks WHERE id = ? LIMIT 1`
-  ).bind(homeworkId).first<{ status: string; due_date: string; due_at: number | null; allow_late_submission: number }>();
+    `SELECT * FROM homeworks WHERE id = ? LIMIT 1`
+  ).bind(homeworkId).first<any>();
   if (!hw || hw.status === 'CLOSED' || hw.status === 'ARCHIVED') {
-    return errorResponse('HOMEWORK_CLOSED', 'تم إغلاق الواجب ولا يمكن حفظ تعديلات جديدة.', 403);
+    return errorResponse('HOMEWORK_CLOSED', 'تم إغلاق الواجب أثناء المحاولة ولا يمكن حفظ تعديلات جديدة.', 403);
   }
+  const attVer = await loadHomeworkVersionRow(env.DB, attempt.version_id ?? null);
+  const resolved = resolveEffectiveVersionPolicy(hw, attVer);
   const nowCheck = Date.now();
-  const dueTs = computeHomeworkDueTs(hw.due_date, hw.due_at ?? null);
-  if (dueTs !== null && nowCheck > dueTs && hw.allow_late_submission === 0) {
+  const dueTs = computeHomeworkDueTs(resolved.dueDate, resolved.dueAt ?? null);
+  if (dueTs !== null && nowCheck > dueTs && !resolved.allowLateSubmission) {
     return errorResponse('HOMEWORK_DEADLINE_PASSED', 'انتهى موعد التسليم ولا يُسمح بالتعديل المتأخر.', 403);
   }
 
@@ -1011,13 +1174,20 @@ export async function handleSubmitAttemptV2(
   const hw = await env.DB.prepare(`SELECT * FROM homeworks WHERE id = ? LIMIT 1`).bind(homeworkId).first<any>();
   if (!hw) return errorResponse('HOMEWORK_NOT_FOUND', 'الواجب غير موجود', 404);
 
+  const attVer = await loadHomeworkVersionRow(env.DB, attempt.version_id ?? null);
+  const resolved = resolveEffectiveVersionPolicy(hw, attVer);
+
   const now = Date.now();
   if (hw.status === 'CLOSED' || hw.status === 'ARCHIVED' || hw.status === 'DRAFT') {
-    return errorResponse('HOMEWORK_CLOSED', 'تم إغلاق الواجب ولا يقبل تسليمات جديدة.', 403);
+    return errorResponse(
+      'HOMEWORK_CLOSED',
+      'تم إغلاق الواجب أثناء فتح المحاولة ولا يقبل تسليمات جديدة، تم حفظ مسودتك المحلية.',
+      403
+    );
   }
-  const dueTs = computeHomeworkDueTs(hw.due_date, hw.due_at ?? null);
+  const dueTs = computeHomeworkDueTs(resolved.dueDate, resolved.dueAt ?? null);
   const isLate = dueTs !== null && now > dueTs;
-  if (isLate && hw.allow_late_submission === 0) {
+  if (isLate && !resolved.allowLateSubmission) {
     return errorResponse('HOMEWORK_DEADLINE_PASSED', 'انتهى موعد التسليم ولا يُسمح بالتسليم المتأخر.', 403);
   }
 
@@ -1085,20 +1255,27 @@ export async function handleSubmitAttemptV2(
          id, attempt_id, question_id, question_type, original_answer_text,
          normalized_answer_text, selected_ids_json, answer_payload_json,
          similarity_score, auto_decision, decision_reason, auto_score,
-         awarded_score, max_score, needs_review, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         awarded_score, max_score, needs_review,
+         matched_alternate_text, matched_keywords_json, achieved_points_json,
+         missing_points_json, has_semantic_conflict, is_teacher_locked, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
        ON CONFLICT(attempt_id, question_id) DO UPDATE SET
-         original_answer_text = excluded.original_answer_text,
-         normalized_answer_text = excluded.normalized_answer_text,
-         selected_ids_json = excluded.selected_ids_json,
-         answer_payload_json = excluded.answer_payload_json,
-         similarity_score = excluded.similarity_score,
-         auto_decision = excluded.auto_decision,
-         decision_reason = excluded.decision_reason,
-         auto_score = excluded.auto_score,
-         awarded_score = excluded.awarded_score,
-         max_score = excluded.max_score,
-         needs_review = excluded.needs_review,
+         original_answer_text = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.original_answer_text ELSE excluded.original_answer_text END,
+         normalized_answer_text = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.normalized_answer_text ELSE excluded.normalized_answer_text END,
+         selected_ids_json = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.selected_ids_json ELSE excluded.selected_ids_json END,
+         answer_payload_json = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.answer_payload_json ELSE excluded.answer_payload_json END,
+         similarity_score = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.similarity_score ELSE excluded.similarity_score END,
+         auto_decision = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.auto_decision ELSE excluded.auto_decision END,
+         decision_reason = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.decision_reason ELSE excluded.decision_reason END,
+         auto_score = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.auto_score ELSE excluded.auto_score END,
+         awarded_score = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.awarded_score ELSE excluded.awarded_score END,
+         max_score = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.max_score ELSE excluded.max_score END,
+         needs_review = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.needs_review ELSE excluded.needs_review END,
+         matched_alternate_text = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.matched_alternate_text ELSE excluded.matched_alternate_text END,
+         matched_keywords_json = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.matched_keywords_json ELSE excluded.matched_keywords_json END,
+         achieved_points_json = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.achieved_points_json ELSE excluded.achieved_points_json END,
+         missing_points_json = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.missing_points_json ELSE excluded.missing_points_json END,
+         has_semantic_conflict = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.has_semantic_conflict ELSE excluded.has_semantic_conflict END,
          updated_at = excluded.updated_at`
     ).bind(
       generateId('hwa'),
@@ -1116,6 +1293,11 @@ export async function handleSubmitAttemptV2(
       graded.awardedScore,
       graded.maxScore,
       graded.needsReview ? 1 : 0,
+      graded.matchedAlternateText ?? null,
+      JSON.stringify(graded.matchedKeywords || []),
+      JSON.stringify(graded.achievedPoints || []),
+      JSON.stringify(graded.missingPoints || []),
+      graded.hasSemanticConflict ? 1 : 0,
       now
     ).run();
   }
@@ -1124,8 +1306,8 @@ export async function handleSubmitAttemptV2(
   maxScoreSum = Number(maxScoreSum.toFixed(2));
   const pct = maxScoreSum > 0 ? Number(((autoScoreSum / maxScoreSum) * 100).toFixed(1)) : 0;
 
-  const isHybridNeedingNotebook = String(hw.kind).toUpperCase() === 'HYBRID';
-  const resultVisibility = String(hw.result_visibility || 'AFTER_REVIEW').toUpperCase();
+  const isHybridNeedingNotebook = String(resolved.kind).toUpperCase() === 'HYBRID';
+  const resultVisibility = String(resolved.resultVisibility || 'AFTER_REVIEW').toUpperCase();
   const awaitsTeacherApproval = anyNeedsReview || isHybridNeedingNotebook || resultVisibility === 'AFTER_REVIEW';
 
   const attemptStatus = awaitsTeacherApproval ? 'NEEDS_REVIEW' : 'GRADED';
@@ -1201,8 +1383,8 @@ export async function handleSubmitAttemptV2(
   const gradeVisible = isResultVisibleToStudent({
     resultVisibility,
     hwStatus: hw.status,
-    dueDate: hw.due_date,
-    dueAt: hw.due_at ?? null,
+    dueDate: resolved.dueDate,
+    dueAt: resolved.dueAt ?? null,
     progressStatus,
     reviewStatus,
     now,
@@ -1211,6 +1393,8 @@ export async function handleSubmitAttemptV2(
   return jsonResponse({
     success: true,
     attemptId,
+    versionId: attempt.version_id ?? null,
+    versionNumber: resolved.versionNumber,
     status: attemptStatus,
     reviewStatus,
     isLate,
@@ -1274,13 +1458,16 @@ export async function handleSubmitHandwrittenNotebookV2(
     }
   }
 
+  const activeVer = await loadHomeworkVersionRow(env.DB, hw.published_version_id ?? null);
+  const resolved = resolveEffectiveVersionPolicy(hw, activeVer);
+
   const now = Date.now();
   if (hw.status === 'CLOSED' || hw.status === 'ARCHIVED' || hw.status === 'DRAFT') {
     return errorResponse('HOMEWORK_CLOSED', 'تم إغلاق الواجب ولا يمكن رفع تسليمات جديدة.', 403);
   }
-  const dueTs = computeHomeworkDueTs(hw.due_date, hw.due_at ?? null);
+  const dueTs = computeHomeworkDueTs(resolved.dueDate, resolved.dueAt ?? null);
   const isLate = dueTs !== null && now > dueTs;
-  if (isLate && hw.allow_late_submission === 0) {
+  if (isLate && !resolved.allowLateSubmission) {
     return errorResponse('HOMEWORK_DEADLINE_PASSED', 'انتهى موعد التسليم ولا يُسمح بالتسليم المتأخر.', 403);
   }
 
@@ -1291,8 +1478,34 @@ export async function handleSubmitHandwrittenNotebookV2(
   if (mediaUrls.length === 0 || mediaUrls.length > 20) {
     return errorResponse('INVALID_MEDIA', 'يرجى إرفاق صورة واحدة على الأقل (وبحد أقصى 20 صورة).', 422);
   }
-  if (hw.allow_multiple_files === 0 && mediaUrls.length > 1) {
+  if (!resolved.allowMultipleFiles && mediaUrls.length > 1) {
     return errorResponse('MULTIPLE_FILES_DISABLED', 'هذا الواجب يسمح برفع ملف أو صورة واحدة فقط.', 422);
+  }
+
+  for (const rawUrl of mediaUrls) {
+    const lower = rawUrl.toLowerCase();
+    if (
+      lower.startsWith('file://') ||
+      lower.startsWith('content://') ||
+      lower.startsWith('data:') ||
+      lower.startsWith('/storage/') ||
+      lower.startsWith('/sdcard/')
+    ) {
+      return errorResponse(
+        'INVALID_MEDIA_URI',
+        'لا يُسمح بتسليم مسار ملف محلي من الجهاز؛ يجب رفع الصورة إلى الخادم أولاً.',
+        422
+      );
+    }
+  }
+
+  // Prevent duplicate pages within the same notebook submission
+  if (new Set(mediaUrls).size !== mediaUrls.length) {
+    return errorResponse(
+      'DUPLICATE_SUBMISSION_PAGES',
+      'تم اكتشاف صفحات مكررة في نفس التسليم؛ يرجى إرفاق كل صفحة مرة واحدة فقط.',
+      422
+    );
   }
 
   const mediaValidation = await validateMediaAttachmentAccess(user, mediaUrls, env.DB);
@@ -1308,38 +1521,20 @@ export async function handleSubmitHandwrittenNotebookV2(
 
   const hasPrevious = Number(existingCountRow?.max_num || 0) > 0;
   const isReturned = existingProg?.status === 'RETURNED';
-  if (hasPrevious && !isReturned && hw.allow_resubmission === 0) {
+  if (hasPrevious && !isReturned && !resolved.allowResubmission) {
     return errorResponse('RESUBMISSION_DISABLED', 'تم تسليم هذا الواجب مسبقاً ولا يسمح بإعادة التسليم إلا إذا أعاده المعلم.', 409);
   }
 
   const submissionId = generateId('hsub');
   const nextSubNum = Number(existingCountRow?.max_num || 0) + 1;
-
-  // Notebook submissions NEVER assign an automatic score! awarded_score stays NULL until teacher reviews.
-  const stmts: D1PreparedStatement[] = [
-    env.DB.prepare(
-      `INSERT INTO homework_handwritten_submissions (
-         id, homework_id, version_id, student_id, group_id, attempt_id,
-         submission_number, status, student_note, is_late, submitted_at,
-         max_score, awarded_score, idempotency_key, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'SUBMITTED', ?, ?, ?, ?, NULL, ?, ?, ?)`
-    ).bind(
-      submissionId,
-      homeworkId,
-      hw.published_version_id ?? null,
-      user.userId,
-      hw.group_id,
-      body.attemptId ?? null,
-      nextSubNum,
-      body.studentNote?.trim() || null,
-      isLate ? 1 : 0,
-      now,
-      Number(hw.total_points || 10),
-      idempotencyKey,
-      now,
-      now
-    ),
-  ];
+  const seenChecksums = new Set<string>();
+  const resolvedPageMeta: Array<{
+    rawUrl: string;
+    mediaId: string;
+    mimeType: string;
+    fileSize: number;
+    checksum: string | null;
+  }> = [];
 
   for (let idx = 0; idx < mediaUrls.length; idx++) {
     const rawUrl = mediaUrls[idx];
@@ -1358,7 +1553,47 @@ export async function handleSubmitHandwrittenNotebookV2(
         checksum = blobMeta.checksum ?? null;
       }
     }
+    if (checksum) {
+      if (seenChecksums.has(checksum)) {
+        return errorResponse(
+          'DUPLICATE_SUBMISSION_PAGES',
+          'تم اكتشاف صوراً متطابقة تماماً (نفس البصمة) في نفس التسليم.',
+          422
+        );
+      }
+      seenChecksums.add(checksum);
+    }
+    resolvedPageMeta.push({ rawUrl, mediaId, mimeType, fileSize, checksum });
+  }
 
+  // Notebook submissions NEVER assign an automatic score! awarded_score stays NULL until teacher reviews.
+  const stmts: D1PreparedStatement[] = [
+    env.DB.prepare(
+      `INSERT INTO homework_handwritten_submissions (
+         id, homework_id, version_id, student_id, group_id, attempt_id,
+         submission_number, status, student_note, is_late, submitted_at,
+         max_score, awarded_score, idempotency_key, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'SUBMITTED', ?, ?, ?, ?, NULL, ?, ?, ?)`
+    ).bind(
+      submissionId,
+      homeworkId,
+      resolved.versionId,
+      user.userId,
+      hw.group_id,
+      body.attemptId ?? null,
+      nextSubNum,
+      body.studentNote?.trim() || null,
+      isLate ? 1 : 0,
+      now,
+      Number(resolved.totalPoints || 10),
+      idempotencyKey,
+      now,
+      now
+    ),
+  ];
+
+  for (let idx = 0; idx < resolvedPageMeta.length; idx++) {
+    const pm = resolvedPageMeta[idx];
     stmts.push(
       env.DB.prepare(
         `INSERT INTO homework_submission_media (
@@ -1371,12 +1606,12 @@ export async function handleSubmitHandwrittenNotebookV2(
         homeworkId,
         user.userId,
         hw.group_id,
-        mediaId,
-        rawUrl,
+        pm.mediaId,
+        pm.rawUrl,
         idx + 1,
-        mimeType,
-        fileSize,
-        checksum,
+        pm.mimeType,
+        pm.fileSize,
+        pm.checksum,
         now
       )
     );

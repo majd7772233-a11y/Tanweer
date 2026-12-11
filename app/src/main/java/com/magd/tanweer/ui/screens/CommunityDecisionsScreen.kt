@@ -90,13 +90,13 @@ fun CommunityDecisionsScreen(
                             }
                             Column {
                                 Text(
-                                    text = "القرارات والتصويتات الجماعية",
+                                    text = stringResource(R.string.community_decisions_title),
                                     fontSize = tanweerTextSize(17f),
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary
                                 )
                                 Text(
-                                    text = "حوكمة تشاركية للدروس، الجداول، وطلبات الحذف",
+                                    text = stringResource(R.string.community_decisions_subtitle),
                                     fontSize = tanweerTextSize(12f),
                                     color = TextSecondary
                                 )
@@ -112,7 +112,7 @@ fun CommunityDecisionsScreen(
                                 .background(GlassSurface)
                         ) {
                             if (isLoading) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = CyanAccent)
-                            else Icon(Icons.Default.Refresh, contentDescription = "تحديث القرارات", tint = CyanAccent, modifier = Modifier.size(20.dp))
+                            else Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.community_decisions_refresh_cd), tint = CyanAccent, modifier = Modifier.size(20.dp))
                         }
                     }
 
@@ -125,7 +125,7 @@ fun CommunityDecisionsScreen(
                             .padding(10.dp)
                     ) {
                         Text(
-                            text = "⚖️ نظام القرارات الجماعية: عند اكتمال النصاب القانوني المطلوب من أصوات الشعبة، يتم تنفيذ القرار فورياً وتلقائياً عبر الخادم (مثل حذف منشور مكرر أو اعتماد تعديل).",
+                            text = stringResource(R.string.community_decisions_quorum_note),
                             fontSize = tanweerTextSize(11f),
                             color = TextMuted,
                             lineHeight = tanweerLineHeight(15f)
@@ -158,7 +158,11 @@ fun CommunityDecisionsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("الكل 📋" to "ALL", "قيد التصويت ⏳" to "PENDING", "المكتملة ✅" to "COMPLETED").forEach { (label, key) ->
+                listOf(
+                    stringResource(R.string.community_decisions_filter_all) to "ALL",
+                    stringResource(R.string.community_decisions_filter_pending) to "PENDING",
+                    stringResource(R.string.community_decisions_filter_completed) to "COMPLETED"
+                ).forEach { (label, key) ->
                     val isSelected = selectedFilter == key
                     Box(
                         modifier = Modifier
@@ -183,10 +187,10 @@ fun CommunityDecisionsScreen(
             item {
                 GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = RubyRed.copy(alpha = 0.5f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("تعذر تحميل القرارات والتصويتات", color = RubyRed, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.community_decisions_load_error_title), color = RubyRed, fontWeight = FontWeight.Bold)
                         Text(loadError ?: "", color = TextSecondary, fontSize = tanweerTextSize(11f))
                         TextButton(onClick = { viewModel.loadCommunityDecisions(activeGroupId) }) {
-                            Text("إعادة المحاولة", color = CyanAccent)
+                            Text(stringResource(R.string.community_decisions_retry), color = CyanAccent)
                         }
                     }
                 }
@@ -198,10 +202,10 @@ fun CommunityDecisionsScreen(
                 if (!hasDecisionSnapshot) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         PendingSyncEmptyState(
-                            dataLabel = "القرارات والتصويتات الجماعية",
+                            dataLabel = stringResource(R.string.community_decisions_title),
                             syncState = when {
                                 isLoading -> SyncState.Loading
-                                loadError != null -> SyncState.Error(loadError ?: "تعذر تحميل القرارات", false)
+                                loadError != null -> SyncState.Error(loadError ?: stringResource(R.string.community_decisions_error_fallback), false)
                                 else -> SyncState.Idle
                             }
                         )
@@ -209,7 +213,7 @@ fun CommunityDecisionsScreen(
                             onClick = { viewModel.loadCommunityDecisions(activeGroupId) },
                             enabled = !isLoading
                         ) {
-                            Text("التحقق من القرارات", color = CyanAccent)
+                            Text(stringResource(R.string.community_decisions_check_btn), color = CyanAccent)
                         }
                     }
                 } else {
@@ -221,7 +225,7 @@ fun CommunityDecisionsScreen(
                         ) {
                             Text("✨", fontSize = tanweerTextSize(32f))
                             Text(
-                                text = "لا توجد قرارات مطابقة للفلتر المحدد",
+                                text = stringResource(R.string.community_decisions_empty_filtered),
                                 fontSize = tanweerTextSize(14f),
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimary

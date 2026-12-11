@@ -15,12 +15,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.HomeworkV2Kind
 import com.magd.tanweer.data.model.HomeworkV2StatusLabels
+import com.magd.tanweer.data.model.HomeworkVersionSummary
 import com.magd.tanweer.data.model.TeacherHomeworksResponse
 import com.magd.tanweer.data.model.TeacherHomeworkSummary
 import com.magd.tanweer.ui.TanweerViewModel
@@ -51,6 +54,8 @@ fun HomeworkTeacherScreen(
     var activeReviewHomework by remember { mutableStateOf<TeacherHomeworkSummary?>(null) }
     var reportFocusHomeworkId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteCandidate by remember { mutableStateOf<TeacherHomeworkSummary?>(null) }
+    var versionHistoryTitle by remember { mutableStateOf<String?>(null) }
+    var versionHistoryList by remember { mutableStateOf<List<HomeworkVersionSummary>>(emptyList()) }
 
     fun reloadTeacherHomeworks() {
         scope.launch {
@@ -59,7 +64,7 @@ fun HomeworkTeacherScreen(
             val res = viewModel.homeworkV2Repository.getTeacherHomeworks(status = selectedStatusFilter)
             isLoading = false
             res.onSuccess { teacherData = it }
-                .onFailure { errorMsg = it.message ?: "تعذر تحميل واجبات الأستاذ" }
+                .onFailure { errorMsg = it.message ?: context.getString(R.string.hw_teacher_load_error) }
         }
     }
 
@@ -109,21 +114,21 @@ fun HomeworkTeacherScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("إدارة الواجبات والمراجعة 🎓", style = AppTypography.SectionHeader.copy(color = CyanAccent))
+                        Text(stringResource(R.string.hw_teacher_title), style = AppTypography.SectionHeader.copy(color = CyanAccent))
                         Text(
-                            text = "إنشاء، تصحيح، متابعة التسليمات وتقارير الأداء",
+                            text = stringResource(R.string.hw_teacher_subtitle),
                             color = TextSecondary,
                             fontSize = tanweerTextSize(12f)
                         )
                     }
                     IconButton(onClick = { reloadTeacherHomeworks() }, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(Icons.Default.Refresh, contentDescription = "تحديث", tint = CyanAccent)
+                        Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.common_refresh), tint = CyanAccent)
                     }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     GlassButton(
-                        text = "+ واجب جديد",
+                        text = stringResource(R.string.hw_teacher_new_btn),
                         icon = Icons.Default.Add,
                         color = CyanAccent,
                         textColor = TextOnAccent,
@@ -131,7 +136,7 @@ fun HomeworkTeacherScreen(
                         modifier = Modifier.weight(1f).testTag("teacher_new_homework_btn")
                     )
                     GlassButton(
-                        text = "التقارير والتحليلات 📊",
+                        text = stringResource(R.string.hw_teacher_reports_btn),
                         color = WarmAmber,
                         textColor = TextOnAccent,
                         onClick = { viewModel.openTeacherReports() },
@@ -150,7 +155,7 @@ fun HomeworkTeacherScreen(
                     borderColor = WarmAmber
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("مسودات غير منشورة محفوظة محلياً (${localDrafts.size}):", color = WarmAmber, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f))
+                        Text(stringResource(R.string.hw_teacher_local_drafts_header, localDrafts.size), color = WarmAmber, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f))
                         localDrafts.take(3).forEach { draft ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -158,19 +163,19 @@ fun HomeworkTeacherScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "مسودة • خطوة ${draft.stepIndex + 1}",
+                                    text = stringResource(R.string.hw_teacher_local_draft_step, draft.stepIndex + 1),
                                     color = TextPrimary,
                                     fontSize = tanweerTextSize(12f),
                                     modifier = Modifier.weight(1f)
                                 )
                                 Row {
                                     TextButton(onClick = { viewModel.openHomeworkComposer(draftId = draft.draftId) }) {
-                                        Text("إكمال", color = CyanAccent)
+                                        Text(stringResource(R.string.hw_teacher_resume_draft), color = CyanAccent)
                                     }
                                     TextButton(onClick = {
                                         scope.launch { viewModel.homeworkV2Repository.deleteComposerDraft(draft.draftId) }
                                     }) {
-                                        Text("حذف", color = RubyRed)
+                                        Text(stringResource(R.string.common_delete), color = RubyRed)
                                     }
                                 }
                             }
@@ -182,13 +187,18 @@ fun HomeworkTeacherScreen(
 
         // Status Filter Chips
         item {
+            val allLabel = stringResource(R.string.common_all)
+            val publishedLabel = stringResource(R.string.hw_teacher_filter_published)
+            val draftLabel = stringResource(R.string.hw_teacher_filter_draft)
+            val closedLabel = stringResource(R.string.hw_teacher_filter_closed)
+            val archivedLabel = stringResource(R.string.hw_teacher_filter_archived)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val statuses = listOf(
-                    null to "الكل",
-                    "PUBLISHED" to "المنشورة",
-                    "DRAFT" to "المسودات",
-                    "CLOSED" to "المغلقة",
-                    "ARCHIVED" to "المؤرشفة"
+                    null to allLabel,
+                    "PUBLISHED" to publishedLabel,
+                    "DRAFT" to draftLabel,
+                    "CLOSED" to closedLabel,
+                    "ARCHIVED" to archivedLabel
                 )
                 items(statuses) { (key, label) ->
                     FilterChip(
@@ -218,10 +228,10 @@ fun HomeworkTeacherScreen(
         } else if (homeworks.isEmpty()) {
             item {
                 EmptyStateGlass(
-                    title = "لا توجد واجبات في هذا التبويب",
-                    subtitle = "أنشئ واجباً تفاعلياً أو واجب دفتر جديد لطلبتك من زر (+ واجب جديد).",
+                    title = stringResource(R.string.hw_teacher_empty_title),
+                    subtitle = stringResource(R.string.hw_teacher_empty_subtitle),
                     icon = "📝",
-                    actionButtonText = "+ إنشاء واجب جديد",
+                    actionButtonText = stringResource(R.string.hw_teacher_empty_cta),
                     onActionClick = { viewModel.openHomeworkComposer() }
                 )
             }
@@ -266,21 +276,54 @@ fun HomeworkTeacherScreen(
 
                         Text(hw.title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(15f), maxLines = 2, overflow = TextOverflow.Ellipsis)
 
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            hw.versionNumber?.let { ver ->
+                                GlassPill(
+                                    text = stringResource(R.string.hw_v2_version_badge, ver),
+                                    color = CyanAccent,
+                                    bgColor = CyanAccent.copy(alpha = 0.12f)
+                                )
+                            }
+                            hw.draftVersionNumber?.let { dVer ->
+                                GlassPill(
+                                    text = stringResource(R.string.hw_teacher_draft_version_pill, dVer),
+                                    color = WarmAmber,
+                                    bgColor = WarmAmber.copy(alpha = 0.14f)
+                                )
+                            }
+                            if (hw.attemptsCount > 0) {
+                                GlassPill(
+                                    text = stringResource(R.string.hw_teacher_attempts_pill, hw.attemptsCount),
+                                    color = TextSecondary,
+                                    bgColor = GlassSurface
+                                )
+                            }
+                        }
+
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("📅 التسليم: ${hw.dueDate}", color = TextMuted, fontSize = tanweerTextSize(11f))
+                            Text(stringResource(R.string.hw_teacher_due_date, hw.dueDate), color = TextMuted, fontSize = tanweerTextSize(11f))
                             Text(
-                                text = "سلّم ${hw.submittedCount}/${hw.totalStudents} • للمراجعة: ${hw.needsReviewCount}",
+                                text = stringResource(R.string.hw_teacher_submissions_summary, hw.submittedCount, hw.totalStudents, hw.needsReviewCount),
                                 color = if (hw.needsReviewCount > 0) WarmAmber else CyanAccent,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = tanweerTextSize(11f)
                             )
                         }
 
+                        val publishBtnText = stringResource(R.string.hw_teacher_publish_btn)
+                        val deleteBtnText = stringResource(R.string.common_delete)
+                        val reviewsBtnText = stringResource(R.string.hw_teacher_reviews_btn, hw.submittedCount)
+                        val analyticsBtnText = stringResource(R.string.hw_teacher_analytics_btn)
+                        val editBtnText = stringResource(R.string.common_edit)
+                        val versionsBtnText = stringResource(R.string.hw_teacher_versions_btn)
+                        val remindBtnText = stringResource(R.string.hw_teacher_remind_btn)
+                        val closeBtnText = stringResource(R.string.hw_teacher_close_btn)
+                        val archiveBtnText = stringResource(R.string.hw_teacher_archive_btn)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             if (hw.status == "DRAFT") {
                                 item {
                                     GlassButton(
-                                        text = "نشر 🚀",
+                                        text = publishBtnText,
                                         size = GlassButtonSize.COMPACT,
                                         color = EmeraldGreen,
                                         textColor = TextOnAccent,
@@ -288,7 +331,7 @@ fun HomeworkTeacherScreen(
                                             scope.launch {
                                                 viewModel.homeworkV2Repository.publishHomeworkV2(hw.id)
                                                     .onSuccess {
-                                                        Toast.makeText(context, "تم نشر الواجب وإشعار الطلبة", Toast.LENGTH_SHORT).show()
+                                                        Toast.makeText(context, context.getString(R.string.hw_teacher_published_toast), Toast.LENGTH_SHORT).show()
                                                         reloadTeacherHomeworks()
                                                     }
                                                     .onFailure { Toast.makeText(context, it.message, Toast.LENGTH_SHORT).show() }
@@ -298,7 +341,7 @@ fun HomeworkTeacherScreen(
                                 }
                                 item {
                                     GlassOutlinedButton(
-                                        text = "حذف",
+                                        text = deleteBtnText,
                                         size = GlassButtonSize.COMPACT,
                                         borderColor = RubyRed,
                                         textColor = RubyRed,
@@ -309,7 +352,7 @@ fun HomeworkTeacherScreen(
                             if (hw.status != "DRAFT") {
                                 item {
                                     GlassButton(
-                                        text = "التسليمات والمراجعة (${hw.submittedCount})",
+                                        text = reviewsBtnText,
                                         size = GlassButtonSize.COMPACT,
                                         color = CyanAccent,
                                         textColor = TextOnAccent,
@@ -318,7 +361,7 @@ fun HomeworkTeacherScreen(
                                 }
                                 item {
                                     GlassOutlinedButton(
-                                        text = "التحليلات 📊",
+                                        text = analyticsBtnText,
                                         size = GlassButtonSize.COMPACT,
                                         onClick = { reportFocusHomeworkId = hw.id }
                                     )
@@ -326,15 +369,33 @@ fun HomeworkTeacherScreen(
                             }
                             item {
                                 GlassOutlinedButton(
-                                    text = "تعديل",
+                                    text = editBtnText,
                                     size = GlassButtonSize.COMPACT,
                                     onClick = { viewModel.openHomeworkComposer(editHomeworkId = hw.id) }
                                 )
                             }
+                            if (hw.status != "DRAFT") {
+                                item {
+                                    GlassOutlinedButton(
+                                        text = versionsBtnText,
+                                        size = GlassButtonSize.COMPACT,
+                                        onClick = {
+                                            scope.launch {
+                                                viewModel.homeworkV2Repository.getHomeworkVersions(hw.id)
+                                                    .onSuccess { res ->
+                                                        versionHistoryTitle = hw.title
+                                                        versionHistoryList = res.versions
+                                                    }
+                                                    .onFailure { Toast.makeText(context, it.message, Toast.LENGTH_SHORT).show() }
+                                            }
+                                        }
+                                    )
+                                }
+                            }
                             if (hw.status == "PUBLISHED") {
                                 item {
                                     GlassOutlinedButton(
-                                        text = "تذكير 🔔",
+                                        text = remindBtnText,
                                         size = GlassButtonSize.COMPACT,
                                         borderColor = WarmAmber,
                                         textColor = WarmAmber,
@@ -342,7 +403,7 @@ fun HomeworkTeacherScreen(
                                             scope.launch {
                                                 viewModel.homeworkV2Repository.remindHomeworkV2(hw.id)
                                                     .onSuccess { res ->
-                                                        Toast.makeText(context, res.message ?: "تم إرسال التذكير", Toast.LENGTH_SHORT).show()
+                                                        Toast.makeText(context, res.message ?: context.getString(R.string.hw_teacher_reminded_toast), Toast.LENGTH_SHORT).show()
                                                     }
                                                     .onFailure { Toast.makeText(context, it.message, Toast.LENGTH_SHORT).show() }
                                             }
@@ -351,7 +412,7 @@ fun HomeworkTeacherScreen(
                                 }
                                 item {
                                     GlassOutlinedButton(
-                                        text = "إغلاق",
+                                        text = closeBtnText,
                                         size = GlassButtonSize.COMPACT,
                                         onClick = {
                                             scope.launch {
@@ -366,7 +427,7 @@ fun HomeworkTeacherScreen(
                             if (hw.status == "CLOSED") {
                                 item {
                                     GlassOutlinedButton(
-                                        text = "أرشفة",
+                                        text = archiveBtnText,
                                         size = GlassButtonSize.COMPACT,
                                         onClick = {
                                             scope.launch {
@@ -389,8 +450,8 @@ fun HomeworkTeacherScreen(
         AlertDialog(
             onDismissRequest = { deleteCandidate = null },
             containerColor = MidnightSurface,
-            title = { Text("حذف مسودة الواجب", color = RubyRed, fontWeight = FontWeight.Bold) },
-            text = { Text("هل تريد حذف مسودة \"${deleteCandidate!!.title}\" نهائياً؟", color = TextPrimary) },
+            title = { Text(stringResource(R.string.hw_teacher_delete_draft_title), color = RubyRed, fontWeight = FontWeight.Bold) },
+            text = { Text(stringResource(R.string.hw_teacher_delete_draft_msg, deleteCandidate!!.title), color = TextPrimary) },
             confirmButton = {
                 TextButton(onClick = {
                     val target = deleteCandidate!!
@@ -404,12 +465,85 @@ fun HomeworkTeacherScreen(
                             .onFailure { Toast.makeText(context, it.message, Toast.LENGTH_SHORT).show() }
                     }
                 }) {
-                    Text("حذف", color = RubyRed)
+                    Text(stringResource(R.string.common_delete), color = RubyRed)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deleteCandidate = null }) {
-                    Text("إلغاء", color = TextSecondary)
+                    Text(stringResource(R.string.common_cancel), color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (versionHistoryTitle != null) {
+        AlertDialog(
+            modifier = Modifier.testTag("teacher_versions_dialog"),
+            onDismissRequest = { versionHistoryTitle = null },
+            containerColor = MidnightSurface,
+            title = {
+                Text(
+                    stringResource(R.string.hw_teacher_versions_dialog_title, versionHistoryTitle!!),
+                    color = CyanAccent,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                if (versionHistoryList.isEmpty()) {
+                    Text(stringResource(R.string.hw_teacher_versions_empty), color = TextSecondary)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        versionHistoryList.forEach { ver ->
+                            GlassCard(
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "v${ver.versionNumber} • ${ver.title}",
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        GlassPill(
+                                            text = HomeworkV2StatusLabels.versionStatusLabel(ver.versionStatus),
+                                            color = if (ver.versionStatus == "PUBLISHED") EmeraldGreen else WarmAmber,
+                                            bgColor = if (ver.versionStatus == "PUBLISHED") EmeraldGreen.copy(alpha = 0.14f) else WarmAmber.copy(alpha = 0.14f)
+                                        )
+                                    }
+                                    Text(
+                                        stringResource(R.string.hw_teacher_version_meta, ver.questionsCount, ver.totalPoints.toInt(), ver.attemptsCount),
+                                        color = TextSecondary,
+                                        fontSize = tanweerTextSize(11f)
+                                    )
+                                    ver.publishReason?.takeIf { it.isNotBlank() }?.let { reason ->
+                                        Text(
+                                            stringResource(R.string.hw_teacher_version_reason, reason),
+                                            color = CyanAccent,
+                                            fontSize = tanweerTextSize(11f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    modifier = Modifier.testTag("teacher_versions_close_button"),
+                    onClick = { versionHistoryTitle = null }
+                ) {
+                    Text(stringResource(R.string.common_close), color = CyanAccent)
                 }
             }
         )

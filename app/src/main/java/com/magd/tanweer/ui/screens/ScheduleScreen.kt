@@ -47,14 +47,42 @@ import com.magd.tanweer.ui.GroupSyncSource
 import com.magd.tanweer.ui.TanweerViewModel
 import com.magd.tanweer.ui.components.*
 import com.magd.tanweer.ui.theme.*
+import com.magd.tanweer.util.AppLocaleManager
 
-val SCHEDULE_DAYS = listOf(
-    0 to "الأحد",
-    1 to "الإثنين",
-    2 to "الثلاثاء",
-    3 to "الأربعاء",
-    4 to "الخميس"
-)
+private val SCHEDULE_DAY_IDS = listOf(0, 1, 2, 3, 4)
+
+fun scheduleDayName(dayOfWeek: Int): String = when (dayOfWeek) {
+    0 -> AppLocaleManager.str(R.string.date_day_sunday, "الأحد")
+    1 -> AppLocaleManager.str(R.string.date_day_monday, "الإثنين")
+    2 -> AppLocaleManager.str(R.string.date_day_tuesday, "الثلاثاء")
+    3 -> AppLocaleManager.str(R.string.date_day_wednesday, "الأربعاء")
+    4 -> AppLocaleManager.str(R.string.date_day_thursday, "الخميس")
+    else -> AppLocaleManager.str(R.string.schedule_day_fallback, "اليوم")
+}
+
+@Composable
+private fun localizedScheduleDay(dayOfWeek: Int): String = when (dayOfWeek) {
+    0 -> stringResource(R.string.date_day_sunday)
+    1 -> stringResource(R.string.date_day_monday)
+    2 -> stringResource(R.string.date_day_tuesday)
+    3 -> stringResource(R.string.date_day_wednesday)
+    4 -> stringResource(R.string.date_day_thursday)
+    else -> stringResource(R.string.schedule_day_fallback)
+}
+
+@Composable
+private fun localizedPeriodTitle(periodOrder: Int): String = when (periodOrder) {
+    1 -> stringResource(R.string.schedule_period_full_1)
+    2 -> stringResource(R.string.schedule_period_full_2)
+    3 -> stringResource(R.string.schedule_period_full_3)
+    4 -> stringResource(R.string.schedule_period_full_4)
+    5 -> stringResource(R.string.schedule_period_full_5)
+    6 -> stringResource(R.string.schedule_period_full_6)
+    else -> stringResource(R.string.schedule_period_full_fallback, periodOrder)
+}
+
+val SCHEDULE_DAYS: List<Pair<Int, String>>
+    get() = SCHEDULE_DAY_IDS.map { it to scheduleDayName(it) }
 
 val PERIOD_DEFAULT_TIMES = listOf(
     1 to ("08:00" to "08:45"),
@@ -161,13 +189,13 @@ fun ScheduleScreen(
                 ) {
                     Column {
                         Text(
-                            text = "📅 جدول الحصص الأسبوعي",
+                            text = stringResource(R.string.schedule_header_title),
                             fontSize = tanweerTextSize(20f),
                             fontWeight = FontWeight.Black,
                             color = CyanAccent
                         )
                         Text(
-                            text = "$currentGradeName • $filledSlotsCount من 30 حصة",
+                            text = stringResource(R.string.schedule_header_subtitle, currentGradeName, filledSlotsCount),
                             fontSize = tanweerTextSize(12f),
                             color = TextSecondary
                         )
@@ -182,7 +210,7 @@ fun ScheduleScreen(
                             onClick = {
                                 viewModel.syncSchedule(activeGroupId, isRefresh = true)
                                 viewModel.loadScheduleData(activeGroupId)
-                                Toast.makeText(context, "جاري مزامنة الجدول من الخادم 🔄", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.schedule_sync_toast), Toast.LENGTH_SHORT).show()
                             },
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
@@ -190,7 +218,7 @@ fun ScheduleScreen(
                                 .border(1.dp, GlassBorderSubtle, RoundedCornerShape(12.dp))
                                 .size(38.dp)
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "تحديث الجدول", tint = CyanAccent, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.schedule_refresh_cd), tint = CyanAccent, modifier = Modifier.size(18.dp))
                         }
 
                         // View Mode Switcher
@@ -204,7 +232,7 @@ fun ScheduleScreen(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = if (isFullWeekView) "عرض الجدول" else "عرض القائمة",
+                                    text = stringResource(if (isFullWeekView) R.string.schedule_view_board else R.string.schedule_view_list),
                                     fontSize = tanweerTextSize(12f),
                                     color = CyanAccent,
                                     fontWeight = FontWeight.Bold,
@@ -237,9 +265,9 @@ fun ScheduleScreen(
                 item {
                     GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = WarmAmber.copy(alpha = 0.55f)) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("تعذر التحقق من صلاحيات الجدول", color = WarmAmber, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.schedule_meta_error_title), color = WarmAmber, fontWeight = FontWeight.Bold)
                             Text(scopedScheduleMetaSyncState.message, color = TextSecondary, fontSize = tanweerTextSize(11f))
-                            GlassButton(text = "إعادة التحقق", color = CyanAccent, textColor = TextOnAccent, onClick = { viewModel.loadScheduleData(activeGroupId) })
+                            GlassButton(text = stringResource(R.string.schedule_meta_error_retry), color = CyanAccent, textColor = TextOnAccent, onClick = { viewModel.loadScheduleData(activeGroupId) })
                         }
                     }
                 }
@@ -248,9 +276,9 @@ fun ScheduleScreen(
                 item {
                     GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = WarmAmber.copy(alpha = 0.55f)) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("تعذر تحميل مقترحات الجدول", color = WarmAmber, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.schedule_proposals_error_title), color = WarmAmber, fontWeight = FontWeight.Bold)
                             Text(scopedScheduleProposalsSyncState.message, color = TextSecondary, fontSize = tanweerTextSize(11f))
-                            GlassButton(text = "إعادة تحميل المقترحات", color = CyanAccent, textColor = TextOnAccent, onClick = { viewModel.loadScheduleProposals(activeGroupId) })
+                            GlassButton(text = stringResource(R.string.schedule_proposals_error_retry), color = CyanAccent, textColor = TextOnAccent, onClick = { viewModel.loadScheduleProposals(activeGroupId) })
                         }
                     }
                 }
@@ -259,7 +287,7 @@ fun ScheduleScreen(
 
             if (!canFillEmptyScheduleSlots) {
                 item {
-                    PendingSyncEmptyState(dataLabel = "الجدول الأسبوعي", syncState = scopedScheduleSyncState)
+                    PendingSyncEmptyState(dataLabel = stringResource(R.string.schedule_weekly_data_label), syncState = scopedScheduleSyncState)
                 }
             }
 
@@ -281,10 +309,14 @@ fun ScheduleScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = if (allSlots.isEmpty() && !canFillEmptyScheduleSlots) "🔄 التحقق من الجدول"
-                                           else if (allSlots.isEmpty()) "🌟 المساهمة في بناء الجدول"
-                                           else if (isStaffWithDirectEdit) "🛠️ تحرير مباشر (معلم / إدارة)"
-                                           else "👁️ جدول الشعبة التشاركي",
+                                    text = stringResource(
+                                        when {
+                                            allSlots.isEmpty() && !canFillEmptyScheduleSlots -> R.string.schedule_mode_verifying
+                                            allSlots.isEmpty() -> R.string.schedule_mode_contribute
+                                            isStaffWithDirectEdit -> R.string.schedule_mode_direct
+                                            else -> R.string.schedule_mode_shared
+                                        }
+                                    ),
                                     fontSize = tanweerTextSize(13f),
                                     fontWeight = FontWeight.Bold,
                                     color = if (isStaffWithDirectEdit) CyanAccent else TextPrimary
@@ -296,10 +328,14 @@ fun ScheduleScreen(
                                 )
                             }
                             Text(
-                                text = if (allSlots.isEmpty() && !canFillEmptyScheduleSlots) "لا يمكن تفعيل إضافة الحصص قبل تأكيد حالة الجدول من الخادم."
-                                       else if (allSlots.isEmpty()) "الجدول غير معبأ بعد: يمكن لجميع الطلاب والمعلمين إدخال الحصص الأولى مباشرة!"
-                                       else if (isStaffWithDirectEdit) "بصفتك معلماً أو مديراً، يمكنك الضغط على أي حصة لتعديلها مباشرة؛ ويُحدّث الجدول من الخادم بعد الحفظ."
-                                       else "قاعدة الجدول: الخانة الفارغة تُملأ مباشرة؛ والخانة المشغولة ينقلك الضغط عليها لتقديم مقترح تعديل مع سبب للتصويت 🗳️.",
+                                text = stringResource(
+                                    when {
+                                        allSlots.isEmpty() && !canFillEmptyScheduleSlots -> R.string.schedule_mode_desc_verifying
+                                        allSlots.isEmpty() -> R.string.schedule_mode_desc_contribute
+                                        isStaffWithDirectEdit -> R.string.schedule_mode_desc_direct
+                                        else -> R.string.schedule_mode_desc_shared
+                                    }
+                                ),
                                 fontSize = tanweerTextSize(11f),
                                 color = TextSecondary,
                                 lineHeight = tanweerLineHeight(15f)
@@ -309,7 +345,7 @@ fun ScheduleScreen(
                         if (isStaffWithDirectEdit && allSlots.isNotEmpty()) {
                             Spacer(modifier = Modifier.width(8.dp))
                             GlassPill(
-                                text = "تحرير مباشر مفعل",
+                                text = stringResource(R.string.schedule_direct_edit_badge),
                                 color = CyanAccent,
                                 bgColor = CyanGlow
                             )
@@ -339,19 +375,19 @@ fun ScheduleScreen(
                                 Text("🗳️", fontSize = tanweerTextSize(18f))
                                 Column {
                                     Text(
-                                        text = "مقترحات تعديل الجدول المطروحة للزملاء",
+                                        text = stringResource(R.string.schedule_proposals_banner_title),
                                         fontSize = tanweerTextSize(12f),
                                         fontWeight = FontWeight.Bold,
                                         color = TextPrimary
                                     )
                                     Text(
-                                        text = "يوجد $pendingProposalsCount مقترح قيد التصويت والمراجعة",
+                                        text = stringResource(R.string.schedule_proposals_banner_count, pendingProposalsCount),
                                         fontSize = tanweerTextSize(10f),
                                         color = WarmAmber
                                     )
                                 }
                             }
-                            GlassPill(text = "عرض وتصويت 👁️", color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.2f))
+                            GlassPill(text = stringResource(R.string.schedule_proposals_banner_cta), color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.2f))
                         }
                     }
                 }
@@ -362,10 +398,10 @@ fun ScheduleScreen(
                 item {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = if (isStaffWithDirectEdit)
-                                "اضغط على أي خانة لتعديل الحصة مباشرة وحفظها ومزامنتها دون تصويت:"
-                            else
-                                "قاعدة الحصص: الخانات الفارغة تُملأ مباشرة ＋، والحصص القائمة يُطرح عليها مقترح تصويت 💡:",
+                            text = stringResource(
+                                if (isStaffWithDirectEdit) R.string.schedule_board_hint_direct
+                                else R.string.schedule_board_hint_shared
+                            ),
                             fontSize = tanweerTextSize(12f),
                             color = TextMuted,
                             modifier = Modifier.padding(bottom = 6.dp)
@@ -398,7 +434,8 @@ fun ScheduleScreen(
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        SCHEDULE_DAYS.forEach { (dayIndex, dayName) ->
+                        SCHEDULE_DAY_IDS.forEach { dayIndex ->
+                            val dayName = localizedScheduleDay(dayIndex)
                             val isSelected = selectedDayForList == dayIndex
                             val daySlotsCount = allSlots.count { it.dayOfWeek == dayIndex }
                             Box(
@@ -432,14 +469,14 @@ fun ScheduleScreen(
 
                 // Day Periods Header
                 item {
-                    val dayName = SCHEDULE_DAYS.find { it.first == selectedDayForList }?.second ?: "اليوم"
+                    val dayName = localizedScheduleDay(selectedDayForList)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "حصص يوم $dayName:",
+                            text = stringResource(R.string.schedule_day_periods_title, dayName),
                             fontSize = tanweerTextSize(13f),
                             fontWeight = FontWeight.Bold,
                             color = CyanAccent
@@ -454,7 +491,7 @@ fun ScheduleScreen(
                             ) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = null, tint = WarmAmber, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("نسخ اليوم", fontSize = tanweerTextSize(11f), color = WarmAmber)
+                                Text(stringResource(R.string.schedule_copy_day_btn), fontSize = tanweerTextSize(11f), color = WarmAmber)
                             }
                         }
                     }
@@ -489,7 +526,7 @@ fun ScheduleScreen(
         // -------------------------------------------------------------
         activeEditingCell?.let { (dayIndex, slotOrder) ->
             val existingSlot = allSlots.find { it.dayOfWeek == dayIndex && it.slotOrder == slotOrder }
-            val dayName = SCHEDULE_DAYS.find { it.first == dayIndex }?.second ?: "اليوم"
+            val dayName = localizedScheduleDay(dayIndex)
             val defaultTime = com.magd.tanweer.util.AcademicTimeEngine.getDefaultPeriodTime(slotOrder)
 
             SubjectPickerSheet(
@@ -516,7 +553,7 @@ fun ScheduleScreen(
                                 Toast.makeText(context, mutationResult.message, Toast.LENGTH_LONG).show()
                             },
                             onFailure = { error ->
-                                Toast.makeText(context, error.localizedMessage ?: "تعذر حفظ الحصة في الجدول", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, error.localizedMessage ?: context.getString(R.string.schedule_slot_save_error), Toast.LENGTH_LONG).show()
                             }
                         )
                     }
@@ -529,7 +566,7 @@ fun ScheduleScreen(
                                 Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
                             },
                             onFailure = { error ->
-                                Toast.makeText(context, error.localizedMessage ?: "تعذر تفريغ الخانة في الخادم", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, error.localizedMessage ?: context.getString(R.string.schedule_slot_delete_error), Toast.LENGTH_LONG).show()
                             }
                         )
                     }
@@ -539,7 +576,7 @@ fun ScheduleScreen(
         }
 
         // -------------------------------------------------------------
-        // SCHEDULE PROPOSAL DIALOG ("اقتراح تعديل حصة")
+        // SCHEDULE PROPOSAL DIALOG
         // -------------------------------------------------------------
         activeProposalCell?.let { (dayIndex, slotOrder) ->
             val existingSlot = allSlots.find { it.dayOfWeek == dayIndex && it.slotOrder == slotOrder }
@@ -587,7 +624,7 @@ fun ScheduleScreen(
                             endTime = s.endTime
                         )
                     }
-                    Toast.makeText(context, "تم نسخ الحصص بنجاح", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.schedule_copy_day_success), Toast.LENGTH_SHORT).show()
                     isCopyDayDialogOpen = false
                 }
             )
@@ -647,7 +684,7 @@ fun CanvasSchoolTimetableBoard(
                         .background(Color(0x2200E5FF)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = "اليوم", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Black, color = CyanAccent)
+                    Text(text = stringResource(R.string.schedule_board_day_header), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Black, color = CyanAccent)
                 }
 
                 Spacer(modifier = Modifier.width(6.dp))
@@ -655,13 +692,13 @@ fun CanvasSchoolTimetableBoard(
                 // 6 Period Headers
                 for (p in 1..6) {
                     val periodTitle = when (p) {
-                        1 -> "الأولى ❶"
-                        2 -> "الثانية ❷"
-                        3 -> "الثالثة ❸"
-                        4 -> "الرابعة ❹"
-                        5 -> "الخامسة ❺"
-                        6 -> "السادسة ❻"
-                        else -> "حصة $p"
+                        1 -> stringResource(R.string.schedule_period_board_1)
+                        2 -> stringResource(R.string.schedule_period_board_2)
+                        3 -> stringResource(R.string.schedule_period_board_3)
+                        4 -> stringResource(R.string.schedule_period_board_4)
+                        5 -> stringResource(R.string.schedule_period_board_5)
+                        6 -> stringResource(R.string.schedule_period_board_6)
+                        else -> stringResource(R.string.schedule_period_board_fallback, p)
                     }
                     val timeHint = PERIOD_DEFAULT_TIMES.find { it.first == p }?.second?.first ?: ""
 
@@ -698,7 +735,8 @@ fun CanvasSchoolTimetableBoard(
             Spacer(modifier = Modifier.height(8.dp))
 
             // 5 Day Rows (Sunday to Thursday)
-            SCHEDULE_DAYS.forEach { (dayIndex, dayName) ->
+            SCHEDULE_DAY_IDS.forEach { dayIndex ->
+                val dayName = localizedScheduleDay(dayIndex)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -865,7 +903,7 @@ fun CanvasTimetableCell(
                 verticalArrangement = Arrangement.Center
             ) {
                 Text(text = "＋", fontSize = tanweerTextSize(15f), color = CyanAccent.copy(alpha = 0.7f), fontWeight = FontWeight.Bold)
-                Text(text = "فارغة", fontSize = tanweerTextSize(9f), color = TextMuted)
+                Text(text = stringResource(R.string.schedule_cell_empty), fontSize = tanweerTextSize(9f), color = TextMuted)
             }
         }
     }
@@ -881,15 +919,7 @@ fun SinglePeriodSlotCard(
     onClick: () -> Unit
 ) {
     val isOccupied = slot != null
-    val periodTitle = when (periodOrder) {
-        1 -> "الحصة الأولى"
-        2 -> "الحصة الثانية"
-        3 -> "الحصة الثالثة"
-        4 -> "الحصة الرابعة"
-        5 -> "الحصة الخامسة"
-        6 -> "الحصة السادسة"
-        else -> "الحصة $periodOrder"
-    }
+    val periodTitle = localizedPeriodTitle(periodOrder)
 
     val cellColor = if (isOccupied) {
         val rawHex = slot!!.colorHex ?: "#00E5FF"
@@ -941,7 +971,9 @@ fun SinglePeriodSlotCard(
                         )
                     }
                     Text(
-                        text = slot?.subjectName ?: if (canDirectEdit) "خانة فارغة (اضغط لإضافة مادة)" else "خانة غير مسجلة (اضغط لاقتراح مادة)",
+                        text = slot?.subjectName ?: stringResource(
+                            if (canDirectEdit) R.string.schedule_slot_empty_direct else R.string.schedule_slot_empty_propose
+                        ),
                         fontSize = tanweerTextSize(14f),
                         fontWeight = if (isOccupied) FontWeight.Bold else FontWeight.Normal,
                         color = if (isOccupied) TextPrimary else TextMuted
@@ -950,20 +982,20 @@ fun SinglePeriodSlotCard(
             }
 
             if (slot?.syncStatus == "PENDING") {
-                GlassPill(text = "قيد المزامنة ⏳", color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.2f))
+                GlassPill(text = stringResource(R.string.schedule_sync_pending_pill), color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.2f))
             } else if (slot?.syncStatus == "FAILED") {
-                GlassPill(text = "فشل الحفظ ⚠️", color = RubyRed, bgColor = RubyRed.copy(alpha = 0.2f))
+                GlassPill(text = stringResource(R.string.schedule_sync_failed_pill), color = RubyRed, bgColor = RubyRed.copy(alpha = 0.2f))
             } else if (canDirectEdit) {
                 if (isOccupied) {
-                    GlassPill(text = "تعديل ✏️", color = CyanAccent, bgColor = CyanGlow)
+                    GlassPill(text = stringResource(R.string.schedule_action_edit_pill), color = CyanAccent, bgColor = CyanGlow)
                 } else {
-                    GlassPill(text = "إضافة ＋", color = CyanAccent, bgColor = CyanGlow)
+                    GlassPill(text = stringResource(R.string.schedule_action_add_pill), color = CyanAccent, bgColor = CyanGlow)
                 }
             } else {
                 if (isOccupied) {
-                    GlassPill(text = "اقتراح تعديل 💡", color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.2f))
+                    GlassPill(text = stringResource(R.string.schedule_action_propose_pill), color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.2f))
                 } else {
-                    GlassPill(text = "إضافة ＋", color = CyanAccent, bgColor = CyanGlow)
+                    GlassPill(text = stringResource(R.string.schedule_action_add_pill), color = CyanAccent, bgColor = CyanGlow)
                 }
             }
         }
@@ -971,7 +1003,7 @@ fun SinglePeriodSlotCard(
 }
 
 // -------------------------------------------------------------
-// SUBJECT PICKER BOTTOM SHEET ("اختيار مادة")
+// SUBJECT PICKER BOTTOM SHEET
 // -------------------------------------------------------------
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -999,15 +1031,7 @@ fun SubjectPickerSheet(
     var startTime by remember { mutableStateOf(existingSlot?.startTime ?: defaultTime.first) }
     var endTime by remember { mutableStateOf(existingSlot?.endTime ?: defaultTime.second) }
 
-    val periodTitle = when (slotOrder) {
-        1 -> "الحصة الأولى"
-        2 -> "الحصة الثانية"
-        3 -> "الحصة الثالثة"
-        4 -> "الحصة الرابعة"
-        5 -> "الحصة الخامسة"
-        6 -> "الحصة السادسة"
-        else -> "الحصة $slotOrder"
-    }
+    val periodTitle = localizedPeriodTitle(slotOrder)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1030,13 +1054,13 @@ fun SubjectPickerSheet(
                     ) {
                         Column {
                             Text(
-                                text = "?????? ???? ??",
+                                text = stringResource(R.string.schedule_picker_title),
                                 fontSize = tanweerTextSize(18f),
                                 fontWeight = FontWeight.Black,
                                 color = CyanAccent
                             )
                             Text(
-                                text = "$dayName ? $periodTitle ($startTime - $endTime)",
+                                text = stringResource(R.string.schedule_picker_subtitle, dayName, periodTitle, startTime, endTime),
                                 fontSize = tanweerTextSize(12f),
                                 color = TextSecondary
                             )
@@ -1098,14 +1122,14 @@ fun SubjectPickerSheet(
                         GlassTextField(
                             value = startTime,
                             onValueChange = { startTime = it },
-                            label = "??? ?????",
+                            label = stringResource(R.string.schedule_start_time_label),
                             placeholder = "08:00",
                             modifier = Modifier.weight(1f)
                         )
                         GlassTextField(
                             value = endTime,
                             onValueChange = { endTime = it },
-                            label = "??? ????????",
+                            label = stringResource(R.string.schedule_end_time_label),
                             placeholder = "08:45",
                             modifier = Modifier.weight(1f)
                         )
@@ -1121,14 +1145,17 @@ fun SubjectPickerSheet(
                 ) {
                     if (existingSlot != null) {
                         GlassOutlinedButton(
-                            text = "????? ???",
+                            text = stringResource(R.string.schedule_clear_slot_action),
                             onClick = onDelete,
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                         )
                     }
 
                     GlassButton(
-                        text = if (existingSlot != null) "????? ?????" else "????? ?? ??????",
+                        text = stringResource(
+                            if (existingSlot != null) R.string.schedule_save_changes_action
+                            else R.string.schedule_add_to_schedule_action
+                        ),
                         enabled = selectedSubject != null,
                         onClick = {
                             selectedSubject?.let { subject ->
@@ -1147,7 +1174,7 @@ fun SubjectPickerSheet(
 }
 
 // -------------------------------------------------------------
-// SCHEDULE PROPOSAL DIALOG ("اقتراح تعديل حصة")
+// SCHEDULE PROPOSAL DIALOG
 // -------------------------------------------------------------
 @Composable
 fun ScheduleProposalDialog(
@@ -1158,7 +1185,7 @@ fun ScheduleProposalDialog(
     onDismiss: () -> Unit,
     onSubmit: (oldSubjectId: String?, newSubjectId: String, reason: String) -> Unit
 ) {
-    val dayName = SCHEDULE_DAYS.find { it.first == dayIndex }?.second ?: "اليوم"
+    val dayName = localizedScheduleDay(dayIndex)
     var selectedSubject by remember { mutableStateOf<SubjectItem?>(null) }
     var reason by remember { mutableStateOf("") }
 
@@ -1169,13 +1196,16 @@ fun ScheduleProposalDialog(
                 Text("💡", fontSize = tanweerTextSize(20f))
                 Column {
                     Text(
-                        text = if (existingSlot == null) "اقتراح ملء خانة فارغة في الجدول" else "اقتراح تعديل حصة",
+                        text = stringResource(
+                            if (existingSlot == null) R.string.schedule_proposal_fill_title
+                            else R.string.schedule_proposal_edit_title
+                        ),
                         color = CyanAccent,
                         fontWeight = FontWeight.Bold,
                         fontSize = tanweerTextSize(17f)
                     )
                     Text(
-                        text = "$dayName — الحصة $slotOrder",
+                        text = stringResource(R.string.schedule_proposal_day_period, dayName, slotOrder),
                         color = TextSecondary,
                         fontSize = tanweerTextSize(12f)
                     )
@@ -1194,9 +1224,9 @@ fun ScheduleProposalDialog(
                         .padding(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("الحصة الحالية:", fontSize = tanweerTextSize(11f), color = TextMuted)
+                        Text(stringResource(R.string.schedule_proposal_current_slot), fontSize = tanweerTextSize(11f), color = TextMuted)
                         Text(
-                            text = existingSlot?.let { "${it.subjectIcon} ${it.subjectName}" } ?: "فارغة (غير محددة)",
+                            text = existingSlot?.let { "${it.subjectIcon} ${it.subjectName}" } ?: stringResource(R.string.schedule_proposal_empty_slot),
                             fontSize = tanweerTextSize(12f),
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary
@@ -1205,7 +1235,7 @@ fun ScheduleProposalDialog(
                 }
 
                 // New Subject selection
-                Text("المادة المقترحة:", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent)
+                Text(stringResource(R.string.schedule_proposal_suggested_subject), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent)
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     modifier = Modifier
@@ -1241,12 +1271,21 @@ fun ScheduleProposalDialog(
                     }
                 }
 
-                // Reason input: لماذا؟
-                Text("لماذا؟ (سبب الاقتراح):", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent)
+                // Reason input
+                Text(stringResource(R.string.schedule_proposal_reason_label), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent)
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
-                    placeholder = { Text(if (existingSlot == null) "مثلاً: إضافة حصة الرياضيات في هذه الخانة..." else "مثلاً: تغيير المدرس أو تبديل الحصة...", fontSize = tanweerTextSize(11f), color = TextMuted) },
+                    placeholder = {
+                        Text(
+                            stringResource(
+                                if (existingSlot == null) R.string.schedule_proposal_reason_empty_hint
+                                else R.string.schedule_proposal_reason_edit_hint
+                            ),
+                            fontSize = tanweerTextSize(11f),
+                            color = TextMuted
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -1259,7 +1298,7 @@ fun ScheduleProposalDialog(
                 )
 
                 Text(
-                    text = "ℹ️ سيُطرح الاقتراح لتصويت الشعبة ويُعتمد رسمياً بعد الموافقة.",
+                    text = stringResource(R.string.schedule_proposal_vote_note),
                     fontSize = tanweerTextSize(10f),
                     color = TextSecondary
                 )
@@ -1267,7 +1306,7 @@ fun ScheduleProposalDialog(
         },
         confirmButton = {
             GlassButton(
-                text = "إرسال الاقتراح",
+                text = stringResource(R.string.schedule_proposal_submit_btn),
                 enabled = selectedSubject != null && reason.isNotBlank(),
                 onClick = {
                     selectedSubject?.let { subj ->
@@ -1277,7 +1316,7 @@ fun ScheduleProposalDialog(
             )
         },
         dismissButton = {
-            GlassOutlinedButton(text = "إلغاء", onClick = onDismiss)
+            GlassOutlinedButton(text = stringResource(R.string.common_cancel), onClick = onDismiss)
         },
         containerColor = MidnightSurface,
         shape = RoundedCornerShape(18.dp)
@@ -1294,14 +1333,14 @@ fun CopyScheduleDayDialog(
     onDismiss: () -> Unit,
     onCopy: (targetDay: Int) -> Unit
 ) {
-    val sourceDayName = SCHEDULE_DAYS.find { it.first == sourceDay }?.second ?: "اليوم"
+    val sourceDayName = localizedScheduleDay(sourceDay)
     var targetDay by remember { mutableIntStateOf(if (sourceDay == 0) 1 else 0) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "نسخ حصص $sourceDayName 📋",
+                text = stringResource(R.string.schedule_copy_dialog_title, sourceDayName),
                 color = CyanAccent,
                 fontWeight = FontWeight.Bold,
                 fontSize = tanweerTextSize(17f)
@@ -1310,11 +1349,12 @@ fun CopyScheduleDayDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "اختر اليوم الهدف لنسخ الحصص إليه:",
+                    text = stringResource(R.string.schedule_copy_dialog_prompt),
                     fontSize = tanweerTextSize(12f),
                     color = TextSecondary
                 )
-                SCHEDULE_DAYS.filter { it.first != sourceDay }.forEach { (dIdx, dName) ->
+                SCHEDULE_DAY_IDS.filter { it != sourceDay }.forEach { dIdx ->
+                    val dName = localizedScheduleDay(dIdx)
                     val isSelected = targetDay == dIdx
                     Box(
                         modifier = Modifier
@@ -1326,7 +1366,7 @@ fun CopyScheduleDayDialog(
                             .padding(10.dp)
                     ) {
                         Text(
-                            text = "نسخ إلى يوم $dName",
+                            text = stringResource(R.string.schedule_copy_to_day, dName),
                             fontSize = tanweerTextSize(13f),
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                             color = if (isSelected) CyanAccent else TextPrimary
@@ -1336,10 +1376,10 @@ fun CopyScheduleDayDialog(
             }
         },
         confirmButton = {
-            GlassButton(text = "تأكيد النسخ", onClick = { onCopy(targetDay) })
+            GlassButton(text = stringResource(R.string.schedule_copy_confirm_btn), onClick = { onCopy(targetDay) })
         },
         dismissButton = {
-            GlassOutlinedButton(text = "إلغاء", onClick = onDismiss)
+            GlassOutlinedButton(text = stringResource(R.string.common_cancel), onClick = onDismiss)
         },
         containerColor = MidnightSurface,
         shape = RoundedCornerShape(18.dp)
@@ -1366,13 +1406,17 @@ fun ScheduleProposalsReviewDialog(
                 Text("🗳️", fontSize = tanweerTextSize(22f))
                 Column {
                     Text(
-                        text = "مقترحات تعديل جدول الشعبة",
+                        text = stringResource(R.string.schedule_proposals_dialog_title),
                         color = CyanAccent,
                         fontWeight = FontWeight.Bold,
                         fontSize = tanweerTextSize(17f)
                     )
                     Text(
-                        text = when { !hasSnapshot -> stringResource(com.magd.tanweer.R.string.schedule_proposals_verifying); syncState is SyncState.Success -> "${proposals.size} مقترح متاح للمراجعة والتصويت"; else -> stringResource(com.magd.tanweer.R.string.schedule_proposals_last_snapshot, proposals.size) },
+                        text = when {
+                            !hasSnapshot -> stringResource(R.string.schedule_proposals_verifying)
+                            syncState is SyncState.Success -> stringResource(R.string.schedule_proposals_available_count, proposals.size)
+                            else -> stringResource(R.string.schedule_proposals_last_snapshot, proposals.size)
+                        },
                         color = TextSecondary,
                         fontSize = tanweerTextSize(11f)
                     )
@@ -1389,7 +1433,7 @@ fun ScheduleProposalsReviewDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     PendingSyncEmptyState(
-                        dataLabel = stringResource(com.magd.tanweer.R.string.schedule_proposals_label),
+                        dataLabel = stringResource(R.string.schedule_proposals_label),
                         syncState = syncState
                     )
                     SyncStatusBar(syncState = syncState, onRefresh = onRefresh)
@@ -1405,13 +1449,13 @@ fun ScheduleProposalsReviewDialog(
                         Text("✨", fontSize = tanweerTextSize(28f))
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "لا توجد مقترحات معلقة حالياً",
+                            text = stringResource(R.string.schedule_proposals_empty_title),
                             fontSize = tanweerTextSize(13f),
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary
                         )
                         Text(
-                            text = "الجدول مستقر ومتفق عليه بين جميع أعضاء الشعبة.",
+                            text = stringResource(R.string.schedule_proposals_empty_subtitle),
                             fontSize = tanweerTextSize(11f),
                             color = TextSecondary,
                             textAlign = TextAlign.Center
@@ -1426,7 +1470,7 @@ fun ScheduleProposalsReviewDialog(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(proposals, key = { it.id }) { prop ->
-                        val dayName = SCHEDULE_DAYS.find { it.first == prop.dayOfWeek }?.second ?: "اليوم"
+                        val dayName = localizedScheduleDay(prop.dayOfWeek)
                         val isPending = prop.status == "PENDING"
 
                         Box(
@@ -1444,7 +1488,7 @@ fun ScheduleProposalsReviewDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "$dayName — الحصة ${prop.slotOrder}",
+                                        text = stringResource(R.string.schedule_proposal_day_period, dayName, prop.slotOrder),
                                         fontSize = tanweerTextSize(12f),
                                         fontWeight = FontWeight.Bold,
                                         color = CyanAccent
@@ -1457,12 +1501,12 @@ fun ScheduleProposalsReviewDialog(
                                         else -> WarmAmber
                                     }
                                     val statusText = when (prop.status) {
-                                        "ACCEPTED", "APPLIED" -> "مقبول ومطبق ✅"
-                                        "REJECTED" -> "مرفوض ❌"
-                                        "EXPIRED" -> "انتهت مهلة التصويت ⌛"
-                                        "CONFLICTED" -> "تعارض مع نسخة الجدول ⚠️"
+                                        "ACCEPTED", "APPLIED" -> stringResource(R.string.schedule_proposal_status_accepted)
+                                        "REJECTED" -> stringResource(R.string.schedule_proposal_status_rejected)
+                                        "EXPIRED" -> stringResource(R.string.schedule_proposal_status_expired)
+                                        "CONFLICTED" -> stringResource(R.string.schedule_proposal_status_conflicted)
                                         "REVIEW_REQUIRED" -> stringResource(R.string.schedule_proposal_status_review_required)
-                                        else -> "قيد التصويت ⏳"
+                                        else -> stringResource(R.string.schedule_proposal_status_pending)
                                     }
                                     GlassPill(text = statusText, color = statusColor, bgColor = statusColor.copy(alpha = 0.15f))
                                 }
@@ -1476,9 +1520,9 @@ fun ScheduleProposalsReviewDialog(
                                 }
 
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("التعديل المقترح:", fontSize = tanweerTextSize(11f), color = TextMuted)
+                                    Text(stringResource(R.string.schedule_proposal_change_label), fontSize = tanweerTextSize(11f), color = TextMuted)
                                     Text(
-                                        text = "${prop.oldSubjectName ?: "فارغة"} ➔ ${prop.newSubjectIcon} ${prop.newSubjectName ?: prop.newSubjectId}",
+                                        text = "${prop.oldSubjectName ?: stringResource(R.string.schedule_cell_empty)} ➔ ${prop.newSubjectIcon} ${prop.newSubjectName ?: prop.newSubjectId}",
                                         fontSize = tanweerTextSize(12f),
                                         fontWeight = FontWeight.Bold,
                                         color = TextPrimary
@@ -1486,7 +1530,7 @@ fun ScheduleProposalsReviewDialog(
                                 }
 
                                 Text(
-                                    text = "السبب: ${prop.reason}",
+                                    text = stringResource(R.string.schedule_proposal_reason_prefix, prop.reason),
                                     fontSize = tanweerTextSize(11f),
                                     color = TextSecondary
                                 )
@@ -1497,7 +1541,7 @@ fun ScheduleProposalsReviewDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "المقترح من: ${prop.proposerName}",
+                                        text = stringResource(R.string.schedule_proposal_by_prefix, prop.proposerName),
                                         fontSize = tanweerTextSize(10f),
                                         color = TextMuted
                                     )
@@ -1527,7 +1571,10 @@ fun ScheduleProposalsReviewDialog(
                                             border = BorderStroke(1.dp, if (prop.myVote == "FOR") EmeraldGreen else GlassBorderSubtle)
                                         ) {
                                             Text(
-                                                text = if (prop.myVote == "FOR") "موافق ✓" else "أوافق 👍",
+                                                text = stringResource(
+                                                    if (prop.myVote == "FOR") R.string.schedule_proposal_vote_for_active
+                                                    else R.string.schedule_proposal_vote_for
+                                                ),
                                                 fontSize = tanweerTextSize(10f),
                                                 color = if (prop.myVote == "FOR") EmeraldGreen else TextSecondary
                                             )
@@ -1541,7 +1588,10 @@ fun ScheduleProposalsReviewDialog(
                                             border = BorderStroke(1.dp, if (prop.myVote == "AGAINST") RubyRed else GlassBorderSubtle)
                                         ) {
                                             Text(
-                                                text = if (prop.myVote == "AGAINST") "معارض ✕" else "أعارض 👎",
+                                                text = stringResource(
+                                                    if (prop.myVote == "AGAINST") R.string.schedule_proposal_vote_against_active
+                                                    else R.string.schedule_proposal_vote_against
+                                                ),
                                                 fontSize = tanweerTextSize(10f),
                                                 color = if (prop.myVote == "AGAINST") RubyRed else TextSecondary
                                             )
@@ -1550,7 +1600,7 @@ fun ScheduleProposalsReviewDialog(
                                     }
                                     if (canManageSchedule) {
                                         Text(
-                                            text = "الحسم يتم عبر التصويت الجماعي الموحد؛ لا يوجد اعتماد إداري منفصل عن أصوات المجموعة.",
+                                            text = stringResource(R.string.schedule_proposal_voting_rule_note),
                                             fontSize = tanweerTextSize(9f),
                                             color = TextMuted,
                                             lineHeight = tanweerLineHeight(13f)
@@ -1564,7 +1614,7 @@ fun ScheduleProposalsReviewDialog(
             }
         },
         confirmButton = {
-            GlassButton(text = "إغلاق", onClick = onDismiss)
+            GlassButton(text = stringResource(R.string.schedule_close_btn), onClick = onDismiss)
         },
         containerColor = MidnightSurface,
         shape = RoundedCornerShape(18.dp)

@@ -1005,6 +1005,28 @@ interface TanweerApiService {
     @DELETE("api/v1/admin/students/{userId}/class-membership")
     suspend fun removeSchoolStudentFromClass(@Path("userId") userId: String): Response<GenericResponse>
 
+    @GET("api/v1/admin/teacher-assignments/meta")
+    suspend fun getAdminTeacherAssignmentsMeta(): Response<com.magd.tanweer.data.model.AdminTeacherAssignmentsMetaResponse>
+
+    @GET("api/v1/admin/teacher-assignments")
+    suspend fun getAdminTeacherAssignments(
+        @Query("groupId") groupId: String? = null,
+        @Query("teacherId") teacherId: String? = null
+    ): Response<com.magd.tanweer.data.model.AdminTeacherAssignmentsListResponse>
+
+    @POST("api/v1/admin/teacher-assignments")
+    suspend fun createAdminTeacherAssignment(
+        @Body req: com.magd.tanweer.data.model.CreateTeacherAssignmentRequest
+    ): Response<com.magd.tanweer.data.model.TeacherAssignmentMutationResponse>
+
+    @DELETE("api/v1/admin/teacher-assignments/{id}")
+    suspend fun deleteAdminTeacherAssignment(
+        @Path("id") assignmentId: String
+    ): Response<com.magd.tanweer.data.model.TeacherAssignmentMutationResponse>
+
+    @GET("api/v1/admin/teacher-assignments/audit-report")
+    suspend fun getTeacherAssignmentsAuditReport(): Response<com.magd.tanweer.data.model.TeacherAssignmentsAuditReportResponse>
+
     @GET("api/v1/homeworks")
     suspend fun getHomeworks(@Query("groupId") groupId: String): Response<HomeworksResponse>
 
@@ -1037,7 +1059,7 @@ interface TanweerApiService {
 
     @POST("api/v1/homeworks/v2")
     suspend fun createHomeworkV2(
-        @Body req: com.magd.tanweer.data.model.HomeworkCreateV2Request
+        @Body req: com.magd.tanweer.data.model.HomeworkCreateV2WireRequest
     ): Response<com.magd.tanweer.data.model.HomeworkV2MutationResponse>
 
     @GET("api/v1/homeworks/v2/{id}/teacher")
@@ -1048,8 +1070,31 @@ interface TanweerApiService {
     @PATCH("api/v1/homeworks/v2/{id}")
     suspend fun updateHomeworkV2(
         @Path("id") homeworkId: String,
-        @Body req: com.magd.tanweer.data.model.HomeworkUpdateV2Request
+        @Body req: com.magd.tanweer.data.model.HomeworkUpdateV2WireRequest
     ): Response<com.magd.tanweer.data.model.HomeworkV2MutationResponse>
+
+    @POST("api/v1/homeworks/v2/{id}/draft-version")
+    suspend fun stageDraftVersionV2(
+        @Path("id") homeworkId: String,
+        @Body req: com.magd.tanweer.data.model.HomeworkUpdateV2WireRequest
+    ): Response<com.magd.tanweer.data.model.HomeworkV2MutationResponse>
+
+    @GET("api/v1/homeworks/v2/{id}/draft-version/preview")
+    suspend fun previewDraftVersionV2(
+        @Path("id") homeworkId: String
+    ): Response<com.magd.tanweer.data.model.DraftVersionPreviewResponse>
+
+    @POST("api/v1/homeworks/v2/{id}/draft-version/publish")
+    suspend fun publishDraftVersionV2(
+        @Path("id") homeworkId: String,
+        @Body req: com.magd.tanweer.data.model.PublishHomeworkV2Request = com.magd.tanweer.data.model.PublishHomeworkV2Request(),
+        @Header("Idempotency-Key") idempotencyKey: String? = null
+    ): Response<com.magd.tanweer.data.model.HomeworkV2MutationResponse>
+
+    @GET("api/v1/homeworks/v2/{id}/versions")
+    suspend fun getHomeworkVersionsV2(
+        @Path("id") homeworkId: String
+    ): Response<com.magd.tanweer.data.model.HomeworkVersionsResponse>
 
     @DELETE("api/v1/homeworks/v2/{id}")
     suspend fun deleteHomeworkV2(
@@ -1058,7 +1103,9 @@ interface TanweerApiService {
 
     @POST("api/v1/homeworks/v2/{id}/publish")
     suspend fun publishHomeworkV2(
-        @Path("id") homeworkId: String
+        @Path("id") homeworkId: String,
+        @Body req: com.magd.tanweer.data.model.PublishHomeworkV2Request = com.magd.tanweer.data.model.PublishHomeworkV2Request(),
+        @Header("Idempotency-Key") idempotencyKey: String? = null
     ): Response<com.magd.tanweer.data.model.HomeworkV2MutationResponse>
 
     @POST("api/v1/homeworks/v2/{id}/close")
@@ -1138,7 +1185,23 @@ interface TanweerApiService {
         @Header("Idempotency-Key") idempotencyKey: String? = null
     ): Response<com.magd.tanweer.data.model.SubmitHandwrittenNotebookResponse>
 
-    // ==================== ANALYTICS, LESSON PROGRESS & PUSH TOKEN ====================
+    // ==================== ANALYTICS, GRADING POLICIES, LESSON PROGRESS & PUSH TOKEN ====================
+
+    @GET("api/v1/teacher/grading-policies")
+    suspend fun getGradingPolicies(
+        @Query("groupId") groupId: String? = null
+    ): Response<com.magd.tanweer.data.model.GradingPoliciesResponse>
+
+    @POST("api/v1/teacher/grading-policies")
+    suspend fun createGradingPolicy(
+        @Body req: com.magd.tanweer.data.model.UpsertGradingPolicyRequest
+    ): Response<com.magd.tanweer.data.model.UpsertGradingPolicyResponse>
+
+    @PUT("api/v1/teacher/grading-policies/{id}")
+    suspend fun updateGradingPolicy(
+        @Path("id") policyId: String,
+        @Body req: com.magd.tanweer.data.model.UpsertGradingPolicyRequest
+    ): Response<com.magd.tanweer.data.model.UpsertGradingPolicyResponse>
 
     @GET("api/v1/teacher/reports/overview")
     suspend fun getTeacherReportsOverview(
@@ -1166,6 +1229,12 @@ interface TanweerApiService {
         @Query("page") page: Int = 1,
         @Query("pageSize") pageSize: Int = 10
     ): Response<com.magd.tanweer.data.model.TeacherStudentsTableResponse>
+
+    @POST("api/v1/contents/{id}/pages/{pageId}/view")
+    suspend fun recordLessonPageView(
+        @Path("id") contentId: String,
+        @Path("pageId") pageId: String
+    ): Response<com.magd.tanweer.data.model.LessonProgressResponse>
 
     @POST("api/v1/contents/{id}/progress")
     suspend fun recordStudentContentProgress(

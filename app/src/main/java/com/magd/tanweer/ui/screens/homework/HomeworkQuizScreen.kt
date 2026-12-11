@@ -20,10 +20,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.*
 import com.magd.tanweer.data.remote.NetworkModule
 import com.magd.tanweer.ui.TanweerViewModel
@@ -48,7 +50,7 @@ fun HomeworkQuizScreen(
     var loadError by remember { mutableStateOf<String?>(null) }
 
     val answersState = remember { mutableStateMapOf<String, SavedQuestionDraftV2>() }
-    var draftStatusText by remember { mutableStateOf("يتم الحفظ تلقائياً...") }
+    var draftStatusText by remember { mutableStateOf(context.getString(R.string.hw_quiz_autosaving)) }
     var showingReviewStep by remember { mutableStateOf(false) }
     var showConfirmDialog by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
@@ -62,12 +64,16 @@ fun HomeworkQuizScreen(
         res.onSuccess { started ->
             attemptResponse = started
             answersState.clear()
-            started.savedDraftAnswers.forEach { (qId, draft) ->
+            started.mergedSavedDraftAnswers().forEach { (qId, draft) ->
                 answersState[qId] = draft
             }
-            draftStatusText = if (started.resumed) "تم استئناف محاولتك بنفس ترتيب الأسئلة" else "محفوظ محلياً"
+            draftStatusText = if (started.resumed) {
+                context.getString(R.string.hw_quiz_resumed_status)
+            } else {
+                context.getString(R.string.hw_quiz_saved_local_status)
+            }
         }.onFailure {
-            loadError = it.message ?: "تعذر بدء المحاولة"
+            loadError = it.message ?: context.getString(R.string.hw_quiz_start_error)
         }
     }
 
@@ -85,16 +91,23 @@ fun HomeworkQuizScreen(
     }
 
     fun persistDraft(syncRemote: Boolean) {
-        val attemptId = attemptResponse?.attempt?.id ?: return
+        val meta = attemptResponse?.attempt ?: return
         scope.launch {
             val synced = viewModel.homeworkV2Repository.saveAttemptDraft(
                 homeworkId = homework.id,
-                attemptId = attemptId,
+                attemptId = meta.id,
                 studentId = studentId,
                 answers = answersState.values.toList(),
+                questions = attemptResponse?.questions.orEmpty(),
+                versionNumber = meta.versionNumber,
+                attemptNumber = meta.attemptNumber,
                 syncRemote = syncRemote
             ).getOrDefault(false)
-            draftStatusText = if (synced) "تم حفظ المسودة على الخادم (لم تُرسل بعد)" else "محفوظ محلياً على جهازك (لم يُرسل بعد)"
+            draftStatusText = if (synced) {
+                context.getString(R.string.hw_quiz_draft_synced)
+            } else {
+                context.getString(R.string.hw_quiz_draft_local)
+            }
         }
     }
 
@@ -144,7 +157,7 @@ fun HomeworkQuizScreen(
                     },
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = CyanAccent)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back), tint = CyanAccent)
                 }
                 Column {
                     Text(homework.title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(15f))
@@ -159,6 +172,14 @@ fun HomeworkQuizScreen(
                     color = if (remainingSeconds!! < 60) RubyRed else WarmAmber,
                     bgColor = (if (remainingSeconds!! < 60) RubyRed else WarmAmber).copy(alpha = 0.16f)
                 )
+            } else {
+                attemptResponse?.attempt?.versionNumber?.let { ver ->
+                    GlassPill(
+                        text = stringResource(R.string.hw_v2_version_badge, ver),
+                        color = CyanAccent,
+                        bgColor = CyanAccent.copy(alpha = 0.14f)
+                    )
+                }
             }
         }
 
@@ -173,7 +194,7 @@ fun HomeworkQuizScreen(
                     GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(loadError!!, color = RubyRed)
-                            GlassButton(text = "رجوع", onClick = { onClose(false) })
+                            GlassButton(text = stringResource(R.string.common_back), onClick = { onClose(false) })
                         }
                     }
                 }
@@ -226,15 +247,15 @@ fun HomeworkQuizScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         GlassOutlinedButton(
-                            text = "حفظ المسودة 💾",
+                            text = stringResource(R.string.hw_quiz_save_draft_btn),
                             onClick = {
                                 persistDraft(syncRemote = true)
-                                Toast.makeText(context, "تم حفظ المسودة دون تسليم نهائي", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.hw_quiz_draft_saved_toast), Toast.LENGTH_SHORT).show()
                             },
                             modifier = Modifier.weight(1f)
                         )
                         GlassButton(
-                            text = "مراجعة قبل الإرسال ($answeredCount/${questions.size})",
+                            text = stringResource(R.string.hw_quiz_review_before_submit, answeredCount, questions.size),
                             color = CyanAccent,
                             textColor = TextOnAccent,
                             onClick = {
@@ -255,10 +276,10 @@ fun HomeworkQuizScreen(
         AlertDialog(
             onDismissRequest = { if (!isSubmitting) showConfirmDialog = false },
             containerColor = MidnightSurface,
-            title = { Text("تأكيد تسليم الواجب النهائي", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            title = { Text(stringResource(R.string.hw_quiz_confirm_title), color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    text = "أجبت على $answeredQ من أصل $totalQ سؤال. هل أنت متأكد من إرسال الإجابات للخادم؟",
+                    text = stringResource(R.string.hw_quiz_confirm_msg, answeredQ, totalQ),
                     color = TextSecondary
                 )
             },
@@ -268,29 +289,37 @@ fun HomeworkQuizScreen(
                     onClick = {
                         isSubmitting = true
                         scope.launch {
+                            val meta = attemptResponse!!.attempt!!
                             val res = viewModel.homeworkV2Repository.submitAttempt(
                                 homeworkId = homework.id,
-                                attemptId = attemptResponse!!.attempt!!.id,
+                                attemptId = meta.id,
                                 studentId = studentId,
-                                answers = answersState.values.toList()
+                                answers = answersState.values.toList(),
+                                questions = attemptResponse!!.questions,
+                                versionNumber = meta.versionNumber,
+                                attemptNumber = meta.attemptNumber
                             )
                             isSubmitting = false
                             showConfirmDialog = false
                             res.onSuccess { submissionResult = it }
                                 .onFailure { err ->
-                                    Toast.makeText(context, err.message ?: "تعذر التسليم", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, err.message ?: context.getString(R.string.hw_quiz_submit_fail), Toast.LENGTH_LONG).show()
                                 }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen),
                     modifier = Modifier.testTag("quiz_confirm_submit_btn")
                 ) {
-                    Text(if (isSubmitting) "جاري الإرسال..." else "تأكيد وإرسال ✅", color = TextOnAccent, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (isSubmitting) stringResource(R.string.hw_quiz_submitting) else stringResource(R.string.hw_quiz_confirm_submit_btn),
+                        color = TextOnAccent,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {
                 TextButton(enabled = !isSubmitting, onClick = { showConfirmDialog = false }) {
-                    Text("تراجع", color = TextSecondary)
+                    Text(stringResource(R.string.hw_quiz_back_to_edit_short), color = TextSecondary)
                 }
             }
         )
@@ -329,13 +358,13 @@ private fun StudentQuestionCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "س$index • ${qType.icon} ${qType.labelAr}",
+                    text = stringResource(R.string.hw_quiz_q_header, index, qType.icon, qType.labelAr),
                     color = CyanAccent,
                     fontWeight = FontWeight.Bold,
                     fontSize = tanweerTextSize(12f)
                 )
                 GlassPill(
-                    text = "${question.points} درجة",
+                    text = stringResource(R.string.hw_quiz_q_points, question.points.toString()),
                     color = WarmAmber,
                     bgColor = WarmAmber.copy(alpha = 0.14f)
                 )
@@ -348,10 +377,11 @@ private fun StudentQuestionCard(
                 fontSize = tanweerTextSize(14f)
             )
 
-            if (!question.promptImageUrl.isNullOrBlank()) {
+            val imgUrl = question.effectivePromptImageUrl
+            if (!imgUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = NetworkModule.resolveApiUrl(question.promptImageUrl),
-                    contentDescription = "صورة السؤال",
+                    model = NetworkModule.resolveApiUrl(imgUrl),
+                    contentDescription = stringResource(R.string.hw_quiz_q_image_cd),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -362,11 +392,25 @@ private fun StudentQuestionCard(
 
             when (qType) {
                 HomeworkV2QuestionType.TRUE_FALSE -> {
+                    val trueLabel = stringResource(R.string.hw_quiz_tf_true)
+                    val falseLabel = stringResource(R.string.hw_quiz_tf_false)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf(true to "صح ✅", false to "خطأ ❌").forEach { (value, label) ->
+                        listOf(true to trueLabel, false to falseLabel).forEach { (value, label) ->
                             val selected = base.booleanValue == value
                             Surface(
-                                onClick = { onUpdateDraft(base.copy(booleanValue = value)) },
+                                onClick = {
+                                    val opts = question.options.orEmpty()
+                                    val matchedOpt = opts.firstOrNull { opt ->
+                                        if (value) opt.optionKey.equals("true", ignoreCase = true) || opt.displayText.contains("صح") || opt.displayText.contains("true", ignoreCase = true)
+                                        else opt.optionKey.equals("false", ignoreCase = true) || opt.displayText.contains("خطأ") || opt.displayText.contains("false", ignoreCase = true)
+                                    } ?: opts.getOrNull(if (value) 0 else 1)
+                                    onUpdateDraft(
+                                        base.copy(
+                                            booleanValue = value,
+                                            selectedOptionIds = matchedOpt?.let { listOf(it.id) }
+                                        )
+                                    )
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (selected) CyanAccent.copy(alpha = 0.22f) else GlassSurface,
                                 border = androidx.compose.foundation.BorderStroke(1.dp, if (selected) CyanAccent else GlassBorderSubtle),
@@ -409,7 +453,7 @@ private fun StudentQuestionCard(
                                         contentDescription = null,
                                         tint = if (isSelected) CyanAccent else TextMuted
                                     )
-                                    Text(opt.text, color = TextPrimary, fontSize = tanweerTextSize(13f))
+                                    Text(opt.displayText, color = TextPrimary, fontSize = tanweerTextSize(13f))
                                 }
                             }
                         }
@@ -435,7 +479,7 @@ private fun StudentQuestionCard(
                                         )
                                     )
                                 },
-                                label = { Text(if (count == 1) "الإجابة" else "الفراغ ${idx + 1}") },
+                                label = { Text(if (count == 1) stringResource(R.string.hw_quiz_answer_label) else stringResource(R.string.hw_quiz_blank_label, idx + 1)) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -450,7 +494,7 @@ private fun StudentQuestionCard(
                         question.leftItems.orEmpty().forEach { left ->
                             var expanded by remember { mutableStateOf(false) }
                             val chosenRightId = currentPairs[left.id]
-                            val chosenLabel = rightChoices.firstOrNull { it.rightId == chosenRightId }?.text ?: "اختر الإجابة المقابلة"
+                            val chosenLabel = rightChoices.firstOrNull { it.rightId == chosenRightId }?.text ?: stringResource(R.string.hw_quiz_matching_placeholder)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -482,9 +526,10 @@ private fun StudentQuestionCard(
                 }
 
                 HomeworkV2QuestionType.ORDERING -> {
-                    val itemsById = question.items.orEmpty().associateBy { it.id }
+                    val sourceItems = question.effectiveOrderItems
+                    val itemsById = sourceItems.associateBy { it.id }
                     val orderedIds = base.orderedItemIds?.takeIf { it.isNotEmpty() }
-                        ?: question.items.orEmpty().map { it.id }
+                        ?: sourceItems.map { it.id }
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         orderedIds.forEachIndexed { idx, itemId ->
@@ -511,7 +556,7 @@ private fun StudentQuestionCard(
                                         },
                                         modifier = Modifier.minimumInteractiveComponentSize()
                                     ) {
-                                        Icon(Icons.Default.ArrowUpward, contentDescription = "أعلى", tint = CyanAccent)
+                                        Icon(Icons.Default.ArrowUpward, contentDescription = stringResource(R.string.hw_quiz_up_cd), tint = CyanAccent)
                                     }
                                     IconButton(
                                         enabled = idx < orderedIds.lastIndex,
@@ -524,7 +569,7 @@ private fun StudentQuestionCard(
                                         },
                                         modifier = Modifier.minimumInteractiveComponentSize()
                                     ) {
-                                        Icon(Icons.Default.ArrowDownward, contentDescription = "أسفل", tint = CyanAccent)
+                                        Icon(Icons.Default.ArrowDownward, contentDescription = stringResource(R.string.hw_quiz_down_cd), tint = CyanAccent)
                                     }
                                 }
                             }
@@ -537,11 +582,14 @@ private fun StudentQuestionCard(
                 HomeworkV2QuestionType.QURAN_MEANING,
                 HomeworkV2QuestionType.HADITH_MEANING -> {
                     val hint = when (qType) {
-                        HomeworkV2QuestionType.HISTORY_DATE -> "أدخل السنة / التاريخ (${question.eraHint ?: "مثال: 622 م أو 1 هـ"})"
-                        HomeworkV2QuestionType.TRANSLATION -> "اكتب الترجمة الدقيقة"
-                        HomeworkV2QuestionType.QURAN_MEANING -> "اكتب معنى المفردة القرآنية"
-                        HomeworkV2QuestionType.HADITH_MEANING -> "اشرح دلالة الحديث أو المقصود به"
-                        else -> "اكتب إجابتك"
+                        HomeworkV2QuestionType.HISTORY_DATE -> stringResource(
+                            R.string.hw_quiz_hint_history,
+                            question.eraHint ?: stringResource(R.string.hw_quiz_hint_history_example)
+                        )
+                        HomeworkV2QuestionType.TRANSLATION -> stringResource(R.string.hw_quiz_hint_translation)
+                        HomeworkV2QuestionType.QURAN_MEANING -> stringResource(R.string.hw_quiz_hint_quran)
+                        HomeworkV2QuestionType.HADITH_MEANING -> stringResource(R.string.hw_quiz_hint_hadith)
+                        else -> stringResource(R.string.hw_quiz_hint_default)
                     }
                     OutlinedTextField(
                         value = base.textValue.orEmpty(),
@@ -569,10 +617,10 @@ private fun QuizPreSubmitReview(
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = CyanAccent) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("مراجعة قبل التسليم", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(16f))
+                Text(stringResource(R.string.hw_quiz_review_title), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(16f))
+                val unansweredSuffix = if (answeredCount < questions.size) stringResource(R.string.hw_quiz_review_unanswered_suffix) else ""
                 Text(
-                    text = "تمت الإجابة على $answeredCount من ${questions.size} سؤال" +
-                        if (answeredCount < questions.size) " (توجد أسئلة لم تُجب عليها)" else "",
+                    text = stringResource(R.string.hw_quiz_review_progress, answeredCount, questions.size, unansweredSuffix),
                     color = if (answeredCount < questions.size) WarmAmber else EmeraldGreen,
                     fontSize = tanweerTextSize(13f)
                 )
@@ -592,9 +640,9 @@ private fun QuizPreSubmitReview(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("س${idx + 1}: ${q.promptText}", color = TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
+                    Text(stringResource(R.string.hw_quiz_review_q_prefix, idx + 1, q.promptText), color = TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
                     GlassPill(
-                        text = if (done) "مجاب ✓" else "فارغ !",
+                        text = if (done) stringResource(R.string.hw_quiz_review_answered_pill) else stringResource(R.string.hw_quiz_review_empty_pill),
                         color = if (done) EmeraldGreen else WarmAmber,
                         bgColor = (if (done) EmeraldGreen else WarmAmber).copy(alpha = 0.14f)
                     )
@@ -604,12 +652,12 @@ private fun QuizPreSubmitReview(
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassOutlinedButton(
-                text = "تعديل الإجابات",
+                text = stringResource(R.string.hw_quiz_review_edit_btn),
                 onClick = onBackToEdit,
                 modifier = Modifier.weight(1f)
             )
             GlassButton(
-                text = if (isSubmitting) "جاري الإرسال..." else "إرسال نهائي ✅",
+                text = if (isSubmitting) stringResource(R.string.hw_quiz_submitting) else stringResource(R.string.hw_quiz_review_submit_btn),
                 color = EmeraldGreen,
                 textColor = TextOnAccent,
                 onClick = onConfirmClick,
@@ -637,26 +685,38 @@ internal fun HomeworkAttemptReceiptView(
         GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightSurface, borderColor = EmeraldGreen) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldGreen, modifier = Modifier.size(48.dp))
-                Text("تم استلام تسليمك بنجاح", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = tanweerTextSize(18f))
+                Text(stringResource(R.string.hw_quiz_receipt_title), color = TextPrimary, fontWeight = FontWeight.Black, fontSize = tanweerTextSize(18f))
                 Text(homeworkTitle, color = CyanAccent, fontSize = tanweerTextSize(14f))
+                result.versionNumber?.let { ver ->
+                    GlassPill(
+                        text = stringResource(R.string.hw_v2_version_badge, ver),
+                        color = CyanAccent,
+                        bgColor = CyanAccent.copy(alpha = 0.14f)
+                    )
+                }
 
                 if (result.gradeVisible && result.finalScore != null) {
                     Text(
-                        text = "الدرجة: ${result.finalScore} / ${result.maxScore ?: 0.0} (${result.percentage?.toInt() ?: 0}%)",
+                        text = stringResource(
+                            R.string.hw_quiz_receipt_score,
+                            result.finalScore.toString(),
+                            (result.maxScore ?: 0.0).toString(),
+                            result.percentage?.toInt() ?: 0
+                        ),
                         color = EmeraldGreen,
                         fontWeight = FontWeight.Bold,
                         fontSize = tanweerTextSize(16f)
                     )
                 } else {
                     Text(
-                        text = result.message ?: "إجاباتك بانتظار مراجعة واعتماد المعلم قبل ظهور الدرجة النهائية.",
+                        text = result.message ?: stringResource(R.string.hw_quiz_receipt_pending_review),
                         color = WarmAmber,
                         fontSize = tanweerTextSize(13f)
                     )
                 }
 
                 GlassButton(
-                    text = "العودة للواجبات",
+                    text = stringResource(R.string.hw_notebook_back_to_list),
                     color = CyanAccent,
                     textColor = TextOnAccent,
                     onClick = onDone,

@@ -57,6 +57,7 @@ import com.magd.tanweer.util.ExamReviewPolicy
 import com.magd.tanweer.util.ExamCategoryPolicy
 import com.magd.tanweer.util.ExamBookNavigationPolicy
 import com.magd.tanweer.util.ExamBookNavigationTarget
+import com.magd.tanweer.util.AppLocaleManager
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -145,7 +146,7 @@ fun ExamsScreen(
                         Toast.makeText(context, context.getString(R.string.notification_reminders_disabled), Toast.LENGTH_SHORT).show()
                     }
                     TanweerNotificationManager.ScheduleReminderResult.SUCCESS -> {
-                        Toast.makeText(context, "تم جدولة تذكير لاختبار ${exam.subjectName} بنجاح 🔔", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, context.getString(R.string.exam_reminder_set_toast, exam.subjectName), Toast.LENGTH_SHORT).show()
                     }
                     TanweerNotificationManager.ScheduleReminderResult.PERMISSION_EXACT_ALARM_DENIED -> {
                         showExactAlarmDialog = true
@@ -154,10 +155,10 @@ fun ExamsScreen(
                         showNotificationSettingsDialog = true
                     }
                     TanweerNotificationManager.ScheduleReminderResult.ALARM_SERVICE_UNAVAILABLE -> {
-                        Toast.makeText(context, "خدمة المنبهات غير متاحة على هذا الجهاز حالياً", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, context.getString(R.string.exam_alarm_unavailable_toast), Toast.LENGTH_SHORT).show()
                     }
                     TanweerNotificationManager.ScheduleReminderResult.GENERAL_ERROR -> {
-                        Toast.makeText(context, "تعذر جدولة التنبيه. يرجى التحقق من إعدادات النظام والبطارية.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, context.getString(R.string.exam_reminder_error_toast), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -188,13 +189,17 @@ fun ExamsScreen(
                 ) {
                     Column {
                         Text(
-                            text = "🧪 جدول الاختبارات المركزي",
+                            text = stringResource(R.string.exam_header_title),
                             fontSize = tanweerTextSize(20f),
                             fontWeight = FontWeight.Black,
                             color = RubyRed
                         )
                         Text(
-                            text = if (hasExamSnapshot) "${exams.size} اختبار مسجل • ${examsByMonth.size} شهر في التقويم • ${oralExams.size} شفهي مرن" else "جارٍ التحقق من جدول الاختبارات...",
+                            text = if (hasExamSnapshot) {
+                                stringResource(R.string.exam_header_summary, exams.size, examsByMonth.size, oralExams.size)
+                            } else {
+                                stringResource(R.string.exam_header_checking)
+                            },
                             fontSize = tanweerTextSize(12f),
                             color = TextSecondary
                         )
@@ -215,14 +220,14 @@ fun ExamsScreen(
                             ) {
                                 Icon(
                                     Icons.Default.DateRange,
-                                    contentDescription = "اختيار شهر جدول الاختبارات",
+                                    contentDescription = stringResource(R.string.exam_month_picker_cd),
                                     tint = CyanAccent,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
                         GlassButton(
-                            text = "إضافة اختبار ＋",
+                            text = stringResource(R.string.exam_add_btn),
                             color = RubyRed,
                             textColor = Color.White,
                             onClick = { isLocalAddExamModalOpen = true },
@@ -371,14 +376,14 @@ fun ExamsScreen(
                 item {
                     if (hasExamSnapshot) {
                         EmptyStateGlass(
-                            title = "جدول الاختبارات فارغ",
-                            subtitle = "يمكنك جدولة مواعيد الاختبارات الشهرية والنصفي والنهائي وتحديد الفصول المقررة",
+                            title = stringResource(R.string.exam_empty_title),
+                            subtitle = stringResource(R.string.exam_empty_subtitle),
                             icon = "📋",
-                            actionButtonText = "إضافة أول اختبار",
+                            actionButtonText = stringResource(R.string.exam_empty_add_btn),
                             onActionClick = { isLocalAddExamModalOpen = true }
                         )
                     } else {
-                        PendingSyncEmptyState(dataLabel = "جدول الاختبارات", syncState = scopedExamsSyncState)
+                        PendingSyncEmptyState(dataLabel = stringResource(R.string.exam_pending_data_label), syncState = scopedExamsSyncState)
                     }
                 }
             } else {
@@ -402,7 +407,7 @@ fun ExamsScreen(
                                     .padding(horizontal = 14.dp, vertical = 8.dp)
                             ) {
                                 Text(
-                                    text = "جميع الأشهر (${calendarExams.size})",
+                                    text = stringResource(R.string.exam_all_months_chip, calendarExams.size),
                                     fontSize = tanweerTextSize(12f),
                                     fontWeight = if (isAllSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (isAllSelected) Color.White else TextSecondary
@@ -424,7 +429,7 @@ fun ExamsScreen(
                                         .padding(horizontal = 14.dp, vertical = 8.dp)
                                 ) {
                                     Text(
-                                        text = "$monthTitle (${monthExams.size})",
+                                        text = stringResource(R.string.exam_month_count_chip, monthTitle, monthExams.size),
                                         fontSize = tanweerTextSize(12f),
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         color = if (isSelected) Color.White else TextSecondary
@@ -435,7 +440,7 @@ fun ExamsScreen(
                     }
                 }
 
-                // Exam Type Filter Tabs (شهري، شفهي، نصفي، نهائي)
+                // Exam Type Filter Tabs
                 item {
                     Row(
                         modifier = Modifier
@@ -444,15 +449,15 @@ fun ExamsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf(
-                            null to "جميع الأنواع",
-                            "MONTHLY" to "شهري 📝",
-                            "ORAL" to "شفهي 🗣️",
-                            "MIDTERM" to "نصفي 📑",
-                            "FINAL" to "نهائي 🏆"
-                        ).forEach { (typeKey, typeLabel) ->
+                            null to R.string.exam_type_all,
+                            "MONTHLY" to R.string.exam_type_monthly_emoji,
+                            "ORAL" to R.string.exam_type_oral_emoji,
+                            "MIDTERM" to R.string.exam_type_midterm_emoji,
+                            "FINAL" to R.string.exam_type_final_emoji
+                        ).forEach { (typeKey, typeLabelRes) ->
                             val isTypeSelected = selectedTypeFilter == typeKey
                             val typeCount = ExamCategoryPolicy.count(exams, typeKey)
-                            val displayLabel = "$typeLabel ($typeCount)"
+                            val displayLabel = "${stringResource(typeLabelRes)} ($typeCount)"
                             val chipColor = when (typeKey) {
                                 "ORAL" -> CyanAccent
                                 "MIDTERM" -> EmeraldGreen
@@ -510,19 +515,19 @@ fun ExamsScreen(
                                     modifier = Modifier.size(30.dp)
                                 )
                                 Text(
-                                    text = "لا توجد اختبارات مسجلة في ${getArabicMonthTitle(selectedMonthFilter.orEmpty())}",
+                                    text = stringResource(R.string.exam_empty_month_title, getArabicMonthTitle(selectedMonthFilter.orEmpty())),
                                     fontSize = tanweerTextSize(13f),
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary,
                                     textAlign = TextAlign.Center
                                 )
                                 Text(
-                                    text = "يمكنك الرجوع إلى شهر آخر من التقويم.",
+                                    text = stringResource(R.string.exam_empty_month_subtitle),
                                     fontSize = tanweerTextSize(11f),
                                     color = TextSecondary
                                 )
                                 GlassOutlinedButton(
-                                    text = "عرض جميع الأشهر",
+                                    text = stringResource(R.string.exam_show_all_months_btn),
                                     onClick = { selectedMonthFilter = null }
                                 )
                             }
@@ -542,19 +547,19 @@ fun ExamsScreen(
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = "الاختبارات الشفوية المرنة",
+                                        text = stringResource(R.string.exam_oral_section_title),
                                         fontSize = tanweerTextSize(14f),
                                         fontWeight = FontWeight.Bold,
                                         color = CyanAccent
                                     )
                                     Text(
-                                        text = "تُسجل عند الحاجة ولا تدخل في جدول الأشهر.",
+                                        text = stringResource(R.string.exam_oral_section_subtitle),
                                         fontSize = tanweerTextSize(11f),
                                         color = TextSecondary
                                     )
                                 }
                                 GlassPill(
-                                    text = "${oralExams.size} شفهي",
+                                    text = stringResource(R.string.exam_oral_count_pill, oralExams.size),
                                     color = CyanAccent,
                                     bgColor = CyanGlow
                                 )
@@ -606,7 +611,7 @@ fun ExamsScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "مسجل في ${oralExam.examDate}",
+                                            text = stringResource(R.string.exam_oral_recorded_on, oralExam.examDate),
                                             fontSize = tanweerTextSize(10f),
                                             color = TextMuted
                                         )
@@ -618,7 +623,7 @@ fun ExamsScreen(
                                         ) {
                                             Icon(
                                                 Icons.Default.DeleteOutline,
-                                                contentDescription = "حذف الاختبار الشفهي",
+                                                contentDescription = stringResource(R.string.exam_oral_delete_cd),
                                                 tint = RubyRed,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -630,10 +635,10 @@ fun ExamsScreen(
                     } else if (selectedTypeFilter == "ORAL") {
                         item(key = "oral_exams_empty") {
                             EmptyStateGlass(
-                                title = "لا توجد اختبارات شفوية مسجلة",
-                                subtitle = "يمكن إضافة الاختبار الشفهي عند الحاجة دون ربطه بجدول شهري.",
+                                title = stringResource(R.string.exam_oral_empty_title),
+                                subtitle = stringResource(R.string.exam_oral_empty_subtitle),
                                 icon = "🗣️",
-                                actionButtonText = "إضافة اختبار شفهي",
+                                actionButtonText = stringResource(R.string.exam_oral_empty_add_btn),
                                 onActionClick = { isLocalAddExamModalOpen = true }
                             )
                         }
@@ -806,8 +811,8 @@ fun ExamsScreen(
                                     viewModel.closeAddExamDialog()
                                 },
                                 onFailure = { error ->
-                                    val err = error.message ?: "حدث خطأ أثناء حفظ الاختبار"
-                                    Toast.makeText(context, "تعذر حفظ الاختبار: $err", Toast.LENGTH_LONG).show()
+                                    val err = error.message ?: context.getString(R.string.exam_save_error_generic)
+                                    Toast.makeText(context, context.getString(R.string.exam_save_error_toast, err), Toast.LENGTH_LONG).show()
                                 }
                             )
                         }
@@ -913,7 +918,7 @@ fun ExamsScreen(
                             Toast.makeText(context, context.getString(R.string.notification_reminders_disabled), Toast.LENGTH_SHORT).show()
                         }
                         TanweerNotificationManager.ScheduleReminderResult.SUCCESS -> {
-                            Toast.makeText(context, "تم ضبط تذكير لاختبار ${exam.subjectName} بنجاح 🔔", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.exam_reminder_set_toast, exam.subjectName), Toast.LENGTH_SHORT).show()
                         }
                         TanweerNotificationManager.ScheduleReminderResult.PERMISSION_EXACT_ALARM_DENIED -> {
                             showExactAlarmDialog = true
@@ -922,10 +927,10 @@ fun ExamsScreen(
                             showNotificationSettingsDialog = true
                         }
                         TanweerNotificationManager.ScheduleReminderResult.ALARM_SERVICE_UNAVAILABLE -> {
-                            Toast.makeText(context, "خدمة المنبهات والتذكيرات غير متوفرة على هذا الجهاز حالياً", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.exam_alarm_unavailable_toast), Toast.LENGTH_SHORT).show()
                         }
                         TanweerNotificationManager.ScheduleReminderResult.GENERAL_ERROR -> {
-                            Toast.makeText(context, "تعذر جدولة التذكير. تأكد من إعدادات النظام والبطارية في جهازك.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.exam_reminder_error_toast), Toast.LENGTH_SHORT).show()
                         }
                     }
                 },
@@ -986,21 +991,21 @@ fun ExamsScreen(
         examToDelete?.let { exam ->
             AlertDialog(
                 onDismissRequest = { examToDelete = null },
-                title = { Text(text = "حذف الاختبار", color = RubyRed, fontWeight = FontWeight.Bold) },
-                text = { Text(text = "هل تريد حذف اختبار ${exam.subjectName} (${exam.title}) من الجدول؟", color = TextPrimary) },
+                title = { Text(text = stringResource(R.string.exam_delete_dialog_title), color = RubyRed, fontWeight = FontWeight.Bold) },
+                text = { Text(text = stringResource(R.string.exam_delete_dialog_message, exam.subjectName, exam.title), color = TextPrimary) },
                 confirmButton = {
                     GlassButton(
-                        text = "حذف",
+                        text = stringResource(R.string.exam_delete_btn),
                         color = RubyRed,
                         textColor = Color.White,
                         onClick = {
                             viewModel.deleteExam(exam.id) { res ->
                                 if (res.isSuccess) {
                                     val deleteResult = res.getOrNull()
-                                    val msg = deleteResult?.message ?: "تم حذف الاختبار من الجدول بنجاح"
+                                    val msg = deleteResult?.message ?: context.getString(R.string.exam_delete_success_toast)
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 } else {
-                                    Toast.makeText(context, res.exceptionOrNull()?.message ?: "❌ تعذر حذف نسخة السيرفر", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, res.exceptionOrNull()?.message ?: context.getString(R.string.exam_delete_failed_toast), Toast.LENGTH_SHORT).show()
                                 }
                             }
                             examToDelete = null
@@ -1008,7 +1013,7 @@ fun ExamsScreen(
                     )
                 },
                 dismissButton = {
-                    GlassOutlinedButton(text = "إلغاء", onClick = { examToDelete = null })
+                    GlassOutlinedButton(text = stringResource(R.string.common_cancel), onClick = { examToDelete = null })
                 },
                 containerColor = MidnightSurface,
                 shape = RoundedCornerShape(18.dp)
@@ -1035,19 +1040,19 @@ fun ExamsScreen(
                             showMonthPicker = false
                         }
                     ) {
-                        Text("الانتقال إلى الشهر", color = CyanAccent)
+                        Text(stringResource(R.string.exam_month_picker_confirm), color = CyanAccent)
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { showMonthPicker = false }) {
-                        Text("إلغاء", color = TextSecondary)
+                        Text(stringResource(R.string.common_cancel), color = TextSecondary)
                     }
                 }
             ) {
                 DatePicker(
                     state = monthPickerState,
-                    title = { Text("اختر شهراً من سجل الاختبارات", modifier = Modifier.padding(16.dp)) },
-                    headline = { Text("يتم عرض جدول الشهر المختار", modifier = Modifier.padding(horizontal = 16.dp)) },
+                    title = { Text(stringResource(R.string.exam_month_picker_title), modifier = Modifier.padding(16.dp)) },
+                    headline = { Text(stringResource(R.string.exam_month_picker_headline), modifier = Modifier.padding(horizontal = 16.dp)) },
                     showModeToggle = false
                 )
             }
@@ -1057,17 +1062,17 @@ fun ExamsScreen(
         if (showExactAlarmDialog) {
             AlertDialog(
                 onDismissRequest = { showExactAlarmDialog = false },
-                title = { Text("تفعيل التنبيهات الدقيقة ⏰", color = CyanAccent, fontWeight = FontWeight.Bold) },
+                title = { Text(stringResource(R.string.exam_exact_alarm_title), color = CyanAccent, fontWeight = FontWeight.Bold) },
                 text = {
                     Text(
-                        "يتطلب إرسال تذكير الاختبار في موعده الدقيق السماح للتطبيق بجدولة التنبيهات والمنبهات (Alarms & Reminders) من إعدادات الهاتف.",
+                        stringResource(R.string.exam_exact_alarm_body),
                         color = TextPrimary,
                         fontSize = tanweerTextSize(13f)
                     )
                 },
                 confirmButton = {
                     GlassButton(
-                        text = "فتح إعدادات النظام ⚙️",
+                        text = stringResource(R.string.exam_open_system_settings_btn),
                         color = CyanAccent,
                         onClick = {
                             showExactAlarmDialog = false
@@ -1093,14 +1098,14 @@ fun ExamsScreen(
                                     )
                                     context.startActivity(intent)
                                 } catch (_: Exception) {
-                                    Toast.makeText(context, "يرجى الانتقال لإعدادات الهاتف وتفعيل المنبهات الدقيقة", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.exam_exact_alarm_fallback_toast), Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }
                     )
                 },
                 dismissButton = {
-                    GlassOutlinedButton(text = "إلغاء", onClick = { showExactAlarmDialog = false })
+                    GlassOutlinedButton(text = stringResource(R.string.common_cancel), onClick = { showExactAlarmDialog = false })
                 },
                 containerColor = MidnightSurface,
                 shape = RoundedCornerShape(18.dp)
@@ -1111,17 +1116,17 @@ fun ExamsScreen(
         if (showNotificationSettingsDialog) {
             AlertDialog(
                 onDismissRequest = { showNotificationSettingsDialog = false },
-                title = { Text("إذن التنبيهات والإشعارات 🔔", color = WarmAmber, fontWeight = FontWeight.Bold) },
+                title = { Text(stringResource(R.string.exam_notif_perm_title), color = WarmAmber, fontWeight = FontWeight.Bold) },
                 text = {
                     Text(
-                        "لتذكيرك بموعد الاختبار والمراجعة، يحتاج تنوير إلى تفعيل إذن الإشعارات من إعدادات الهاتف.",
+                        stringResource(R.string.exam_notif_perm_body),
                         color = TextPrimary,
                         fontSize = tanweerTextSize(13f)
                     )
                 },
                 confirmButton = {
                     GlassButton(
-                        text = "إعدادات الإشعارات ⚙️",
+                        text = stringResource(R.string.exam_notif_settings_btn),
                         color = WarmAmber,
                         onClick = {
                             showNotificationSettingsDialog = false
@@ -1140,14 +1145,14 @@ fun ExamsScreen(
                                     )
                                     context.startActivity(intent)
                                 } catch (_: Exception) {
-                                    Toast.makeText(context, "يرجى تفعيل الإشعارات من إعدادات التطبيق", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.exam_notif_settings_fallback_toast), Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }
                     )
                 },
                 dismissButton = {
-                    GlassOutlinedButton(text = "إلغاء", onClick = { showNotificationSettingsDialog = false })
+                    GlassOutlinedButton(text = stringResource(R.string.common_cancel), onClick = { showNotificationSettingsDialog = false })
                 },
                 containerColor = MidnightSurface,
                 shape = RoundedCornerShape(18.dp)
@@ -1191,13 +1196,13 @@ fun CanvasExamsTableBoard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(text = "#", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent, modifier = Modifier.width(32.dp))
-                Text(text = "المادة والنوع", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent, modifier = Modifier.width(145.dp))
-                Text(text = "اليوم والتاريخ", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent, modifier = Modifier.width(130.dp))
-                Text(text = "الأستاذ / القاعة", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent, modifier = Modifier.width(120.dp))
-                Text(text = "الفصول المقررة", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent, modifier = Modifier.width(140.dp))
-                Text(text = "المراجعة", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent, textAlign = TextAlign.Center, modifier = Modifier.width(85.dp))
+                Text(text = stringResource(R.string.exam_col_subject_type), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent, modifier = Modifier.width(145.dp))
+                Text(text = stringResource(R.string.exam_col_day_date), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent, modifier = Modifier.width(130.dp))
+                Text(text = stringResource(R.string.exam_col_teacher_room), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent, modifier = Modifier.width(120.dp))
+                Text(text = stringResource(R.string.exam_col_chapters), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent, modifier = Modifier.width(140.dp))
+                Text(text = stringResource(R.string.exam_col_review), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent, textAlign = TextAlign.Center, modifier = Modifier.width(85.dp))
                 if (canDelete) {
-                    Text(text = "حذف", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent, textAlign = TextAlign.Center, modifier = Modifier.width(44.dp))
+                    Text(text = stringResource(R.string.exam_col_delete), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent, textAlign = TextAlign.Center, modifier = Modifier.width(44.dp))
                 }
             }
 
@@ -1209,7 +1214,7 @@ fun CanvasExamsTableBoard(
                 val isPassed = isExamDatePassed(exam.examDate, todayDateStr)
                 val isToday = exam.examDate == todayDateStr
                 val dayName = remember(exam.examDate) { getArabicDayOfWeek(exam.examDate) }
-                val teacherOrHall = exam.notes?.takeIf { it.isNotBlank() } ?: "أستاذ المادة"
+                val teacherOrHall = exam.notes?.takeIf { it.isNotBlank() } ?: stringResource(R.string.exam_teacher_fallback)
                 val chapters = localizedChapterListLabel(exam.requiredChapters)
 
                 val rowColor = when {
@@ -1280,7 +1285,7 @@ fun CanvasExamsTableBoard(
                                 )
                                 if (exam.isOfficial) {
                                     Text(
-                                        text = "اختبار رسمي • صادر من الأستاذ 🎓",
+                                        text = stringResource(R.string.exam_official_teacher_badge),
                                         fontSize = tanweerTextSize(8f),
                                         fontWeight = FontWeight.Bold,
                                         color = CyanAccent,
@@ -1290,7 +1295,7 @@ fun CanvasExamsTableBoard(
                                 }
                                 if (exam.syncStatus == "DELETE_PENDING") {
                                     Text(
-                                        text = "طلب الحذف بانتظار الاتصال",
+                                        text = stringResource(R.string.exam_delete_pending_badge),
                                         fontSize = tanweerTextSize(8f),
                                         fontWeight = FontWeight.SemiBold,
                                         color = WarmAmber,
@@ -1315,9 +1320,9 @@ fun CanvasExamsTableBoard(
                                     }
                                 )
                                 val statusLabel = when {
-                                    isToday -> "اليوم 📌"
-                                    isPassed -> "منقضي ⌛"
-                                    else -> "قادم ⏳"
+                                    isToday -> stringResource(R.string.exam_status_today_pin)
+                                    isPassed -> stringResource(R.string.exam_status_passed_hour)
+                                    else -> stringResource(R.string.exam_status_upcoming_hour)
                                 }
                                 val statusColor = when {
                                     isToday -> WarmAmber
@@ -1365,7 +1370,7 @@ fun CanvasExamsTableBoard(
                         ) {
                             if (exam.syncStatus == "DELETE_PENDING") {
                                 Text(
-                                    text = "قيد الحذف",
+                                    text = stringResource(R.string.exam_deleting_badge),
                                     fontSize = tanweerTextSize(9f),
                                     fontWeight = FontWeight.Bold,
                                     color = WarmAmber
@@ -1386,7 +1391,7 @@ fun CanvasExamsTableBoard(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.DeleteOutline,
-                                    contentDescription = "حذف",
+                                    contentDescription = stringResource(R.string.exam_col_delete),
                                     tint = RubyRed.copy(alpha = 0.7f),
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -1500,7 +1505,7 @@ fun CanvasSmartStatusBadge(
             }
 
             Text(
-                text = if (isDone) "مكتمل ✓" else "قادم ⏳",
+                text = stringResource(if (isDone) R.string.exam_badge_done else R.string.exam_badge_upcoming),
                 fontSize = tanweerTextSize(10f),
                 fontWeight = FontWeight.Bold,
                 color = if (isDone) EmeraldGreen else RubyRed,
@@ -1594,12 +1599,12 @@ fun AddExamSheet(
                     }
                     showDatePicker = false
                 }) {
-                    Text("تأكيد", color = RubyRed, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.exam_sheet_date_confirm), color = RubyRed, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDatePicker = false }) {
-                    Text("إلغاء", color = TextSecondary)
+                    Text(stringResource(R.string.common_cancel), color = TextSecondary)
                 }
             },
             colors = DatePickerDefaults.colors(
@@ -1644,12 +1649,14 @@ fun AddExamSheet(
                     color = RubyRed
                 )
                 GlassPill(
-                    text = when (examType) {
-                        "ORAL" -> "اختبار شفهي 🗣️"
-                        "MIDTERM" -> "اختبار نصفي 📑"
-                        "FINAL" -> "اختبار نهائي 🏆"
-                        else -> "اختبار شهري 📝"
-                    },
+                    text = stringResource(
+                        when (examType) {
+                            "ORAL" -> R.string.exam_sheet_pill_oral
+                            "MIDTERM" -> R.string.exam_sheet_pill_midterm
+                            "FINAL" -> R.string.exam_sheet_pill_final
+                            else -> R.string.exam_sheet_pill_monthly
+                        }
+                    ),
                     color = RubyRed,
                     bgColor = RubyRed.copy(alpha = 0.15f)
                 )
@@ -1663,11 +1670,11 @@ fun AddExamSheet(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 listOf(
-                    "MONTHLY" to "شهري 📝",
-                    "ORAL" to "شفهي 🗣️",
-                    "MIDTERM" to "نصفي 📑",
-                    "FINAL" to "نهائي 🏆"
-                ).forEach { (key, label) ->
+                    "MONTHLY" to R.string.exam_type_monthly_emoji,
+                    "ORAL" to R.string.exam_type_oral_emoji,
+                    "MIDTERM" to R.string.exam_type_midterm_emoji,
+                    "FINAL" to R.string.exam_type_final_emoji
+                ).forEach { (key, labelRes) ->
                     val isSelected = examType == key
                     Box(
                         modifier = Modifier
@@ -1678,7 +1685,7 @@ fun AddExamSheet(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = label,
+                            text = stringResource(labelRes),
                             fontSize = tanweerTextSize(11f),
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                             color = if (isSelected) Color.White else TextSecondary
@@ -1689,7 +1696,7 @@ fun AddExamSheet(
 
             // Subject Selector Horizontal Row
             Column {
-                Text("اختر المادة:", fontSize = tanweerTextSize(12f), color = TextSecondary)
+                Text(stringResource(R.string.exam_sheet_choose_subject), fontSize = tanweerTextSize(12f), color = TextSecondary)
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
@@ -1728,13 +1735,13 @@ fun AddExamSheet(
             GlassTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = "عنوان الاختبار",
-                placeholder = "مثال: اختبار الشهر الأول / نصفي"
+                label = stringResource(R.string.exam_sheet_title_label),
+                placeholder = stringResource(R.string.exam_sheet_title_placeholder)
             )
 
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "تاريخ الاختبار (تاريخ تقويمي معتمد) *",
+                    text = stringResource(R.string.exam_sheet_date_label),
                     fontSize = tanweerTextSize(12f),
                     color = TextSecondary
                 )
@@ -1768,7 +1775,7 @@ fun AddExamSheet(
                         )
                     }
                     GlassPill(
-                        text = "تحديد التاريخ 📅",
+                        text = stringResource(R.string.exam_sheet_pick_date_pill),
                         color = RubyRed,
                         bgColor = RubyRed.copy(alpha = 0.15f)
                     )
@@ -1778,15 +1785,15 @@ fun AddExamSheet(
             GlassTextField(
                 value = chapters,
                 onValueChange = { chapters = it },
-                label = "الفصول المقررة",
-                placeholder = "مثال: الوحدة الأولى والثانية"
+                label = stringResource(R.string.exam_sheet_chapters_label),
+                placeholder = stringResource(R.string.exam_sheet_chapters_placeholder)
             )
 
             GlassTextField(
                 value = teacherNotes,
                 onValueChange = { teacherNotes = it },
-                label = "الأستاذ / القاعة",
-                placeholder = "مثال: أ. محمد • القاعة 2"
+                label = stringResource(R.string.exam_sheet_notes_label),
+                placeholder = stringResource(R.string.exam_sheet_notes_placeholder)
             )
 
             GlassButton(
@@ -1984,21 +1991,21 @@ fun getArabicMonthTitle(monthKey: String): String {
             val year = parts[0]
             val month = parts[1].toInt()
             val monthName = when (month) {
-                1 -> "يناير / كانون الثاني"
-                2 -> "فبراير / شباط"
-                3 -> "مارس / آذار"
-                4 -> "أبريل / نيسان"
-                5 -> "مايو / أيار"
-                6 -> "يونيو / حزيران"
-                7 -> "يوليو / تموز"
-                8 -> "أغسطس / آب"
-                9 -> "سبتمبر / أيلول"
-                10 -> "أكتوبر / تشرين الأول"
-                11 -> "نوفمبر / تشرين الثاني"
-                12 -> "ديسمبر / كانون الأول"
-                else -> "شهر $month"
+                1 -> AppLocaleManager.str(R.string.date_month_january, "يناير")
+                2 -> AppLocaleManager.str(R.string.date_month_february, "فبراير")
+                3 -> AppLocaleManager.str(R.string.date_month_march, "مارس")
+                4 -> AppLocaleManager.str(R.string.date_month_april, "أبريل")
+                5 -> AppLocaleManager.str(R.string.date_month_may, "مايو")
+                6 -> AppLocaleManager.str(R.string.date_month_june, "يونيو")
+                7 -> AppLocaleManager.str(R.string.date_month_july, "يوليو")
+                8 -> AppLocaleManager.str(R.string.date_month_august, "أغسطس")
+                9 -> AppLocaleManager.str(R.string.date_month_september, "سبتمبر")
+                10 -> AppLocaleManager.str(R.string.date_month_october, "أكتوبر")
+                11 -> AppLocaleManager.str(R.string.date_month_november, "نوفمبر")
+                12 -> AppLocaleManager.str(R.string.date_month_december, "ديسمبر")
+                else -> AppLocaleManager.str(R.string.exam_month_fallback_numbered, "شهر $month", month)
             }
-            "شهر $monthName $year"
+            AppLocaleManager.str(R.string.exam_month_full_title, "شهر $monthName $year", monthName, year)
         } else {
             monthKey
         }
@@ -2013,19 +2020,19 @@ fun getShortMonthTitle(monthKey: String): String {
         if (parts.size >= 2) {
             val month = parts[1].toInt()
             when (month) {
-                1 -> "يناير"
-                2 -> "فبراير"
-                3 -> "مارس"
-                4 -> "أبريل"
-                5 -> "مايو"
-                6 -> "يونيو"
-                7 -> "يوليو"
-                8 -> "أغسطس"
-                9 -> "سبتمبر"
-                10 -> "أكتوبر"
-                11 -> "نوفمبر"
-                12 -> "ديسمبر"
-                else -> "شهر $month"
+                1 -> AppLocaleManager.str(R.string.date_month_january, "يناير")
+                2 -> AppLocaleManager.str(R.string.date_month_february, "فبراير")
+                3 -> AppLocaleManager.str(R.string.date_month_march, "مارس")
+                4 -> AppLocaleManager.str(R.string.date_month_april, "أبريل")
+                5 -> AppLocaleManager.str(R.string.date_month_may, "مايو")
+                6 -> AppLocaleManager.str(R.string.date_month_june, "يونيو")
+                7 -> AppLocaleManager.str(R.string.date_month_july, "يوليو")
+                8 -> AppLocaleManager.str(R.string.date_month_august, "أغسطس")
+                9 -> AppLocaleManager.str(R.string.date_month_september, "سبتمبر")
+                10 -> AppLocaleManager.str(R.string.date_month_october, "أكتوبر")
+                11 -> AppLocaleManager.str(R.string.date_month_november, "نوفمبر")
+                12 -> AppLocaleManager.str(R.string.date_month_december, "ديسمبر")
+                else -> AppLocaleManager.str(R.string.exam_month_fallback_numbered, "شهر $month", month)
             }
         } else {
             monthKey
@@ -2056,13 +2063,13 @@ fun getArabicDayOfWeek(dateStr: String): String {
         val d = sdf.parse(dateStr) ?: return ""
         val cal = Calendar.getInstance().apply { time = d }
         when (cal.get(Calendar.DAY_OF_WEEK)) {
-            Calendar.SUNDAY -> "الأحد"
-            Calendar.MONDAY -> "الإثنين"
-            Calendar.TUESDAY -> "الثلاثاء"
-            Calendar.WEDNESDAY -> "الأربعاء"
-            Calendar.THURSDAY -> "الخميس"
-            Calendar.FRIDAY -> "الجمعة"
-            Calendar.SATURDAY -> "السبت"
+            Calendar.SUNDAY -> AppLocaleManager.str(R.string.date_day_sunday, "الأحد")
+            Calendar.MONDAY -> AppLocaleManager.str(R.string.date_day_monday, "الإثنين")
+            Calendar.TUESDAY -> AppLocaleManager.str(R.string.date_day_tuesday, "الثلاثاء")
+            Calendar.WEDNESDAY -> AppLocaleManager.str(R.string.date_day_wednesday, "الأربعاء")
+            Calendar.THURSDAY -> AppLocaleManager.str(R.string.date_day_thursday, "الخميس")
+            Calendar.FRIDAY -> AppLocaleManager.str(R.string.date_day_friday, "الجمعة")
+            Calendar.SATURDAY -> AppLocaleManager.str(R.string.date_day_saturday, "السبت")
             else -> ""
         }
     } catch (_: Exception) {

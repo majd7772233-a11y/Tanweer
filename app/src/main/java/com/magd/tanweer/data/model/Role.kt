@@ -1,5 +1,8 @@
 package com.magd.tanweer.data.model
 
+import androidx.annotation.StringRes
+import com.magd.tanweer.R
+import com.magd.tanweer.util.AppLocaleManager
 import com.squareup.moshi.JsonClass
 
 /**
@@ -8,34 +11,50 @@ import com.squareup.moshi.JsonClass
  */
 enum class Role(
     val level: Int,
-    val displayNameAr: String,
+    @StringRes val displayNameRes: Int,
+    private val defaultDisplayNameAr: String,
     val badgeIcon: String,
-    val descriptionAr: String
+    @StringRes val descriptionRes: Int,
+    private val defaultDescriptionAr: String
 ) {
     STUDENT(
         level = 1,
-        displayNameAr = "طالب",
+        displayNameRes = R.string.role_student_name,
+        defaultDisplayNameAr = "طالب",
         badgeIcon = "👤",
-        descriptionAr = "عضو مساهم في الشعبة، يستطيع رفع الدروس وطرح الأسئلة وإضافة الواجبات والاختبارات والمشاركة في بناء الجدول."
+        descriptionRes = R.string.role_student_desc,
+        defaultDescriptionAr = "عضو مساهم في الشعبة، يستطيع رفع الدروس وطرح الأسئلة وإضافة الواجبات والاختبارات والمشاركة في بناء الجدول."
     ),
     MODERATOR(
         level = 2,
-        displayNameAr = "مشرف / مسؤول",
+        displayNameRes = R.string.role_moderator_name,
+        defaultDisplayNameAr = "مشرف / مسؤول",
         badgeIcon = "🛡️",
-        descriptionAr = "مسؤول الشعبة، يملك صلاحيات مراجعة المحتوى والجدول والواجبات وإدارة الأعضاء."
+        descriptionRes = R.string.role_moderator_desc,
+        defaultDescriptionAr = "مسؤول الشعبة، يملك صلاحيات مراجعة المحتوى والجدول والواجبات وإدارة الأعضاء."
     ),
     TEACHER(
         level = 3,
-        displayNameAr = "أستاذ",
+        displayNameRes = R.string.role_teacher_name,
+        defaultDisplayNameAr = "أستاذ",
         badgeIcon = "🎓",
-        descriptionAr = "معلم معتمد، يملك صلاحية اعتماد وتثبيت المحتوى والجدول وتوجيه الشعبة."
+        descriptionRes = R.string.role_teacher_desc,
+        defaultDescriptionAr = "معلم معتمد، يملك صلاحية اعتماد وتثبيت المحتوى والجدول وتوجيه الشعبة."
     ),
     ADMIN(
         level = 4,
-        displayNameAr = "مدير المدرسة",
+        displayNameRes = R.string.role_admin_name,
+        defaultDisplayNameAr = "مدير المدرسة",
         badgeIcon = "👑",
-        descriptionAr = "مدير المدرسة، يملك كامل الصلاحيات الإدارية للمدرسة وتعيين المشرفين والأساتذة."
+        descriptionRes = R.string.role_admin_desc,
+        defaultDescriptionAr = "مدير المدرسة، يملك كامل الصلاحيات الإدارية للمدرسة وتعيين المشرفين والأساتذة."
     );
+
+    val displayNameAr: String
+        get() = AppLocaleManager.str(displayNameRes, defaultDisplayNameAr)
+
+    val descriptionAr: String
+        get() = AppLocaleManager.str(descriptionRes, defaultDescriptionAr)
 
     companion object {
         fun fromString(roleStr: String?): Role {

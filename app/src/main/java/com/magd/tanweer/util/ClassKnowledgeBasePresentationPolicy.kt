@@ -1,5 +1,7 @@
 package com.magd.tanweer.util
 
+import com.magd.tanweer.R
+
 /**
  * Presentation-only rules for subject knowledge-base counters and issue metadata.
  * Values remain hidden until their source has an authoritative snapshot.
@@ -18,17 +20,19 @@ object ClassKnowledgeBasePresentationPolicy {
             currentUserId.isNotBlank() &&
             createdByUserId == currentUserId
         ) {
-            "سألت أنت"
+            AppLocaleManager.str(R.string.kb_issue_owner_you, "سألت أنت")
         } else {
-            authorName.takeIf { it.isNotBlank() }?.let { "بواسطة: $it" } ?: "صاحب الاستفسار"
+            authorName.takeIf { it.isNotBlank() }?.let {
+                AppLocaleManager.str(R.string.kb_issue_owner_by, "بواسطة: %1\$s", it)
+            } ?: AppLocaleManager.str(R.string.kb_issue_owner_author, "صاحب الاستفسار")
         }
     }
 
     fun issueStatusLabel(status: String): String = when (status.trim().uppercase()) {
-        "OPEN" -> "مفتوح"
-        "IN_DISCUSSION" -> "قيد النقاش"
-        "SOLVED" -> "تم الحل"
-        "CLOSED" -> "مغلق"
-        else -> "حالة غير معروفة"
+        "OPEN" -> AppLocaleManager.str(R.string.kb_issue_status_open, "مفتوح")
+        "IN_DISCUSSION" -> AppLocaleManager.str(R.string.kb_issue_status_in_discussion, "قيد النقاش")
+        "SOLVED" -> AppLocaleManager.str(R.string.kb_issue_status_solved, "تم الحل")
+        "CLOSED" -> AppLocaleManager.str(R.string.kb_issue_status_closed, "مغلق")
+        else -> AppLocaleManager.str(R.string.kb_issue_status_unknown, "حالة غير معروفة")
     }
 }

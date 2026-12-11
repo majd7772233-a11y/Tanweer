@@ -16,9 +16,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.GradeDistributionBucket
 import com.magd.tanweer.data.model.HomeworkV2StatusLabels
 import com.magd.tanweer.data.model.SubjectAnalyticsBreakdown
@@ -59,7 +61,7 @@ fun GradeDistributionChartCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("توزيع مستويات الطلبة (اضغط على العمود للتفاصيل)", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(13f))
+                Text(stringResource(R.string.hw_charts_grade_dist_title), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(13f))
                 if (selectedTier != null) {
                     GlassPill(
                         text = HomeworkV2StatusLabels.gradeTierLabel(selectedTier),
@@ -70,7 +72,7 @@ fun GradeDistributionChartCard(
             }
 
             if (buckets.isEmpty()) {
-                Text("لا توجد بيانات توزيع متاحة حالياً.", color = TextMuted, fontSize = tanweerTextSize(12f))
+                Text(stringResource(R.string.hw_charts_grade_dist_empty), color = TextMuted, fontSize = tanweerTextSize(12f))
             } else {
                 val maxCount = max(1, buckets.maxOfOrNull { it.count } ?: 1)
 
@@ -137,7 +139,7 @@ fun GradeDistributionChartCard(
                                 fontSize = tanweerTextSize(12f)
                             )
                             Text(
-                                text = bucket.label,
+                                text = bucket.displayLabel,
                                 color = TextSecondary,
                                 fontSize = tanweerTextSize(9f),
                                 textAlign = TextAlign.Center,
@@ -163,10 +165,10 @@ fun SubjectBreakdownChartCard(
         borderColor = ElectricBlue.copy(alpha = 0.45f)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("أداء المواد والتسليمات", color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(13f))
+            Text(stringResource(R.string.hw_charts_subject_perf_title), color = ElectricBlue, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(13f))
 
             if (subjects.isEmpty()) {
-                Text("لا توجد بيانات مواد مسندة بعد.", color = TextMuted, fontSize = tanweerTextSize(12f))
+                Text(stringResource(R.string.hw_charts_subject_perf_empty), color = TextMuted, fontSize = tanweerTextSize(12f))
             } else {
                 subjects.forEach { item ->
                     val pct = item.averagePercentage
@@ -185,13 +187,19 @@ fun SubjectBreakdownChartCard(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "${item.subjectName} (${item.homeworksCount} واجبات • ${item.submittedCount}/${item.expectedDenominator})",
+                                text = stringResource(
+                                    R.string.hw_charts_subject_row_meta,
+                                    item.subjectName,
+                                    item.homeworksCount,
+                                    item.submittedCount,
+                                    item.expectedDenominator
+                                ),
                                 color = TextPrimary,
                                 fontSize = tanweerTextSize(12f),
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = if (pct == null) "N/A (غير مقيّم)" else "${pct.toInt()}%",
+                                text = if (pct == null) stringResource(R.string.hw_charts_ungraded) else "${pct.toInt()}%",
                                 color = barColor,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = tanweerTextSize(12f)

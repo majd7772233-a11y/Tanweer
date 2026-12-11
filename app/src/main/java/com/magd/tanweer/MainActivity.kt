@@ -1,21 +1,27 @@
 package com.magd.tanweer
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magd.tanweer.data.notifications.NotificationLaunchStore
 import com.magd.tanweer.data.notifications.TanweerNotificationManager
 import com.magd.tanweer.data.network.NetworkHealthMonitor
 import com.magd.tanweer.data.remote.NetworkModule
+import com.magd.tanweer.util.AppLocaleManager
 import com.magd.tanweer.util.DeviceIdentity
 import com.magd.tanweer.ui.TanweerApp
 import com.magd.tanweer.ui.TanweerViewModel
@@ -27,6 +33,16 @@ class MainActivity : ComponentActivity() {
         NetworkHealthMonitor.getInstance(applicationContext)
     }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocaleManager.wrapContext(newBase))
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        AppLocaleManager.applyToContext(this)
+        AppLocaleManager.applyToContext(applicationContext)
+    }
+
     private val requestNotificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
             if (isGranted) {
@@ -35,7 +51,15 @@ class MainActivity : ComponentActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppLocaleManager.applyToContext(this)
+        AppLocaleManager.applyToContext(applicationContext)
         super.onCreate(savedInstanceState)
+        val initialLang = AppLocaleManager.getLanguage(this)
+        window.decorView.layoutDirection = if (AppLocaleManager.isArabic(initialLang)) {
+            View.LAYOUT_DIRECTION_RTL
+        } else {
+            View.LAYOUT_DIRECTION_LTR
+        }
         NetworkModule.setDeviceId(DeviceIdentity.getOrCreate(applicationContext))
         enableEdgeToEdge()
         TanweerNotificationManager.initChannel(this)
@@ -61,10 +85,21 @@ class MainActivity : ComponentActivity() {
         setContent {
             val fontScale by viewModel.fontSizeScale.collectAsStateWithLifecycle()
             val appTheme by viewModel.appTheme.collectAsStateWithLifecycle()
+            val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
+            val layoutDir = if (AppLocaleManager.isArabic(appLanguage)) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+            LaunchedEffect(appLanguage) {
+                window.decorView.layoutDirection = if (AppLocaleManager.isArabic(appLanguage)) {
+                    View.LAYOUT_DIRECTION_RTL
+                } else {
+                    View.LAYOUT_DIRECTION_LTR
+                }
+            }
 
             TanweerTheme(
                 fontScale = fontScale,
-                themeMode = appTheme
+                themeMode = appTheme,
+                layoutDirection = layoutDir
             ) {
                 TanweerApp(viewModel = viewModel)
             }

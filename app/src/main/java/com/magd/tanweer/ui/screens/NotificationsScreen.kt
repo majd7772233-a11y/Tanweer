@@ -379,7 +379,7 @@ private fun NotificationInboxCard(
                 }
                 if (onOpenHomework != null) {
                     GlassOutlinedButton(
-                        text = "فتح الواجب",
+                        text = stringResource(R.string.notifications_open_homework),
                         onClick = onOpenHomework,
                         modifier = Modifier.height(36.dp)
                     )

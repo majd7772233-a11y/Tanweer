@@ -19,11 +19,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.HomeworkV2StatusLabels
 import com.magd.tanweer.data.model.StudentPerformanceTableRow
 import com.magd.tanweer.data.model.TeacherStudentsTableResponse
@@ -56,7 +58,7 @@ fun HomeworkStudentsTableSection(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = "جدول متابعة الطلبة الشامل (مرّر أفقياً لبقية المؤشرات)",
+                text = stringResource(R.string.hw_table_title),
                 color = CyanAccent,
                 fontWeight = FontWeight.Bold,
                 fontSize = tanweerTextSize(14f)
@@ -65,22 +67,29 @@ fun HomeworkStudentsTableSection(
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                placeholder = { Text("ابحث باسم الطالب...") },
+                placeholder = { Text(stringResource(R.string.hw_table_search_placeholder)) },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("students_table_search")
             )
 
+            val allLabel = stringResource(R.string.common_all)
+            val excellentLabel = stringResource(R.string.hw_tier_excellent)
+            val veryGoodLabel = stringResource(R.string.hw_tier_very_good)
+            val goodLabel = stringResource(R.string.hw_tier_good)
+            val passLabel = stringResource(R.string.hw_tier_pass)
+            val weakLabel = stringResource(R.string.hw_tier_weak)
+            val incompleteLabel = stringResource(R.string.hw_tier_incomplete)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val tiers = listOf(
-                    null to "الكل",
-                    "EXCELLENT" to "ممتاز",
-                    "VERY_GOOD" to "جيد جداً",
-                    "GOOD" to "جيد",
-                    "PASS" to "مقبول",
-                    "WEAK" to "يحتاج دعم",
-                    "INCOMPLETE_EVALUATION" to "غير مكتمل"
+                    null to allLabel,
+                    "EXCELLENT" to excellentLabel,
+                    "VERY_GOOD" to veryGoodLabel,
+                    "GOOD" to goodLabel,
+                    "PASS" to passLabel,
+                    "WEAK" to weakLabel,
+                    "INCOMPLETE_EVALUATION" to incompleteLabel
                 )
                 items(tiers) { (tier, label) ->
                     FilterChip(
@@ -99,7 +108,7 @@ fun HomeworkStudentsTableSection(
                 val rows = tableResponse?.rows.orEmpty()
                 if (rows.isEmpty()) {
                     Text(
-                        text = "لا توجد نتائج مطابقة للبحث أو التصفية.",
+                        text = stringResource(R.string.hw_table_empty),
                         color = TextMuted,
                         fontSize = tanweerTextSize(12f),
                         modifier = Modifier.padding(vertical = 12.dp)
@@ -119,7 +128,7 @@ fun HomeworkStudentsTableSection(
                                 .background(MidnightBackground)
                         ) {
                             SortHeaderCell(
-                                label = "الطالب",
+                                label = stringResource(R.string.hw_table_col_student),
                                 active = sortBy == "fullName",
                                 dir = sortDir,
                                 modifier = Modifier
@@ -165,32 +174,32 @@ fun HomeworkStudentsTableSection(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 SortHeaderCell(
-                                    label = "المتوسط",
+                                    label = stringResource(R.string.hw_table_col_avg),
                                     active = sortBy == "averagePercentage",
                                     dir = sortDir,
                                     modifier = Modifier.width(86.dp).fillMaxHeight().testTag("sort_col_average")
                                 ) { onSortChange("averagePercentage") }
-                                StaticHeaderCell("التقدير", Modifier.width(96.dp))
+                                StaticHeaderCell(stringResource(R.string.hw_table_col_tier), Modifier.width(96.dp))
                                 SortHeaderCell(
-                                    label = "الإنجاز",
+                                    label = stringResource(R.string.hw_table_col_completion),
                                     active = sortBy == "completionRate",
                                     dir = sortDir,
                                     modifier = Modifier.width(78.dp).fillMaxHeight()
                                 ) { onSortChange("completionRate") }
-                                StaticHeaderCell("المسلّم", Modifier.width(68.dp))
+                                StaticHeaderCell(stringResource(R.string.hw_table_col_submitted), Modifier.width(68.dp))
                                 SortHeaderCell(
-                                    label = "المتأخر",
+                                    label = stringResource(R.string.hw_table_col_late),
                                     active = sortBy == "lateCount",
                                     dir = sortDir,
                                     modifier = Modifier.width(72.dp).fillMaxHeight()
                                 ) { onSortChange("lateCount") }
                                 SortHeaderCell(
-                                    label = "الفائت",
+                                    label = stringResource(R.string.hw_table_col_missing),
                                     active = sortBy == "missingCount",
                                     dir = sortDir,
                                     modifier = Modifier.width(72.dp).fillMaxHeight()
                                 ) { onSortChange("missingCount") }
-                                StaticHeaderCell("الدروس", Modifier.width(86.dp))
+                                StaticHeaderCell(stringResource(R.string.hw_table_col_lessons), Modifier.width(86.dp))
                             }
 
                             HorizontalDivider(color = GlassBorderSubtle)
@@ -238,17 +247,17 @@ fun HomeworkStudentsTableSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         GlassOutlinedButton(
-                            text = "السابق",
+                            text = stringResource(R.string.common_previous),
                             enabled = page > 1 && !isLoading,
                             onClick = { onPageChange(page - 1) }
                         )
                         Text(
-                            text = "صفحة $page من $totalPages (${tableResponse?.totalCount ?: rows.size} طالب)",
+                            text = stringResource(R.string.hw_table_page_summary, page, totalPages, tableResponse?.totalCount ?: rows.size),
                             color = TextSecondary,
                             fontSize = tanweerTextSize(11f)
                         )
                         GlassOutlinedButton(
-                            text = "التالي",
+                            text = stringResource(R.string.common_next),
                             enabled = page < totalPages && !isLoading,
                             onClick = { onPageChange(page + 1) }
                         )
@@ -267,11 +276,12 @@ private fun SortHeaderCell(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val sortContentDesc = stringResource(R.string.hw_table_sort_cd, label)
     Row(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .clickable(onClick = onClick)
-            .semantics { contentDescription = "فرز حسب $label" }
+            .semantics { contentDescription = sortContentDesc }
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center

@@ -94,7 +94,8 @@ private const val MAX_ATTACHMENT_BYTES = 30L * 1024L * 1024L
 @Composable
 internal fun AcademicAttachmentStrip(
     attachments: List<AcademicAttachmentItem>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onAttachmentOpened: ((AcademicAttachmentItem) -> Unit)? = null
 ) {
     if (attachments.isEmpty()) return
     var selected by remember(attachments) { mutableStateOf<AcademicAttachmentItem?>(null) }
@@ -116,7 +117,8 @@ internal fun AcademicAttachmentStrip(
     selected?.let { attachment ->
         AcademicAttachmentViewerDialog(
             attachment = attachment,
-            onDismiss = { selected = null }
+            onDismiss = { selected = null },
+            onOpened = { onAttachmentOpened?.invoke(attachment) }
         )
     }
 }
@@ -183,7 +185,8 @@ private fun AttachmentTile(
 @Composable
 private fun AcademicAttachmentViewerDialog(
     attachment: AcademicAttachmentItem,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpened: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -191,6 +194,7 @@ private fun AcademicAttachmentViewerDialog(
     var downloadError by remember(attachment.id) { mutableStateOf<String?>(null) }
     var isDownloading by remember(attachment.id) { mutableStateOf(false) }
     var retryIndex by remember(attachment.id) { mutableIntStateOf(0) }
+    var notifiedOpened by remember(attachment.id) { mutableStateOf(false) }
 
     val createDocument = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(attachment.mimeType.ifBlank { "*/*" })
@@ -218,7 +222,13 @@ private fun AcademicAttachmentViewerDialog(
             isDownloading = true
             downloadError = null
             runCatching { downloadAttachment(context, attachment) }
-                .onSuccess { downloadedFile = it }
+                .onSuccess {
+                    downloadedFile = it
+                    if (!notifiedOpened) {
+                        notifiedOpened = true
+                        onOpened()
+                    }
+                }
                 .onFailure { downloadError = it.message ?: context.getString(R.string.academic_attachment_download_failed) }
             isDownloading = false
         }

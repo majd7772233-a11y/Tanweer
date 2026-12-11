@@ -104,7 +104,8 @@ class DatabaseMigrationTest {
                 TanweerDatabase.MIGRATION_27_28,
                 TanweerDatabase.MIGRATION_28_29,
                 TanweerDatabase.MIGRATION_29_30,
-                TanweerDatabase.MIGRATION_30_31
+                TanweerDatabase.MIGRATION_30_31,
+                TanweerDatabase.MIGRATION_31_32
             )
             .build()
 
@@ -282,6 +283,7 @@ class DatabaseMigrationTest {
 
         val gradedRow = HomeworkV2CacheEntity(
             id = "hw_v2_1",
+            studentId = "student_1",
             groupId = "class_10_A",
             subjectId = "sub_math",
             subjectName = "الرياضيات",
@@ -292,6 +294,7 @@ class DatabaseMigrationTest {
             studyDate = "2026-12-10",
             dueDate = "2026-12-20",
             dueAt = null,
+            availableFrom = 1_400L,
             homeworkMode = "V2",
             kind = "INTERACTIVE",
             hwStatus = "PUBLISHED",
@@ -308,22 +311,94 @@ class DatabaseMigrationTest {
             allowResubmission = false,
             allowMultipleFiles = false,
             resultVisibility = "AFTER_REVIEW",
+            versionNumber = 2,
             publishedAt = 1_500L,
             submittedAt = 1_800L,
             approvedScore = 9.5,
             approvedPercentage = 95.0,
             gradeVisible = true,
+            offlinePendingSync = false,
             mediaUrlsJson = "[]",
             updatedAt = 2_000L
         )
-        hwV2Dao.reconcileStudentHomeworksV2("class_10_A", listOf(gradedRow))
+        hwV2Dao.reconcileStudentHomeworksV2("class_10_A", "student_1", listOf(gradedRow))
         // Older stale snapshot attempting to regress status must be ignored by monotonic guard
         val staleRow = gradedRow.copy(studentStatus = "IN_PROGRESS", approvedScore = null, gradeVisible = false, updatedAt = 1_000L)
-        hwV2Dao.reconcileStudentHomeworksV2("class_10_A", listOf(staleRow))
-        val persisted = hwV2Dao.getHomeworkV2ById("hw_v2_1")
+        hwV2Dao.reconcileStudentHomeworksV2("class_10_A", "student_1", listOf(staleRow))
+        val persisted = hwV2Dao.getHomeworkV2ById("hw_v2_1", "student_1")
         assertNotNull(persisted)
         assertEquals("GRADED", persisted?.studentStatus)
         assertEquals(9.5, persisted?.approvedScore ?: 0.0, 0.001)
+        assertEquals(2, persisted?.versionNumber)
+
+        // 6. Verify MIGRATION_31_32 multi-account isolation on cached_homeworks_v2, handwritten_submission_queue,
+        // homework_attempt_drafts v32 columns, and student_content_progress verified page columns.
+        val student2Row = gradedRow.copy(
+            studentId = "student_2",
+            studentStatus = "NOT_STARTED",
+            approvedScore = null,
+            gradeVisible = false,
+            versionNumber = 1,
+            updatedAt = 2_100L
+        )
+        hwV2Dao.reconcileStudentHomeworksV2("class_10_A", "student_2", listOf(student2Row))
+        val student1AfterStudent2Sync = hwV2Dao.getHomeworkV2ById("hw_v2_1", "student_1")
+        val student2Persisted = hwV2Dao.getHomeworkV2ById("hw_v2_1", "student_2")
+        assertEquals("GRADED", student1AfterStudent2Sync?.studentStatus)
+        assertEquals("NOT_STARTED", student2Persisted?.studentStatus)
+        assertEquals(1, hwV2Dao.getStudentHomeworksV2Sync("class_10_A", "student_1").size)
+        assertEquals(1, hwV2Dao.getStudentHomeworksV2Sync("class_10_A", "student_2").size)
+
+        val hwCacheColumns = mutableSetOf<String>()
+        val hwCachePragma = roomDb.openHelper.readableDatabase.query("PRAGMA table_info(cached_homeworks_v2)")
+        while (hwCachePragma.moveToNext()) hwCacheColumns.add(hwCachePragma.getString(1))
+        hwCachePragma.close()
+        assertTrue(hwCacheColumns.containsAll(setOf("studentId", "versionNumber", "availableFrom", "offlinePendingSync")))
+
+        val draftColumns = mutableSetOf<String>()
+        val draftPragma = roomDb.openHelper.readableDatabase.query("PRAGMA table_info(homework_attempt_drafts)")
+        while (draftPragma.moveToNext()) draftColumns.add(draftPragma.getString(1))
+        draftPragma.close()
+        assertTrue(draftColumns.containsAll(setOf("versionNumber", "attemptNumber", "queuedAt")))
+
+        hwV2Dao.upsertHandwrittenQueueItem(
+            HandwrittenSubmissionQueueEntity(
+                idempotencyKey = "idem_hw_queue_1",
+                homeworkId = "hw_v2_1",
+                studentId = "student_1",
+                localFilePathsJson = "[\"/tmp/page1.jpg\"]",
+                studentNote = "صفحة 1",
+                syncState = "PENDING_UPLOAD",
+                lastError = null,
+                createdAt = 3_000L,
+                updatedAt = 3_000L
+            )
+        )
+        assertEquals(1, hwV2Dao.getPendingHandwrittenQueue("student_1").size)
+        assertTrue(hwV2Dao.getPendingHandwrittenQueue("student_2").isEmpty())
+        hwV2Dao.deleteHandwrittenQueueItem("idem_hw_queue_1")
+        assertTrue(hwV2Dao.getPendingHandwrittenQueue("student_1").isEmpty())
+
+        hwV2Dao.upsertContentProgress(
+            StudentContentProgressEntity(
+                contentId = "lesson_1",
+                studentId = "student_1",
+                groupId = "class_10_A",
+                progressPercent = 100.0,
+                viewedPagesCount = 2,
+                totalPagesCount = 2,
+                isCompleted = true,
+                progressStage = "COMPLETED",
+                completionPolicy = "SERVER_VERIFIED_PAGES",
+                lastVerifiedPageId = "page_2",
+                verifiedPageIdsJson = "[\"page_1\",\"page_2\"]",
+                updatedAt = 4_000L
+            )
+        )
+        val progress = hwV2Dao.getContentProgressSync("lesson_1", "student_1")
+        assertNotNull(progress)
+        assertEquals("COMPLETED", progress?.progressStage)
+        assertEquals("page_2", progress?.lastVerifiedPageId)
 
         roomDb.close()
         context.deleteDatabase(dbName)

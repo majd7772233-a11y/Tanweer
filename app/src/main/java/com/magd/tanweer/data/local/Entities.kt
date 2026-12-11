@@ -3,6 +3,8 @@ package com.magd.tanweer.data.local
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.magd.tanweer.R
+import com.magd.tanweer.util.AppLocaleManager
 
 @Entity(tableName = "cached_user")
 data class UserEntity(
@@ -333,61 +335,61 @@ data class CorrectionRequestEntity(
 )
 
 sealed class ScheduleMutationResult(val message: String) {
-    class SavedDirectly(message: String = "تم حفظ وتثبيت الحصة في الجدول بنجاح ✓") : ScheduleMutationResult(message)
-    class SubmittedAsProposal(message: String = "تم إرسال التعديل كاقتراح بانتظار اعتماد المشرفين/الإدارة 📋") : ScheduleMutationResult(message)
-    class QueuedOffline(message: String = "تم الحفظ محلياً بانتظار المزامنة مع السيرفر عند توفر الإنترنت ⏳") : ScheduleMutationResult(message)
+    class SavedDirectly(message: String = AppLocaleManager.str(R.string.entity_schedule_saved_directly, "تم حفظ وتثبيت الحصة في الجدول بنجاح ✓")) : ScheduleMutationResult(message)
+    class SubmittedAsProposal(message: String = AppLocaleManager.str(R.string.entity_schedule_submitted_proposal, "تم إرسال التعديل كاقتراح بانتظار اعتماد المشرفين/الإدارة 📋")) : ScheduleMutationResult(message)
+    class QueuedOffline(message: String = AppLocaleManager.str(R.string.entity_schedule_queued_offline, "تم الحفظ محلياً بانتظار المزامنة مع السيرفر عند توفر الإنترنت ⏳")) : ScheduleMutationResult(message)
 }
 
 sealed class HomeworkToggleResult(val isCompleted: Boolean) {
-    class SyncedWithServer(isCompleted: Boolean, val message: String = "تم تأكيد الحالة على السيرفر بنجاح ✓") : HomeworkToggleResult(isCompleted)
-    class QueuedOffline(isCompleted: Boolean, val message: String = "تم الحفظ محلياً بانتظار الرفع إلى السيرفر 🟡") : HomeworkToggleResult(isCompleted)
+    class SyncedWithServer(isCompleted: Boolean, val message: String = AppLocaleManager.str(R.string.entity_hw_toggle_synced, "تم تأكيد الحالة على السيرفر بنجاح ✓")) : HomeworkToggleResult(isCompleted)
+    class QueuedOffline(isCompleted: Boolean, val message: String = AppLocaleManager.str(R.string.entity_hw_toggle_queued, "تم الحفظ محلياً بانتظار الرفع إلى السيرفر 🟡")) : HomeworkToggleResult(isCompleted)
     class Failed(isCompleted: Boolean, val error: String) : HomeworkToggleResult(isCompleted)
 }
 
 sealed class ExamDeleteResult(val message: String) {
-    class Synced(message: String = "✅ تم حذف الاختبار من السيرفر والجدول بنجاح") : ExamDeleteResult(message)
-    class QueuedOffline(message: String = "🟡 حُفظ طلب الحذف؛ سيبقى الاختبار ظاهراً حتى يؤكد السيرفر حذفه عند عودة الاتصال") : ExamDeleteResult(message)
-    class Failed(message: String = "❌ تعذر حذف نسخة السيرفر، يرجى المحاولة لاحقاً") : ExamDeleteResult(message)
+    class Synced(message: String = AppLocaleManager.str(R.string.entity_exam_del_synced, "✅ تم حذف الاختبار من السيرفر والجدول بنجاح")) : ExamDeleteResult(message)
+    class QueuedOffline(message: String = AppLocaleManager.str(R.string.entity_exam_del_queued, "🟡 حُفظ طلب الحذف؛ سيبقى الاختبار ظاهراً حتى يؤكد السيرفر حذفه عند عودة الاتصال")) : ExamDeleteResult(message)
+    class Failed(message: String = AppLocaleManager.str(R.string.entity_exam_del_failed, "❌ تعذر حذف نسخة السيرفر، يرجى المحاولة لاحقاً")) : ExamDeleteResult(message)
 }
 
 sealed class CommentAddResult(val message: String) {
-    class Synced(message: String = "✅ تم نشر تعليقك على السيرفر بنجاح ✨") : CommentAddResult(message)
-    class QueuedOffline(message: String = "🟡 تم حفظ التعليق محلياً وسيتم رفعه للسيرفر تلقائياً عند توفر الإنترنت") : CommentAddResult(message)
-    class Failed(message: String = "❌ تعذر إرسال التعليق إلى السيرفر") : CommentAddResult(message)
+    class Synced(message: String = AppLocaleManager.str(R.string.entity_comment_add_synced, "✅ تم نشر تعليقك على السيرفر بنجاح ✨")) : CommentAddResult(message)
+    class QueuedOffline(message: String = AppLocaleManager.str(R.string.entity_comment_add_queued, "🟡 تم حفظ التعليق محلياً وسيتم رفعه للسيرفر تلقائياً عند توفر الإنترنت")) : CommentAddResult(message)
+    class Failed(message: String = AppLocaleManager.str(R.string.entity_comment_add_failed, "❌ تعذر إرسال التعليق إلى السيرفر")) : CommentAddResult(message)
 }
 
 sealed class ExamAddResult(val isSynced: Boolean, val message: String) {
-    class Synced(val id: String, message: String = "✅ تمت إضافة الاختبار إلى السيرفر والجدول بنجاح") : ExamAddResult(true, message)
-    class QueuedOffline(val id: String, message: String = "🟡 تم حفظ الاختبار في جهازك وسيتم رفعه للسيرفر تلقائياً عند توفر الإنترنت") : ExamAddResult(false, message)
+    class Synced(val id: String, message: String = AppLocaleManager.str(R.string.entity_exam_add_synced, "✅ تمت إضافة الاختبار إلى السيرفر والجدول بنجاح")) : ExamAddResult(true, message)
+    class QueuedOffline(val id: String, message: String = AppLocaleManager.str(R.string.entity_exam_add_queued, "🟡 تم حفظ الاختبار في جهازك وسيتم رفعه للسيرفر تلقائياً عند توفر الإنترنت")) : ExamAddResult(false, message)
     class Failed(val error: String) : ExamAddResult(false, error)
 }
 
 sealed class EventAddResult(val isSynced: Boolean, val message: String) {
-    class Synced(val id: String, message: String = "✅ تم توثيق الفعالية على السيرفر بنجاح") : EventAddResult(true, message)
-    class QueuedOffline(val id: String, message: String = "🟡 تم حفظ الفعالية محلياً وسيتم رفعها للسيرفر تلقائياً عند توفر الإنترنت") : EventAddResult(false, message)
+    class Synced(val id: String, message: String = AppLocaleManager.str(R.string.entity_event_add_synced, "✅ تم توثيق الفعالية على السيرفر بنجاح")) : EventAddResult(true, message)
+    class QueuedOffline(val id: String, message: String = AppLocaleManager.str(R.string.entity_event_add_queued, "🟡 تم حفظ الفعالية محلياً وسيتم رفعها للسيرفر تلقائياً عند توفر الإنترنت")) : EventAddResult(false, message)
     class Failed(val error: String) : EventAddResult(false, error)
 }
 
 sealed class IssueAddResult(val isSynced: Boolean, val message: String) {
-    class Synced(val id: String, message: String = "✅ تم نشر الاستفسار على السيرفر بنجاح") : IssueAddResult(true, message)
-    class QueuedOffline(val id: String, message: String = "🟡 تم حفظ الاستفسار محلياً وسيتم رفعه للسيرفر تلقائياً عند توفر الإنترنت") : IssueAddResult(false, message)
+    class Synced(val id: String, message: String = AppLocaleManager.str(R.string.entity_issue_add_synced, "✅ تم نشر الاستفسار على السيرفر بنجاح")) : IssueAddResult(true, message)
+    class QueuedOffline(val id: String, message: String = AppLocaleManager.str(R.string.entity_issue_add_queued, "🟡 تم حفظ الاستفسار محلياً وسيتم رفعه للسيرفر تلقائياً عند توفر الإنترنت")) : IssueAddResult(false, message)
     class Failed(val error: String) : IssueAddResult(false, error)
 }
 
 sealed class HomeworkAddResult(val isSynced: Boolean, val message: String) {
-    class Synced(val id: String, message: String = "✅ تم حفظ ونشر الواجب على السيرفر بنجاح") : HomeworkAddResult(true, message)
-    class QueuedOffline(val id: String, message: String = "🟡 تم حفظ الواجب في جهازك وسيتم رفعه للسيرفر تلقائياً عند توفر الإنترنت") : HomeworkAddResult(false, message)
+    class Synced(val id: String, message: String = AppLocaleManager.str(R.string.entity_hw_add_synced, "✅ تم حفظ ونشر الواجب على السيرفر بنجاح")) : HomeworkAddResult(true, message)
+    class QueuedOffline(val id: String, message: String = AppLocaleManager.str(R.string.entity_hw_add_queued, "🟡 تم حفظ الواجب في جهازك وسيتم رفعه للسيرفر تلقائياً عند توفر الإنترنت")) : HomeworkAddResult(false, message)
     class Failed(val error: String) : HomeworkAddResult(false, error)
 }
 
 sealed class LessonAddResult(val isSynced: Boolean, val message: String) {
-    class Synced(val id: String, message: String = "✅ تم توثيق ونشر الدرس على السيرفر بنجاح") : LessonAddResult(true, message)
-    class QueuedOffline(val id: String, message: String = "🟡 تم حفظ الدرس محلياً بجهازك وسيتم رفعه للسيرفر تلقائياً عند توفر الإنترنت") : LessonAddResult(false, message)
+    class Synced(val id: String, message: String = AppLocaleManager.str(R.string.entity_lesson_add_synced, "✅ تم توثيق ونشر الدرس على السيرفر بنجاح")) : LessonAddResult(true, message)
+    class QueuedOffline(val id: String, message: String = AppLocaleManager.str(R.string.entity_lesson_add_queued, "🟡 تم حفظ الدرس محلياً بجهازك وسيتم رفعه للسيرفر تلقائياً عند توفر الإنترنت")) : LessonAddResult(false, message)
     class Failed(val error: String) : LessonAddResult(false, error)
 }
 
 sealed class ScheduleSlotDeleteResult(val isSynced: Boolean, val message: String) {
-    class Synced(message: String = "✅ تم تفريغ الحصة من السيرفر والجدول بنجاح") : ScheduleSlotDeleteResult(true, message)
-    class QueuedOffline(message: String = "🟡 فُرغت من جهازك وسيتم حذفها من السيرفر تلقائياً عند عودة الاتصال") : ScheduleSlotDeleteResult(false, message)
+    class Synced(message: String = AppLocaleManager.str(R.string.entity_slot_del_synced, "✅ تم تفريغ الحصة من السيرفر والجدول بنجاح")) : ScheduleSlotDeleteResult(true, message)
+    class QueuedOffline(message: String = AppLocaleManager.str(R.string.entity_slot_del_queued, "🟡 فُرغت من جهازك وسيتم حذفها من السيرفر تلقائياً عند عودة الاتصال")) : ScheduleSlotDeleteResult(false, message)
     class Failed(val error: String) : ScheduleSlotDeleteResult(false, error)
 }

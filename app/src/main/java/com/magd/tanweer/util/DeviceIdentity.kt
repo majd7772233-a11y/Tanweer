@@ -2,6 +2,7 @@ package com.magd.tanweer.util
 
 import android.content.Context
 import android.provider.Settings
+import com.magd.tanweer.R
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -43,7 +44,9 @@ object DeviceIdentity {
         val generated = UUID.randomUUID().toString()
         val saved = preferences.edit().putString(DEVICE_ID_KEY, generated).commit()
         if (!saved) {
-            throw IllegalStateException("تعذر حفظ معرّف تثبيت الجهاز محلياً")
+            throw IllegalStateException(
+                AppLocaleManager.str(R.string.device_identity_save_error, "تعذر حفظ معرّف تثبيت الجهاز محلياً")
+            )
         }
         return generated
     }

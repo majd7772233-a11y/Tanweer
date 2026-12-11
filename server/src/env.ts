@@ -6,6 +6,8 @@ export interface Env {
   PASSWORD_PEPPER?: string;
   TANWEER_OWNER_SECRET?: string;
   ENVIRONMENT?: string;
+  FCM_PROJECT_ID?: string;
+  FCM_SERVICE_ACCOUNT_JSON?: string;
 }
 
 export interface UserContext {

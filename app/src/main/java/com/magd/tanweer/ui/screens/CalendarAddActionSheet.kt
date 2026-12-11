@@ -20,8 +20,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.magd.tanweer.R
 import com.magd.tanweer.ui.components.GlassCard
 import com.magd.tanweer.ui.components.GlassPill
 import com.magd.tanweer.ui.theme.CyanAccent
@@ -97,13 +99,13 @@ internal fun CalendarAddActionSheetContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "➕ إضافة وتوثيق ليوم: $dateLabel",
+            text = stringResource(R.string.calendar_add_sheet_title, dateLabel),
             fontSize = tanweerTextSize(16f),
             fontWeight = FontWeight.Bold,
             color = CyanAccent
         )
         Text(
-            text = "اختر نوع النشاط الذي ترغب في إضافته أو توثيقه لهذا التاريخ:",
+            text = stringResource(R.string.calendar_add_sheet_subtitle),
             fontSize = tanweerTextSize(12f),
             color = TextSecondary
         )
@@ -122,10 +124,10 @@ internal fun CalendarAddActionSheetContent(
             ) {
                 Text("📷", fontSize = tanweerTextSize(24f))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("توثيق درس للشعبة", fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                    Text("التقاط صور السبورة ومشاركتها مع زملاء الصف", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                    Text(stringResource(R.string.calendar_add_lesson_title), fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text(stringResource(R.string.calendar_add_lesson_subtitle), fontSize = tanweerTextSize(11f), color = TextSecondary)
                 }
-                GlassPill(text = "درس", color = CyanAccent, bgColor = CyanGlow)
+                GlassPill(text = stringResource(R.string.calendar_add_lesson_pill), color = CyanAccent, bgColor = CyanGlow)
             }
         }
 
@@ -142,10 +144,10 @@ internal fun CalendarAddActionSheetContent(
                 ) {
                     Text("📝", fontSize = tanweerTextSize(24f))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("إضافة واجب أو تكليف مدرسي", fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                        Text("تسجيل الواجب المطلوب وتاريخ التسليم المعتمد", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                        Text(stringResource(R.string.calendar_add_homework_title), fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                        Text(stringResource(R.string.calendar_add_homework_subtitle), fontSize = tanweerTextSize(11f), color = TextSecondary)
                     }
-                    GlassPill(text = "واجب", color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.15f))
+                    GlassPill(text = stringResource(R.string.calendar_add_homework_pill), color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.15f))
                 }
             }
         }
@@ -162,10 +164,10 @@ internal fun CalendarAddActionSheetContent(
             ) {
                 Text("📑", fontSize = tanweerTextSize(24f))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("إضافة اختبار أو تسميع دوري", fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                    Text("تحديد موعد الاختبار والفصول المقررة", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                    Text(stringResource(R.string.calendar_add_exam_title), fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text(stringResource(R.string.calendar_add_exam_subtitle), fontSize = tanweerTextSize(11f), color = TextSecondary)
                 }
-                GlassPill(text = "اختبار", color = RubyRed, bgColor = RubyRed.copy(alpha = 0.15f))
+                GlassPill(text = stringResource(R.string.calendar_add_exam_pill), color = RubyRed, bgColor = RubyRed.copy(alpha = 0.15f))
             }
         }
 
@@ -181,10 +183,10 @@ internal fun CalendarAddActionSheetContent(
             ) {
                 Text("🎪", fontSize = tanweerTextSize(24f))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("إضافة فعالية أو مناسبة مدرسية", fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                    Text("تسجيل مسابقة، عطلة، أو نشاط صفي تفاعلي", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                    Text(stringResource(R.string.calendar_add_event_title), fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text(stringResource(R.string.calendar_add_event_subtitle), fontSize = tanweerTextSize(11f), color = TextSecondary)
                 }
-                GlassPill(text = "فعالية", color = PurpleAccent, bgColor = PurpleAccent.copy(alpha = 0.15f))
+                GlassPill(text = stringResource(R.string.calendar_add_event_pill), color = PurpleAccent, bgColor = PurpleAccent.copy(alpha = 0.15f))
             }
         }
 
@@ -201,10 +203,10 @@ internal fun CalendarAddActionSheetContent(
                 ) {
                     Text("🌴", fontSize = tanweerTextSize(24f))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("إعلان إجازة مدرسية رسمية", fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = EmeraldGreen)
-                        Text("تعيين هذا اليوم كإجازة مع توثيق السبب والمبرر الإلزامي", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                        Text(stringResource(R.string.calendar_add_holiday_title), fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = EmeraldGreen)
+                        Text(stringResource(R.string.calendar_add_holiday_subtitle), fontSize = tanweerTextSize(11f), color = TextSecondary)
                     }
-                    GlassPill(text = "إجازة", color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.15f))
+                    GlassPill(text = stringResource(R.string.calendar_add_holiday_pill), color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.15f))
                 }
             }
         }

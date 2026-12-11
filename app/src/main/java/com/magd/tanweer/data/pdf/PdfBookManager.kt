@@ -7,6 +7,8 @@ import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.util.Log
 import android.util.LruCache
+import com.magd.tanweer.R
+import com.magd.tanweer.util.AppLocaleManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -212,15 +214,15 @@ class PdfBookManager(private val context: Context) {
     }
 
     fun formatFileSize(bytes: Long): String {
-        if (bytes <= 0) return "0 بايت"
+        if (bytes <= 0) return AppLocaleManager.str(R.string.pdf_size_zero, "0 بايت")
         val kb = bytes / 1024.0
         val mb = kb / 1024.0
         val gb = mb / 1024.0
         return when {
-            gb >= 1.0 -> String.format(java.util.Locale.US, "%.2f غيغابايت", gb)
-            mb >= 1.0 -> String.format(java.util.Locale.US, "%.1f ميغابايت", mb)
-            kb >= 1.0 -> String.format(java.util.Locale.US, "%.0f كيلوبايت", kb)
-            else -> "$bytes بايت"
+            gb >= 1.0 -> AppLocaleManager.str(R.string.pdf_size_gb, "%1$.2f غيغابايت", gb)
+            mb >= 1.0 -> AppLocaleManager.str(R.string.pdf_size_mb, "%1$.1f ميغابايت", mb)
+            kb >= 1.0 -> AppLocaleManager.str(R.string.pdf_size_kb, "%1$.0f كيلوبايت", kb)
+            else -> AppLocaleManager.str(R.string.pdf_size_bytes, "%1\$d بايت", bytes)
         }
     }
 
@@ -277,19 +279,27 @@ class PdfBookManager(private val context: Context) {
             }
 
             client.newCall(requestBuilder.build()).execute().use { response ->
-                val body = response.body ?: throw IOException("الخادم لم يرسل ملف الكتاب")
+                val body = response.body ?: throw IOException(
+                    AppLocaleManager.str(R.string.pdf_err_no_body, "الخادم لم يرسل ملف الكتاب")
+                )
                 if (response.code == 416 && existingBytes > 0L) {
                     partialFile.delete()
                     validatorFile.delete()
-                    throw IOException("انتهت صلاحية جزء التنزيل السابق؛ أعد المحاولة لبدء تنزيل جديد")
+                    throw IOException(
+                        AppLocaleManager.str(R.string.pdf_err_range_expired, "انتهت صلاحية جزء التنزيل السابق؛ أعد المحاولة لبدء تنزيل جديد")
+                    )
                 }
                 if (!response.isSuccessful) {
-                    throw IOException("فشل تحميل ملف الكتاب من الخادم (رمز الخطأ: ${response.code})")
+                    throw IOException(
+                        AppLocaleManager.str(R.string.pdf_err_http_code, "فشل تحميل ملف الكتاب من الخادم (رمز الخطأ: %1\$d)", response.code)
+                    )
                 }
 
                 val contentRangeStart = parsePdfContentRangeStart(response.header("Content-Range"))
                 val appendOffset = pdfResponseAppendOffset(existingBytes, response.code, contentRangeStart)
-                    ?: throw IOException("استجابة استكمال تنزيل الكتاب غير متوافقة؛ أعد المحاولة")
+                    ?: throw IOException(
+                        AppLocaleManager.str(R.string.pdf_err_range_mismatch, "استجابة استكمال تنزيل الكتاب غير متوافقة؛ أعد المحاولة")
+                    )
                 val append = appendOffset > 0L
 
                 val responseValidator = response.header("ETag")
@@ -298,11 +308,15 @@ class PdfBookManager(private val context: Context) {
                 if (append && responseValidator != validator) {
                     partialFile.delete()
                     validatorFile.delete()
-                    throw IOException("تعذر التحقق من تطابق نسخة الكتاب المستكملة؛ أعد التنزيل من البداية")
+                    throw IOException(
+                        AppLocaleManager.str(R.string.pdf_err_etag_mismatch, "تعذر التحقق من تطابق نسخة الكتاب المستكملة؛ أعد التنزيل من البداية")
+                    )
                 }
 
                 if (!append && partialFile.exists() && !partialFile.delete()) {
-                    throw IOException("تعذر إعادة بدء تنزيل الكتاب")
+                    throw IOException(
+                        AppLocaleManager.str(R.string.pdf_err_restart_failed, "تعذر إعادة بدء تنزيل الكتاب")
+                    )
                 }
 
                 if (responseValidator != null) {
@@ -317,9 +331,13 @@ class PdfBookManager(private val context: Context) {
                 val remainingBytes = body.contentLength()
                 val totalBytes = if (remainingBytes >= 0L) appendOffset + remainingBytes else 0L
                 val parentPath = partialFile.parentFile?.absolutePath
-                    ?: throw IOException("مسار تخزين الكتاب غير صالح")
+                    ?: throw IOException(
+                        AppLocaleManager.str(R.string.pdf_err_invalid_path, "مسار تخزين الكتاب غير صالح")
+                    )
                 if (remainingBytes >= 0L && StatFs(parentPath).availableBytes < remainingBytes) {
-                    throw IOException("المساحة المتاحة لا تكفي لتنزيل الكتاب")
+                    throw IOException(
+                        AppLocaleManager.str(R.string.pdf_err_no_space, "المساحة المتاحة لا تكفي لتنزيل الكتاب")
+                    )
                 }
 
                 var downloadedBytes = appendOffset
@@ -331,7 +349,9 @@ class PdfBookManager(private val context: Context) {
                             val bytesRead = input.read(buffer)
                             if (bytesRead == -1) break
                             if (StatFs(parentPath).availableBytes < bytesRead) {
-                                throw IOException("نفدت مساحة التخزين أثناء تنزيل الكتاب")
+                                throw IOException(
+                                    AppLocaleManager.str(R.string.pdf_err_space_exhausted, "نفدت مساحة التخزين أثناء تنزيل الكتاب")
+                                )
                             }
                             output.write(buffer, 0, bytesRead)
                             downloadedBytes += bytesRead
@@ -354,7 +374,9 @@ class PdfBookManager(private val context: Context) {
             if (!partialFile.exists() || partialFile.length() <= 1024 || !hasPdfSignature(partialFile)) {
                 preserveDamagedArtifact(partialFile)
                 validatorFile.delete()
-                throw IOException("الملف المستلم ليس ملف PDF صالحاً أو أنه غير مكتمل")
+                throw IOException(
+                    AppLocaleManager.str(R.string.pdf_err_invalid_pdf, "الملف المستلم ليس ملف PDF صالحاً أو أنه غير مكتمل")
+                )
             }
 
             val pages = verifyPdfFile(partialFile)
@@ -366,7 +388,7 @@ class PdfBookManager(private val context: Context) {
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             Log.e("PdfBookManager", "Error downloading book PDF", error)
-            emit(PdfDownloadState.Error(error.message ?: "حدث خطأ غير متوقع أثناء تحميل الكتاب"))
+            emit(PdfDownloadState.Error(error.message ?: AppLocaleManager.str(R.string.pdf_err_unexpected, "حدث خطأ غير متوقع أثناء تحميل الكتاب")))
         }
     }.flowOn(Dispatchers.IO)
 
@@ -385,13 +407,15 @@ class PdfBookManager(private val context: Context) {
 
     private fun verifyPdfFile(file: File): Int {
         if (file.length() <= 1024L || !hasPdfSignature(file)) {
-            throw IOException("ملف PDF تالف أو غير مكتمل")
+            throw IOException(AppLocaleManager.str(R.string.pdf_err_corrupt, "ملف PDF تالف أو غير مكتمل"))
         }
         val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
         try {
             val renderer = PdfRenderer(descriptor)
             try {
-                if (renderer.pageCount <= 0) throw IOException("ملف PDF لا يحتوي صفحات")
+                if (renderer.pageCount <= 0) {
+                    throw IOException(AppLocaleManager.str(R.string.pdf_err_no_pages, "ملف PDF لا يحتوي صفحات"))
+                }
                 return renderer.pageCount
             } finally {
                 renderer.close()
@@ -414,12 +438,16 @@ class PdfBookManager(private val context: Context) {
         if (target.exists()) {
             damagedBackup = File(target.parentFile, target.name + ".corrupt-" + System.currentTimeMillis())
             if (!target.renameTo(damagedBackup)) {
-                throw IOException("تعذر حفظ نسخة الكتاب السابقة قبل الاستبدال")
+                throw IOException(
+                    AppLocaleManager.str(R.string.pdf_err_backup_failed, "تعذر حفظ نسخة الكتاب السابقة قبل الاستبدال")
+                )
             }
         }
         if (!partial.renameTo(target)) {
             damagedBackup?.let { it.renameTo(target) }
-            throw IOException("تعذر نقل ملف PDF المكتمل إلى التخزين الدائم")
+            throw IOException(
+                AppLocaleManager.str(R.string.pdf_err_move_failed, "تعذر نقل ملف PDF المكتمل إلى التخزين الدائم")
+            )
         }
     }
 

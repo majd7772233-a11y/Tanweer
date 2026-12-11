@@ -2,6 +2,7 @@ package com.magd.tanweer.data.repository
 
 import android.util.Log
 import androidx.room.withTransaction
+import com.magd.tanweer.R
 import com.magd.tanweer.data.local.*
 import com.magd.tanweer.data.model.*
 import com.magd.tanweer.data.network.*
@@ -9,6 +10,7 @@ import com.magd.tanweer.data.remote.*
 import com.magd.tanweer.data.sync.IssueDataSyncCoordinator
 import com.magd.tanweer.data.sync.IssueDetailsRefreshResult
 import com.magd.tanweer.data.sync.UnifiedMutationQueue
+import com.magd.tanweer.util.AppLocaleManager
 import com.magd.tanweer.util.ImageProcessingUtils
 import com.magd.tanweer.util.ProcessedPageResult
 import com.magd.tanweer.util.DataGenerationPolicy
@@ -115,7 +117,7 @@ private fun buildExamCreatePayload(exam: ExamEntity): String =
     }.toString()
 sealed class SyncResult {
     data class Success(val count: Int = 0) : SyncResult()
-    data class Offline(val reason: String = "وضع عدم الاتصال") : SyncResult()
+    data class Offline(val reason: String = AppLocaleManager.str(R.string.repo_offline_default, "وضع عدم الاتصال")) : SyncResult()
     data class Error(val message: String, val isNetworkError: Boolean = false) : SyncResult()
 }
 
@@ -149,7 +151,8 @@ class TanweerRepository(
                 sectionId = it.sectionId,
                 role = it.role,
                 defaultGroupId = it.defaultGroupId,
-                gradeName = it.gradeId?.let { gid -> SchoolHierarchy.getGradeName(gid) } ?: "الإدارة المدرسية",
+                gradeName = it.gradeId?.let { gid -> SchoolHierarchy.getGradeName(gid) }
+                    ?: AppLocaleManager.str(R.string.repo_school_admin_label, "الإدارة المدرسية"),
                 stats = UserStats(
                     lessonsCount = it.lessonsCount,
                     homeworksCount = it.homeworksCount,
@@ -178,24 +181,58 @@ class TanweerRepository(
             return classified.serverMessage
         }
         return when (classified.category) {
-            NetworkFailureCategory.NO_NETWORK -> "لا يوجد اتصال بالشبكة حالياً، فعّل Wi-Fi أو بيانات الهاتف ثم أعد المحاولة."
-            NetworkFailureCategory.WIFI_NO_INTERNET -> "شبكة Wi-Fi متصلة لكن لا يتوفر وصول فعلي للإنترنت عبرها."
-            NetworkFailureCategory.CAPTIVE_PORTAL -> "الشبكة الحالية تتطلب تسجيل الدخول عبر المتصفح أولاً."
+            NetworkFailureCategory.NO_NETWORK -> AppLocaleManager.str(
+                R.string.repo_net_no_network,
+                "لا يوجد اتصال بالشبكة حالياً، فعّل Wi-Fi أو بيانات الهاتف ثم أعد المحاولة."
+            )
+            NetworkFailureCategory.WIFI_NO_INTERNET -> AppLocaleManager.str(
+                R.string.repo_net_wifi_no_internet,
+                "شبكة Wi-Fi متصلة لكن لا يتوفر وصول فعلي للإنترنت عبرها."
+            )
+            NetworkFailureCategory.CAPTIVE_PORTAL -> AppLocaleManager.str(
+                R.string.repo_net_captive_portal,
+                "الشبكة الحالية تتطلب تسجيل الدخول عبر المتصفح أولاً."
+            )
             NetworkFailureCategory.DNS_TANWEER_ONLY,
             NetworkFailureCategory.DNS_CLOUDFLARE_WORKERS,
-            NetworkFailureCategory.DNS_GENERAL -> "تعذر ترجمة اسم خادم تنوير عبر DNS. استخدم «مساعدة الاتصال» لفحص الشبكة."
-            NetworkFailureCategory.ISP_OR_PATH_RESTRICTION -> "تعذر الوصول إلى خادم تنوير عبر المسار الحالي رغم اتصال الشبكة."
-            NetworkFailureCategory.VPN_INTERFERENCE -> "انقطع الاتصال عبر مسار VPN الحالي. جرّب فحص الاتصال أو تبديل الشبكة."
-            NetworkFailureCategory.TIMEOUT -> "انتهت مهلة انتظار الخادم. تأكد من استقرار الشبكة وأعد المحاولة."
-            NetworkFailureCategory.CONNECTION_REFUSED_OR_RESET -> "انقطع الاتصال قبل إتمام الرد من الخادم. يمكنك إعادة المحاولة أو فحص الاتصال."
-            NetworkFailureCategory.TLS_CERTIFICATE_ERROR -> "تعذر التحقق من شهادة الأمان (HTTPS). راجع تاريخ ووقت الهاتف أو الشبكة."
+            NetworkFailureCategory.DNS_GENERAL -> AppLocaleManager.str(
+                R.string.repo_net_dns_general,
+                "تعذر ترجمة اسم خادم تنوير عبر DNS. استخدم «مساعدة الاتصال» لفحص الشبكة."
+            )
+            NetworkFailureCategory.ISP_OR_PATH_RESTRICTION -> AppLocaleManager.str(
+                R.string.repo_net_isp_restriction,
+                "تعذر الوصول إلى خادم تنوير عبر المسار الحالي رغم اتصال الشبكة."
+            )
+            NetworkFailureCategory.VPN_INTERFERENCE -> AppLocaleManager.str(
+                R.string.repo_net_vpn_interference,
+                "انقطع الاتصال عبر مسار VPN الحالي. جرّب فحص الاتصال أو تبديل الشبكة."
+            )
+            NetworkFailureCategory.TIMEOUT -> AppLocaleManager.str(
+                R.string.repo_net_timeout,
+                "انتهت مهلة انتظار الخادم. تأكد من استقرار الشبكة وأعد المحاولة."
+            )
+            NetworkFailureCategory.CONNECTION_REFUSED_OR_RESET -> AppLocaleManager.str(
+                R.string.repo_net_conn_reset,
+                "انقطع الاتصال قبل إتمام الرد من الخادم. يمكنك إعادة المحاولة أو فحص الاتصال."
+            )
+            NetworkFailureCategory.TLS_CERTIFICATE_ERROR -> AppLocaleManager.str(
+                R.string.repo_net_tls_error,
+                "تعذر التحقق من شهادة الأمان (HTTPS). راجع تاريخ ووقت الهاتف أو الشبكة."
+            )
             NetworkFailureCategory.HTTP_400_CLIENT,
             NetworkFailureCategory.HTTP_401_UNAUTHORIZED,
             NetworkFailureCategory.HTTP_403_FORBIDDEN,
             NetworkFailureCategory.HTTP_404_NOT_FOUND,
             NetworkFailureCategory.HTTP_429_RATE_LIMITED,
-            NetworkFailureCategory.HTTP_5XX_SERVER -> classified.serverMessage ?: "تعذر إتمام الطلب (${classified.httpCode ?: "-"})"
-            NetworkFailureCategory.UNKNOWN -> classified.serverMessage ?: "تعذر إتمام الطلب بسبب خطأ غير متوقع."
+            NetworkFailureCategory.HTTP_5XX_SERVER -> classified.serverMessage ?: AppLocaleManager.str(
+                R.string.repo_net_http_5xx,
+                "تعذر إتمام الطلب (%1\$s)",
+                classified.httpCode?.toString() ?: "-"
+            )
+            NetworkFailureCategory.UNKNOWN -> classified.serverMessage ?: AppLocaleManager.str(
+                R.string.repo_net_unknown,
+                "تعذر إتمام الطلب بسبب خطأ غير متوقع."
+            )
         }
     }
 
@@ -210,7 +247,7 @@ class TanweerRepository(
         val classGroupId = "class_${gradeId}_${sectionId.uppercase()}"
         val gradeName = SchoolHierarchy.getGradeName(gradeId)
         val secAr = SchoolHierarchy.getSectionArabicName(sectionId)
-        val groupName = "$gradeName — شعبة $secAr"
+        val groupName = AppLocaleManager.str(R.string.repo_group_name_pattern, "%1\$s — شعبة %2\$s", gradeName, secAr)
         val snapshotBefore = currentSnapshotOrOnlineAssumed()
 
         try {
@@ -247,7 +284,7 @@ class TanweerRepository(
                             id = body.user.defaultGroupId.ifEmpty { classGroupId },
                             name = groupName,
                             type = "CLASS",
-                            description = "المجموعة الدراسية الرسمية للشعبة",
+                            description = AppLocaleManager.str(R.string.repo_default_group_desc, "المجموعة الدراسية الرسمية للشعبة"),
                             icon = "🏫",
                             role = "MEMBER",
                             memberCount = 1
@@ -262,7 +299,10 @@ class TanweerRepository(
                 val classified = NetworkExceptionClassifier.classifyHttpFailure(
                     statusCode = res.code(),
                     apiError = apiError,
-                    defaultClientMessage = "تعذر إنشاء الحساب، يرجى مراجعة البيانات والمحاولة لاحقاً"
+                    defaultClientMessage = AppLocaleManager.str(
+                        R.string.repo_reg_default_err,
+                        "تعذر إنشاء الحساب، يرجى مراجعة البيانات والمحاولة لاحقاً"
+                    )
                 )
                 networkMonitor?.recordPrimaryApiOutcome(succeeded = false, wasNetworkError = false, snapshot = snapshotBefore)
                 Result.failure(
@@ -329,7 +369,11 @@ class TanweerRepository(
                 val classified = NetworkExceptionClassifier.classifyHttpFailure(
                     statusCode = res.code(),
                     apiError = apiError,
-                    defaultClientMessage = "تعذر إتمام تسجيل الدخول (${res.code()})"
+                    defaultClientMessage = AppLocaleManager.str(
+                        R.string.repo_login_default_err,
+                        "تعذر إتمام تسجيل الدخول (%1\$d)",
+                        res.code()
+                    )
                 )
                 networkMonitor?.recordPrimaryApiOutcome(succeeded = false, wasNetworkError = false, snapshot = snapshotBefore)
                 Result.failure(
@@ -396,9 +440,9 @@ class TanweerRepository(
                     statusCode = res.code(),
                     apiError = apiError,
                     defaultClientMessage = if (res.code() == 401) {
-                        "رمز الاسترداد غير صحيح أو منتهي الصلاحية"
+                        AppLocaleManager.str(R.string.repo_recovery_invalid, "رمز الاسترداد غير صحيح أو منتهي الصلاحية")
                     } else {
-                        "تعذر التحقق من رمز الاسترداد (${res.code()})"
+                        AppLocaleManager.str(R.string.repo_recovery_verify_err, "تعذر التحقق من رمز الاسترداد (%1\$d)", res.code())
                     }
                 )
                 networkMonitor?.recordPrimaryApiOutcome(succeeded = false, wasNetworkError = false, snapshot = snapshotBefore)
@@ -437,11 +481,18 @@ class TanweerRepository(
     ): Result<User> = withContext(Dispatchers.IO) {
         if (gradeId != null || sectionId != null) {
             return@withContext Result.failure(
-                IllegalArgumentException("????? ???? ?? ?????? ??? ?? ??? ??? ??? ????? ????????")
+                IllegalArgumentException(
+                    AppLocaleManager.str(
+                        R.string.repo_profile_grade_section_via_request,
+                        "لتغيير الصف أو الشعبة، يرجى إرسال طلب تعديل بيانات"
+                    )
+                )
             )
         }
         val currentUserEntity = db.userDao().getUserSync()
-            ?: return@withContext Result.failure(Exception("لا يوجد مستخدم مسجل حالياً"))
+            ?: return@withContext Result.failure(
+                Exception(AppLocaleManager.str(R.string.repo_no_logged_user, "لا يوجد مستخدم مسجل حالياً"))
+            )
 
         val newFullName = fullName ?: currentUserEntity.fullName
 
@@ -456,7 +507,9 @@ class TanweerRepository(
             if (!res.isSuccessful || res.body()?.success != true || res.body()?.user == null) {
                 val errorMsg = res.body()?.message
                     ?: res.errorBody()?.string()?.takeIf { it.isNotBlank() }
-                    ?: res.message().let { if (it.isNullOrBlank()) "فشل تحديث بيانات الحساب على السيرفر" else it }
+                    ?: res.message().let {
+                        if (it.isNullOrBlank()) AppLocaleManager.str(R.string.repo_profile_update_server_err, "فشل تحديث بيانات الحساب على السيرفر") else it
+                    }
                 return@withContext Result.failure(Exception(errorMsg))
             }
             val updatedUser = res.body()!!.user!!
@@ -477,7 +530,14 @@ class TanweerRepository(
             Result.success(updatedUser)
         } catch (e: Exception) {
             Log.e("TanweerRepository", "Update profile error", e)
-            Result.failure(Exception("تعذر الاتصال بالسيرفر لحفظ التعديلات. يرجى التأكد من اتصالك بالإنترنت."))
+            Result.failure(
+                Exception(
+                    AppLocaleManager.str(
+                        R.string.repo_profile_update_net_err,
+                        "تعذر الاتصال بالسيرفر لحفظ التعديلات. يرجى التأكد من اتصالك بالإنترنت."
+                    )
+                )
+            )
         }
     }
 
@@ -489,12 +549,12 @@ class TanweerRepository(
                 Result.success(body)
             } else {
                 val message = body?.error?.message ?: response.errorBody()?.string()?.takeIf { it.isNotBlank() }
-                    ?: body?.message ?: "تعذر تحميل قائمة الأجهزة"
+                    ?: body?.message ?: AppLocaleManager.str(R.string.repo_devices_load_err, "تعذر تحميل قائمة الأجهزة")
                 Result.failure(Exception(message))
             }
         } catch (e: Exception) {
             Log.e("TanweerRepository", "Load registered devices failed", e)
-            Result.failure(Exception("تعذر الاتصال بالخادم لتحميل الأجهزة المسجلة"))
+            Result.failure(Exception(AppLocaleManager.str(R.string.repo_devices_net_err, "تعذر الاتصال بالخادم لتحميل الأجهزة المسجلة")))
         }
     }
 
@@ -507,12 +567,12 @@ class TanweerRepository(
             } else {
                 val message = body?.message ?: body?.error?.message
                     ?: response.errorBody()?.string()?.takeIf { it.isNotBlank() }
-                    ?: "تعذر إزالة الجهاز"
+                    ?: AppLocaleManager.str(R.string.repo_device_remove_err, "تعذر إزالة الجهاز")
                 Result.failure(Exception(message))
             }
         } catch (e: Exception) {
             Log.e("TanweerRepository", "Revoke registered device failed", e)
-            Result.failure(Exception("تعذر الاتصال بالخادم لإزالة الجهاز"))
+            Result.failure(Exception(AppLocaleManager.str(R.string.repo_device_remove_net_err, "تعذر الاتصال بالخادم لإزالة الجهاز")))
         }
     }
 
@@ -577,12 +637,13 @@ class TanweerRepository(
 
     private fun clearDirectoryContents(directory: File) {
         if (!directory.exists() && !directory.mkdirs()) {
-            throw IOException("تعذر إنشاء مجلد التخزين لتنظيف بيانات الحساب")
+            throw IOException(AppLocaleManager.str(R.string.repo_wipe_mkdir_err, "تعذر إنشاء مجلد التخزين لتنظيف بيانات الحساب"))
         }
-        val children = directory.listFiles() ?: throw IOException("تعذر قراءة محتويات مجلد بيانات التطبيق")
+        val children = directory.listFiles()
+            ?: throw IOException(AppLocaleManager.str(R.string.repo_wipe_readdir_err, "تعذر قراءة محتويات مجلد بيانات التطبيق"))
         children.forEach { child ->
             if (!child.deleteRecursively() && child.exists()) {
-                throw IOException("تعذر حذف ملف محلي أثناء تصفير بيانات الحساب")
+                throw IOException(AppLocaleManager.str(R.string.repo_wipe_rm_file_err, "تعذر حذف ملف محلي أثناء تصفير بيانات الحساب"))
             }
         }
     }
@@ -633,14 +694,14 @@ class TanweerRepository(
                 errors.isNotEmpty() && errors.size == results.size ->
                     SyncResult.Error(errors.first().message, errors.first().isNetworkError)
                 offlines.isNotEmpty() && offlines.size == results.size ->
-                    SyncResult.Offline("وضع عدم الاتصال: تعذر إكمال المزامنة الكاملة")
+                    SyncResult.Offline(AppLocaleManager.str(R.string.repo_offline_full_sync_incomplete, "وضع عدم الاتصال: تعذر إكمال المزامنة الكاملة"))
                 errors.isNotEmpty() || offlines.isNotEmpty() ->
-                    SyncResult.Offline("اكتملت مزامنة بعض الأقسام، وبقيت أقسام أخرى في وضع عدم الاتصال أو معلقة")
+                    SyncResult.Offline(AppLocaleManager.str(R.string.repo_offline_partial_sync, "اكتملت مزامنة بعض الأقسام، وبقيت أقسام أخرى في وضع عدم الاتصال أو معلقة"))
                 else -> SyncResult.Success()
             }
         } catch (e: Exception) {
             Log.e("TanweerRepository", "Initial server reconciliation error", e)
-            SyncResult.Offline("وضع عدم الاتصال: تعذر إكمال المزامنة الكاملة")
+            SyncResult.Offline(AppLocaleManager.str(R.string.repo_offline_full_sync_incomplete, "وضع عدم الاتصال: تعذر إكمال المزامنة الكاملة"))
         }
     }
 
@@ -656,7 +717,10 @@ class TanweerRepository(
                     list.any { it.groupId != groupId }
                 ) {
                     return@withContext SyncResult.Error(
-                        "لقطة الدروس غير مكتملة أو مكررة أو لا تطابق المجموعة المطلوبة؛ احتُفظت البيانات المحلية دون مسحها"
+                        AppLocaleManager.str(
+                            R.string.repo_lessons_snapshot_invalid,
+                            "لقطة الدروس غير مكتملة أو مكررة أو لا تطابق المجموعة المطلوبة؛ احتُفظت البيانات المحلية دون مسحها"
+                        )
                     )
                 }
 
@@ -698,10 +762,10 @@ class TanweerRepository(
                 }
                 SyncResult.Success(entities.size)
             } else {
-                resolveHttpError(res, "فشل مزامنة الدروس للشعبة")
+                resolveHttpError(res, AppLocaleManager.str(R.string.repo_lessons_sync_failed, "فشل مزامنة الدروس للشعبة"))
             }
         } catch (e: Exception) {
-            resolveException(e, "أوفلاين: تعذر جلب الدروس")
+            resolveException(e, AppLocaleManager.str(R.string.repo_offline_lessons_failed, "أوفلاين: تعذر جلب الدروس"))
         }
     }
 
@@ -718,7 +782,12 @@ class TanweerRepository(
                         !ServerSnapshotValidation.hasUniqueNonBlankIds(archiveBody.contents.map { it.id })
                     ) {
                         subResults.add(
-                            SyncResult.Error("لقطة الأرشيف الأكاديمي غير مكتملة أو تحتوي معرّفات مكررة؛ احتُفظت البيانات المحلية")
+                            SyncResult.Error(
+                                AppLocaleManager.str(
+                                    R.string.repo_archive_snapshot_invalid,
+                                    "لقطة الأرشيف الأكاديمي غير مكتملة أو تحتوي معرّفات مكررة؛ احتُفظت البيانات المحلية"
+                                )
+                            )
                         )
                     } else {
                         val entities = archiveBody.contents.map {
@@ -759,10 +828,10 @@ class TanweerRepository(
                     subResults.add(SyncResult.Success(entities.size))
                     }
                 } else {
-                    subResults.add(resolveHttpError(archiveRes, "تعذر جلب الأرشيف الأكاديمي"))
+                    subResults.add(resolveHttpError(archiveRes, AppLocaleManager.str(R.string.repo_archive_fetch_err, "تعذر جلب الأرشيف الأكاديمي")))
                 }
             } catch (e: Exception) {
-                subResults.add(resolveException(e, "تعذر جلب الأرشيف الأكاديمي"))
+                subResults.add(resolveException(e, AppLocaleManager.str(R.string.repo_archive_fetch_err, "تعذر جلب الأرشيف الأكاديمي")))
             }
 
             // getMyGroupsSync() contains only active memberships returned by /groups.
@@ -782,7 +851,16 @@ class TanweerRepository(
                     }
                 } catch (e: Exception) {
                     Log.w("TanweerRepository", "Failed syncing server data for group ${group.id}: ${e.message}")
-                    subResults.add(resolveException(e, "تعذر مزامنة بيانات المجموعة ${group.name}"))
+                    subResults.add(
+                        resolveException(
+                            e,
+                            AppLocaleManager.str(
+                                R.string.repo_archive_group_sync_err,
+                                "تعذر مزامنة بيانات المجموعة %1\$s",
+                                group.name
+                            )
+                        )
+                    )
                 }
             }
 
@@ -794,14 +872,21 @@ class TanweerRepository(
                 errors.isNotEmpty() && errors.size == subResults.size ->
                     SyncResult.Error(errors.first().message, errors.first().isNetworkError)
                 offlines.isNotEmpty() && offlines.size == subResults.size ->
-                    SyncResult.Offline("وضع عدم الاتصال: تعذر إكمال مزامنة الأرشيف الأكاديمي")
+                    SyncResult.Offline(AppLocaleManager.str(R.string.repo_archive_offline, "وضع عدم الاتصال: تعذر إكمال مزامنة الأرشيف الأكاديمي"))
                 errors.isNotEmpty() || offlines.isNotEmpty() ->
-                    SyncResult.Offline("اكتملت مزامنة بعض أقسام الأرشيف (${successes.size}/${subResults.size})، وبقيت أقسام أخرى غير مكتملة أو دون اتصال")
+                    SyncResult.Offline(
+                        AppLocaleManager.str(
+                            R.string.repo_archive_partial,
+                            "اكتملت مزامنة بعض أقسام الأرشيف (%1\$d/%2\$d)، وبقيت أقسام أخرى غير مكتملة أو دون اتصال",
+                            successes.size,
+                            subResults.size
+                        )
+                    )
                 else -> SyncResult.Success(successes.size)
             }
         } catch (e: Exception) {
             Log.e("TanweerRepository", "Academic archive reconciliation failed", e)
-            SyncResult.Offline("أوفلاين: الأرشيف الأكاديمي")
+            SyncResult.Offline(AppLocaleManager.str(R.string.repo_offline_archive, "أوفلاين: الأرشيف الأكاديمي"))
         }
     }
 
@@ -811,13 +896,13 @@ class TanweerRepository(
         val classified = NetworkExceptionClassifier.classifyHttpFailure(code, apiError, defaultOfflineMsg)
         networkMonitor?.recordPrimaryApiOutcome(succeeded = false, wasNetworkError = false, snapshot = currentSnapshotOrOnlineAssumed())
         return when (code) {
-            401 -> SyncResult.Error(apiError?.message?.takeIf { it.isNotBlank() } ?: "انتهت الجلسة، يرجى تسجيل الدخول مجددًا (401)")
-            403 -> SyncResult.Error(apiError?.message?.takeIf { it.isNotBlank() } ?: "ليس لديك الصلاحية للوصول إلى هذه البيانات (403)")
-            404 -> SyncResult.Error(apiError?.message?.takeIf { it.isNotBlank() } ?: "المورد المطلوب غير موجود (404)")
-            429 -> SyncResult.Error(classified.serverMessage ?: "طلبات كثيرة جداً، يرجى الانتظار قليلاً (429)", isNetworkError = false)
-            in 500..599 -> SyncResult.Error(classified.serverMessage ?: "خطأ في خادم تنوير (${code})، يجري المتابعة", isNetworkError = false)
+            401 -> SyncResult.Error(apiError?.message?.takeIf { it.isNotBlank() } ?: AppLocaleManager.str(R.string.repo_http_401, "انتهت الجلسة، يرجى تسجيل الدخول مجددًا (401)"))
+            403 -> SyncResult.Error(apiError?.message?.takeIf { it.isNotBlank() } ?: AppLocaleManager.str(R.string.repo_http_403, "ليس لديك الصلاحية للوصول إلى هذه البيانات (403)"))
+            404 -> SyncResult.Error(apiError?.message?.takeIf { it.isNotBlank() } ?: AppLocaleManager.str(R.string.repo_http_404, "المورد المطلوب غير موجود (404)"))
+            429 -> SyncResult.Error(classified.serverMessage ?: AppLocaleManager.str(R.string.repo_http_429, "طلبات كثيرة جداً، يرجى الانتظار قليلاً (429)"), isNetworkError = false)
+            in 500..599 -> SyncResult.Error(classified.serverMessage ?: AppLocaleManager.str(R.string.repo_http_5xx, "خطأ في خادم تنوير (%1\$d)، يجري المتابعة", code), isNetworkError = false)
             else -> SyncResult.Error(
-                classified.serverMessage ?: res.message()?.ifBlank { null } ?: "خطأ في الاتصال ($code)",
+                classified.serverMessage ?: res.message()?.ifBlank { null } ?: AppLocaleManager.str(R.string.repo_http_other, "خطأ في الاتصال (%1\$d)", code),
                 isNetworkError = false
             )
         }
@@ -835,30 +920,30 @@ class TanweerRepository(
         return if (e is java.io.IOException || e is java.net.SocketTimeoutException || e is java.net.UnknownHostException) {
             SyncResult.Offline(offlineReason)
         } else {
-            SyncResult.Error(e.localizedMessage ?: "حدث خطأ غير متوقع", isNetworkError = false)
+            SyncResult.Error(e.localizedMessage ?: AppLocaleManager.str(R.string.repo_unexpected_err, "حدث خطأ غير متوقع"), isNetworkError = false)
         }
     }
 
     suspend fun syncProfile(): SyncResult = withContext(Dispatchers.IO) {
         val requestedSession = db.userDao().getUserSync()
-            ?: return@withContext SyncResult.Error("لا توجد جلسة حساب نشطة للتحقق من الملف الشخصي")
+            ?: return@withContext SyncResult.Error(AppLocaleManager.str(R.string.repo_profile_no_session, "لا توجد جلسة حساب نشطة للتحقق من الملف الشخصي"))
         val requestedUserId = requestedSession.id
         val requestedToken = requestedSession.token
         if (requestedUserId.isBlank() || requestedToken.isBlank()) {
-            return@withContext SyncResult.Error("بيانات الجلسة غير مكتملة؛ لم يتم تحديث الملف الشخصي")
+            return@withContext SyncResult.Error(AppLocaleManager.str(R.string.repo_profile_incomplete_session, "بيانات الجلسة غير مكتملة؛ لم يتم تحديث الملف الشخصي"))
         }
 
         try {
             val res = api.getProfile()
             if (!res.isSuccessful) {
-                return@withContext resolveHttpError(res, "أوفلاين: الملف الشخصي")
+                return@withContext resolveHttpError(res, AppLocaleManager.str(R.string.repo_offline_profile, "أوفلاين: الملف الشخصي"))
             }
             networkMonitor?.recordPrimaryApiOutcome(succeeded = true, wasNetworkError = false, snapshot = currentSnapshotOrOnlineAssumed())
 
             val body = res.body()
             val user = body?.user
             if (body?.success != true || user == null) {
-                return@withContext SyncResult.Error("استجابة الملف الشخصي غير مكتملة؛ احتُفظ بالبيانات المحلية")
+                return@withContext SyncResult.Error(AppLocaleManager.str(R.string.repo_profile_incomplete_resp, "استجابة الملف الشخصي غير مكتملة؛ احتُفظ بالبيانات المحلية"))
             }
 
             val currentSession = db.userDao().getUserSync()
@@ -870,12 +955,12 @@ class TanweerRepository(
                     currentToken = currentSession.token
                 )
             ) {
-                return@withContext SyncResult.Error("تغير الحساب أثناء جلب الملف الشخصي؛ تم تجاهل الاستجابة القديمة")
+                return@withContext SyncResult.Error(AppLocaleManager.str(R.string.repo_profile_account_changed, "تغير الحساب أثناء جلب الملف الشخصي؛ تم تجاهل الاستجابة القديمة"))
             }
 
             val stats = user.stats
             if (!ProfileSnapshotPolicy.hasValidStats(stats)) {
-                return@withContext SyncResult.Error("إحصاءات الملف الشخصي غير موثوقة؛ احتُفظ بآخر لقطة محفوظة")
+                return@withContext SyncResult.Error(AppLocaleManager.str(R.string.repo_profile_stats_unreliable, "إحصاءات الملف الشخصي غير موثوقة؛ احتُفظ بآخر لقطة محفوظة"))
             }
 
             db.userDao().insertUser(
@@ -898,7 +983,7 @@ class TanweerRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            resolveException(e, "أوفلاين: الملف الشخصي")
+            resolveException(e, AppLocaleManager.str(R.string.repo_offline_profile, "أوفلاين: الملف الشخصي"))
         }
     }
 
@@ -952,7 +1037,12 @@ class TanweerRepository(
                 val allEntities = myEntities + discoverEntities
                 val serverMyGroupIds = myEntities.map { it.id }
                 if (serverMyGroupIds.any { it.isBlank() } || serverMyGroupIds.toSet().size != serverMyGroupIds.size) {
-                    return@withContext SyncResult.Error("أعاد الخادم قائمة مجموعات غير مكتملة أو مكررة؛ احتُفظ بالمجموعات المحلية")
+                    return@withContext SyncResult.Error(
+                        AppLocaleManager.str(
+                            R.string.repo_groups_snapshot_invalid,
+                            "أعاد الخادم قائمة مجموعات غير مكتملة أو مكررة؛ احتُفظ بالمجموعات المحلية"
+                        )
+                    )
                 }
                 // The authenticated server snapshot is authoritative for active memberships.
                 // Replacing group metadata does not delete academic caches: lesson, homework,
@@ -963,10 +1053,10 @@ class TanweerRepository(
                 }
                 SyncResult.Success(allEntities.size)
             } else {
-                resolveHttpError(res, "أوفلاين: المجموعات")
+                resolveHttpError(res, AppLocaleManager.str(R.string.repo_offline_groups, "أوفلاين: المجموعات"))
             }
         } catch (e: Exception) {
-            resolveException(e, "أوفلاين: المجموعات")
+            resolveException(e, AppLocaleManager.str(R.string.repo_offline_groups, "أوفلاين: المجموعات"))
         }
     }
 
@@ -982,7 +1072,10 @@ class TanweerRepository(
                     body.slots.any { it.slotOrder < 1 }
                 ) {
                     return@withContext SyncResult.Error(
-                        "لقطة الجدول تحتوي حصصاً مكررة أو ترتيباً غير صالح؛ احتُفظ بالجدول المحلي دون استبداله"
+                        AppLocaleManager.str(
+                            R.string.repo_schedule_snapshot_invalid,
+                            "لقطة الجدول تحتوي حصصاً مكررة أو ترتيباً غير صالح؛ احتُفظ بالجدول المحلي دون استبداله"
+                        )
                     )
                 }
                 val slots = body.slots.map {
@@ -1006,10 +1099,10 @@ class TanweerRepository(
                 mutationQueue.triggerDrain()
                 SyncResult.Success(slots.size)
             } else {
-                resolveHttpError(res, "أوفلاين: جدول الحصص")
+                resolveHttpError(res, AppLocaleManager.str(R.string.repo_offline_schedule, "أوفلاين: جدول الحصص"))
             }
         } catch (e: Exception) {
-            resolveException(e, "أوفلاين: جدول الحصص")
+            resolveException(e, AppLocaleManager.str(R.string.repo_offline_schedule, "أوفلاين: جدول الحصص"))
         }
     }
 
@@ -1034,7 +1127,10 @@ class TanweerRepository(
                     }
                 ) {
                     return@withContext SyncResult.Error(
-                        "لقطة اليوم لا تطابق التاريخ أو المجموعة، أو تحتوي سجلات مكررة؛ احتُفظت البيانات المحلية دون مسحها"
+                        AppLocaleManager.str(
+                            R.string.repo_day_snapshot_invalid,
+                            "لقطة اليوم لا تطابق التاريخ أو المجموعة، أو تحتوي سجلات مكررة؛ احتُفظت البيانات المحلية دون مسحها"
+                        )
                     )
                 }
 
@@ -1191,10 +1287,10 @@ class TanweerRepository(
                 mutationQueue.triggerDrain()
                 SyncResult.Success(body.contents.size + body.homeworks.size + body.exams.size)
             } else {
-                resolveHttpError(res, "أوفلاين: أحداث اليوم")
+                resolveHttpError(res, AppLocaleManager.str(R.string.repo_offline_day_events, "أوفلاين: أحداث اليوم"))
             }
         } catch (e: Exception) {
-            resolveException(e, "أوفلاين: أحداث اليوم")
+            resolveException(e, AppLocaleManager.str(R.string.repo_offline_day_events, "أوفلاين: أحداث اليوم"))
         }
     }
 
@@ -1209,7 +1305,10 @@ class TanweerRepository(
                     !ServerSnapshotValidation.allBelongToGroup(body.homeworks.map { it.groupId }, groupId)
                 ) {
                     return@withContext SyncResult.Error(
-                        "لقطة الواجبات تحتوي معرفات فارغة/مكررة أو لا تطابق المجموعة؛ احتُفظت البيانات المحلية"
+                        AppLocaleManager.str(
+                            R.string.repo_homeworks_snapshot_invalid,
+                            "لقطة الواجبات تحتوي معرفات فارغة/مكررة أو لا تطابق المجموعة؛ احتُفظت البيانات المحلية"
+                        )
                     )
                 }
                 val currentUserId = db.userDao().getUserSync()?.id ?: "local_user"
@@ -1252,10 +1351,10 @@ class TanweerRepository(
                 }
                 SyncResult.Success(hwList.size)
             } else {
-                resolveHttpError(res, "أوفلاين: الواجبات")
+                resolveHttpError(res, AppLocaleManager.str(R.string.repo_offline_homeworks, "أوفلاين: الواجبات"))
             }
         } catch (e: Exception) {
-            resolveException(e, "أوفلاين: الواجبات")
+            resolveException(e, AppLocaleManager.str(R.string.repo_offline_homeworks, "أوفلاين: الواجبات"))
         }
     }
 
@@ -1270,7 +1369,10 @@ class TanweerRepository(
                     !ServerSnapshotValidation.allBelongToGroup(body.exams.map { it.groupId }, groupId)
                 ) {
                     return@withContext SyncResult.Error(
-                        "لقطة الاختبارات تحتوي معرفات فارغة/مكررة أو لا تطابق المجموعة؛ احتُفظت البيانات المحلية"
+                        AppLocaleManager.str(
+                            R.string.repo_exams_snapshot_invalid,
+                            "لقطة الاختبارات تحتوي معرفات فارغة/مكررة أو لا تطابق المجموعة؛ احتُفظت البيانات المحلية"
+                        )
                     )
                 }
                 val exams = body.exams.mapNotNull {
@@ -1315,10 +1417,10 @@ class TanweerRepository(
                 }
                 SyncResult.Success(exams.size)
             } else {
-                resolveHttpError(res, "أوفلاين: الاختبارات")
+                resolveHttpError(res, AppLocaleManager.str(R.string.repo_offline_exams, "أوفلاين: الاختبارات"))
             }
         } catch (e: Exception) {
-            resolveException(e, "أوفلاين: الاختبارات")
+            resolveException(e, AppLocaleManager.str(R.string.repo_offline_exams, "أوفلاين: الاختبارات"))
         }
     }
 
@@ -1337,7 +1439,10 @@ class TanweerRepository(
                     )
                 ) {
                     return@withContext SyncResult.Error(
-                        "لقطة الفعاليات تحتوي معرفات فارغة/مكررة أو مجموعات غير مصرح بها؛ احتُفظت البيانات المحلية"
+                        AppLocaleManager.str(
+                            R.string.repo_events_snapshot_invalid,
+                            "لقطة الفعاليات تحتوي معرفات فارغة/مكررة أو مجموعات غير مصرح بها؛ احتُفظت البيانات المحلية"
+                        )
                     )
                 }
                 val events = body.events.map {
@@ -1366,10 +1471,10 @@ class TanweerRepository(
                 }
                 SyncResult.Success(events.size)
             } else {
-                resolveHttpError(res, "أوفلاين: التقويم")
+                resolveHttpError(res, AppLocaleManager.str(R.string.repo_offline_calendar, "أوفلاين: التقويم"))
             }
         } catch (e: Exception) {
-            resolveException(e, "أوفلاين: التقويم")
+            resolveException(e, AppLocaleManager.str(R.string.repo_offline_calendar, "أوفلاين: التقويم"))
         }
     }
 
@@ -1403,7 +1508,10 @@ class TanweerRepository(
 
                 if (!validMonthlySnapshot) {
                     return@withContext SyncResult.Error(
-                        "لقطة التقويم الشهري ناقصة أو مكررة أو تتضمن سجلات خارج الشهر/المجموعة؛ احتُفظت البيانات المحلية دون مسحها"
+                        AppLocaleManager.str(
+                            R.string.repo_month_snapshot_invalid,
+                            "لقطة التقويم الشهري ناقصة أو مكررة أو تتضمن سجلات خارج الشهر/المجموعة؛ احتُفظت البيانات المحلية دون مسحها"
+                        )
                     )
                 }
                 var count = 0
@@ -1523,10 +1631,10 @@ class TanweerRepository(
 
                 SyncResult.Success(count)
             } else {
-                resolveHttpError(res, "أوفلاين: التقويم الشامل")
+                resolveHttpError(res, AppLocaleManager.str(R.string.repo_offline_full_calendar, "أوفلاين: التقويم الشامل"))
             }
         } catch (e: Exception) {
-            resolveException(e, "أوفلاين: التقويم الشامل")
+            resolveException(e, AppLocaleManager.str(R.string.repo_offline_full_calendar, "أوفلاين: التقويم الشامل"))
         }
     }
 
@@ -1542,7 +1650,10 @@ class TanweerRepository(
                         !ServerSnapshotValidation.allBelongToGroup(body.issues.map { it.groupId }, groupId)
                     ) {
                         return@withLock SyncResult.Error(
-                            "لقطة الاستفسارات تحتوي معرفات فارغة/مكررة أو لا تطابق المجموعة؛ احتُفظت البيانات المحلية"
+                            AppLocaleManager.str(
+                                R.string.repo_issues_snapshot_invalid,
+                                "لقطة الاستفسارات تحتوي معرفات فارغة/مكررة أو لا تطابق المجموعة؛ احتُفظت البيانات المحلية"
+                            )
                         )
                     }
                     val issues = body.issues.map {
@@ -1574,10 +1685,10 @@ class TanweerRepository(
                     }
                     SyncResult.Success(issues.size)
                 } else {
-                    resolveHttpError(res, "أوفلاين: الاستفسارات")
+                    resolveHttpError(res, AppLocaleManager.str(R.string.repo_offline_issues, "أوفلاين: الاستفسارات"))
                 }
             } catch (e: Exception) {
-                resolveException(e, "أوفلاين: الاستفسارات")
+                resolveException(e, AppLocaleManager.str(R.string.repo_offline_issues, "أوفلاين: الاستفسارات"))
             }
         }
     }
@@ -1680,10 +1791,10 @@ class TanweerRepository(
                 db.syncMetaDao().setLastSyncTime(SyncMetaEntity(key = syncKey, lastSyncedAt = now))
                 SyncResult.Success(0)
             } else {
-                SyncResult.Error("تعذر تحميل قائمة الكتب الدراسية من الخادم والمصدر الرسمي")
+                SyncResult.Error(AppLocaleManager.str(R.string.repo_books_load_err, "تعذر تحميل قائمة الكتب الدراسية من الخادم والمصدر الرسمي"))
             }
         } catch (e: Exception) {
-            SyncResult.Offline("أوفلاين: الكتب المنهجية")
+            SyncResult.Offline(AppLocaleManager.str(R.string.repo_offline_books, "أوفلاين: الكتب المنهجية"))
         }
     }
 
@@ -1711,7 +1822,11 @@ class TanweerRepository(
                 Result.success(body)
             } else {
                 val errorMsg = body?.error?.message ?: body?.message
-                    ?: if (res.isSuccessful) "الخادم لم يؤكد طلب الانضمام (success=false)" else "تعذر إتمام طلب الانضمام (HTTP ${res.code()})"
+                    ?: if (res.isSuccessful) {
+                        AppLocaleManager.str(R.string.repo_join_unconfirmed, "الخادم لم يؤكد طلب الانضمام (success=false)")
+                    } else {
+                        AppLocaleManager.str(R.string.repo_join_failed, "تعذر إتمام طلب الانضمام (HTTP %1\$d)", res.code())
+                    }
                 Result.failure(Exception(errorMsg))
             }
         } catch (e: Exception) {
@@ -1981,17 +2096,31 @@ class TanweerRepository(
                         slotOrder = slotOrder,
                         oldSubjectId = null,
                         newSubjectId = subjectId,
-                        reason = "اقتراح تعديل الجدول الدراسي"
+                        reason = AppLocaleManager.str(R.string.repo_schedule_proposal_reason, "اقتراح تعديل الجدول الدراسي")
                     )
                 )
                 if (propRes.isSuccessful && propRes.body()?.success == true) {
                     Result.success(ScheduleMutationResult.SubmittedAsProposal())
                 } else {
-                    Result.failure(Exception("لا تملك صلاحية تعديل الجدول مباشرة، وتعذر إرسال الاقتراح: ${propRes.message()}"))
+                    Result.failure(
+                        Exception(
+                            AppLocaleManager.str(
+                                R.string.repo_schedule_proposal_denied,
+                                "لا تملك صلاحية تعديل الجدول مباشرة، وتعذر إرسال الاقتراح: %1\$s",
+                                propRes.message()
+                            )
+                        )
+                    )
                 }
             } else {
                 db.scheduleDao().insertSlots(listOf(entity.copy(syncStatus = "FAILED")))
-                Result.failure(Exception(res.message().ifBlank { "تعذر حفظ الحصة في السيرفر (كود ${res.code()})" }))
+                Result.failure(
+                    Exception(
+                        res.message().ifBlank {
+                            AppLocaleManager.str(R.string.repo_slot_save_err, "تعذر حفظ الحصة في السيرفر (كود %1\$d)", res.code())
+                        }
+                    )
+                )
             }
         } catch (e: Exception) {
             // Offline fallback: save locally as PENDING and enqueue in Outbox with full metadata
@@ -2030,7 +2159,13 @@ class TanweerRepository(
                 db.scheduleDao().deleteSlot(groupId, dayOfWeek, slotOrder)
                 Result.success(ScheduleSlotDeleteResult.Synced())
             } else {
-                Result.failure(Exception(res.message().ifBlank { "تعذر تفريغ الخانة في السيرفر (كود ${res.code()})" }))
+                Result.failure(
+                    Exception(
+                        res.message().ifBlank {
+                            AppLocaleManager.str(R.string.repo_slot_clear_err, "تعذر تفريغ الخانة في السيرفر (كود %1\$d)", res.code())
+                        }
+                    )
+                )
             }
         } catch (e: Exception) {
             // Offline fallback: delete locally and queue Outbox
@@ -2060,7 +2195,11 @@ class TanweerRepository(
             deleteScheduleSlot(slot.groupId, slot.dayOfWeek, slot.slotOrder)
         } else {
             db.scheduleDao().deleteSlotById(slotId)
-            Result.success(ScheduleSlotDeleteResult.QueuedOffline("تم تفريغ الحصة من الجدول محلياً ✓"))
+            Result.success(
+                ScheduleSlotDeleteResult.QueuedOffline(
+                    AppLocaleManager.str(R.string.repo_slot_clear_local, "تم تفريغ الحصة من الجدول محلياً ✓")
+                )
+            )
         }
     }
 
@@ -2084,9 +2223,9 @@ class TanweerRepository(
                 )
             )
             if (res.isSuccessful && res.body()?.success == true) {
-                Result.success(res.body()?.message ?: "تم إرسال اقتراح التعديل بنجاح")
+                Result.success(res.body()?.message ?: AppLocaleManager.str(R.string.repo_corr_submit_ok, "تم إرسال اقتراح التعديل بنجاح"))
             } else {
-                Result.failure(Exception(res.body()?.message ?: "تعذر إرسال الاقتراح"))
+                Result.failure(Exception(res.body()?.message ?: AppLocaleManager.str(R.string.repo_corr_submit_err, "تعذر إرسال الاقتراح")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2110,7 +2249,7 @@ class TanweerRepository(
             if (res.isSuccessful && body?.success == true) {
                 Result.success(body)
             } else {
-                Result.failure(Exception(body?.message ?: "تعذر إرسال طلب الترقية"))
+                Result.failure(Exception(body?.message ?: AppLocaleManager.str(R.string.repo_role_upgrade_err, "تعذر إرسال طلب الترقية")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2136,7 +2275,7 @@ class TanweerRepository(
                 }
                 Result.success(body)
             } else {
-                Result.failure(Exception(body?.message ?: "رمز التفعيل غير صالح"))
+                Result.failure(Exception(body?.message ?: AppLocaleManager.str(R.string.repo_role_code_invalid, "رمز التفعيل غير صالح")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2165,13 +2304,23 @@ class TanweerRepository(
             if (response.isSuccessful && body?.success == true && body.request != null) {
                 Result.success(body.request)
             } else {
-                Result.failure(Exception(
-                    body?.message ?: body?.error?.message ?: response.errorBody()?.string()
-                    ?: "?? ??? ????? ????? ??? ????? ????????"
-                ))
+                Result.failure(
+                    Exception(
+                        body?.message ?: body?.error?.message ?: response.errorBody()?.string()
+                            ?: AppLocaleManager.str(R.string.repo_pcr_submit_err, "تعذر إرسال طلب تعديل البيانات")
+                    )
+                )
             }
         } catch (error: Exception) {
-            Result.failure(Exception("???? ????? ??? ????? ????????. ???? ?? ????? ???????? ?? ???? ??????.", error))
+            Result.failure(
+                Exception(
+                    AppLocaleManager.str(
+                        R.string.repo_pcr_submit_net_err,
+                        "تعذر إرسال طلب تعديل البيانات. تحقق من اتصال الإنترنت ثم أعد المحاولة."
+                    ),
+                    error
+                )
+            )
         }
     }
 
@@ -2182,10 +2331,17 @@ class TanweerRepository(
             if (response.isSuccessful && body?.success == true) {
                 Result.success(body.requests)
             } else {
-                Result.failure(Exception(body?.message ?: response.errorBody()?.string() ?: "???? ????? ????? ????? ????????"))
+                Result.failure(
+                    Exception(
+                        body?.message ?: response.errorBody()?.string()
+                            ?: AppLocaleManager.str(R.string.repo_pcr_my_load_err, "تعذر تحميل طلبات تعديل البيانات")
+                    )
+                )
             }
         } catch (error: Exception) {
-            Result.failure(Exception("???? ??????? ?????? ????? ????? ????????", error))
+            Result.failure(
+                Exception(AppLocaleManager.str(R.string.repo_pcr_my_net_err, "تعذر الاتصال لتحميل طلبات تعديل البيانات"), error)
+            )
         }
     }
 
@@ -2196,10 +2352,17 @@ class TanweerRepository(
             if (response.isSuccessful && body?.success == true) {
                 Result.success(body.requests)
             } else {
-                Result.failure(Exception(body?.message ?: response.errorBody()?.string() ?: "???? ????? ????? ????????"))
+                Result.failure(
+                    Exception(
+                        body?.message ?: response.errorBody()?.string()
+                            ?: AppLocaleManager.str(R.string.repo_pcr_inbox_load_err, "تعذر تحميل صندوق طلبات التعديل")
+                    )
+                )
             }
         } catch (error: Exception) {
-            Result.failure(Exception("???? ??????? ?????? ????? ????????", error))
+            Result.failure(
+                Exception(AppLocaleManager.str(R.string.repo_pcr_inbox_net_err, "تعذر الاتصال لتحميل صندوق طلبات التعديل"), error)
+            )
         }
     }
 
@@ -2215,12 +2378,19 @@ class TanweerRepository(
             )
             val body = response.body()
             if (response.isSuccessful && body?.success == true) {
-                Result.success(body.message ?: "?? ??? ???? ????????")
+                Result.success(body.message ?: AppLocaleManager.str(R.string.repo_pcr_decide_ok, "تم حفظ قرار الطلب"))
             } else {
-                Result.failure(Exception(body?.error?.message ?: body?.message ?: response.errorBody()?.string() ?: "???? ??? ???? ????????"))
+                Result.failure(
+                    Exception(
+                        body?.error?.message ?: body?.message ?: response.errorBody()?.string()
+                            ?: AppLocaleManager.str(R.string.repo_pcr_decide_err, "تعذر تنفيذ قرار الطلب")
+                    )
+                )
             }
         } catch (error: Exception) {
-            Result.failure(Exception("???? ??????? ???? ???? ????????", error))
+            Result.failure(
+                Exception(AppLocaleManager.str(R.string.repo_pcr_decide_net_err, "تعذر الاتصال لتنفيذ قرار الطلب"), error)
+            )
         }
     }
 
@@ -2232,7 +2402,14 @@ class TanweerRepository(
             var mediaId = request.mediaId
             if (screenshotFile != null) {
                 if (!screenshotFile.exists() || screenshotFile.length() <= 0L || screenshotFile.length() > 1_800_000L) {
-                    return@withContext Result.failure(Exception("??? ?? ???? ???? ?????? ??? ?? 1.8 ????????"))
+                    return@withContext Result.failure(
+                        Exception(
+                            AppLocaleManager.str(
+                                R.string.repo_bug_screenshot_size_err,
+                                "يجب أن يكون حجم لقطة الشاشة أقل من 1.8 ميغابايت"
+                            )
+                        )
+                    )
                 }
                 val mimeType = when (screenshotFile.extension.lowercase()) {
                     "png" -> "image/png"
@@ -2246,10 +2423,12 @@ class TanweerRepository(
                 if (!isConfirmedServerWrite(upload.isSuccessful, uploadBody?.success) ||
                     uploadBody?.id.isNullOrBlank()
                 ) {
-                    return@withContext Result.failure(Exception(
-                        uploadBody?.error?.message ?: uploadBody?.message
-                        ?: "???? ??? ???? ??????"
-                    ))
+                    return@withContext Result.failure(
+                        Exception(
+                            uploadBody?.error?.message ?: uploadBody?.message
+                                ?: AppLocaleManager.str(R.string.repo_bug_screenshot_upload_err, "تعذر رفع لقطة الشاشة")
+                        )
+                    )
                 }
                 mediaId = uploadBody!!.id
             }
@@ -2259,13 +2438,23 @@ class TanweerRepository(
             if (response.isSuccessful && body?.success == true && body.report != null) {
                 Result.success(body)
             } else {
-                Result.failure(Exception(
-                    body?.error?.message ?: body?.message ?: response.errorBody()?.string()
-                    ?: "?? ???? ?????? ??? ??????"
-                ))
+                Result.failure(
+                    Exception(
+                        body?.error?.message ?: body?.message ?: response.errorBody()?.string()
+                            ?: AppLocaleManager.str(R.string.repo_bug_submit_err, "لم يؤكد الخادم إرسال البلاغ")
+                    )
+                )
             }
         } catch (error: Exception) {
-            Result.failure(Exception("???? ????? ???? ?????. ????? ??????? ????? ?????? ??? ???? ???????.", error))
+            Result.failure(
+                Exception(
+                    AppLocaleManager.str(
+                        R.string.repo_bug_submit_net_err,
+                        "تعذر إرسال بلاغ الخطأ. يرجى التحقق من الاتصال والمحاولة لاحقاً."
+                    ),
+                    error
+                )
+            )
         }
     }
 
@@ -2276,10 +2465,17 @@ class TanweerRepository(
             if (response.isSuccessful && body?.success == true) {
                 Result.success(body.reports)
             } else {
-                Result.failure(Exception(body?.error?.message ?: body?.message ?: response.errorBody()?.string() ?: "???? ????? ?????? ???????"))
+                Result.failure(
+                    Exception(
+                        body?.error?.message ?: body?.message ?: response.errorBody()?.string()
+                            ?: AppLocaleManager.str(R.string.repo_bug_list_load_err, "تعذر تحميل سجل البلاغات")
+                    )
+                )
             }
         } catch (error: Exception) {
-            Result.failure(Exception("???? ??????? ?????? ?????? ???????", error))
+            Result.failure(
+                Exception(AppLocaleManager.str(R.string.repo_bug_list_net_err, "تعذر الاتصال لتحميل سجل البلاغات"), error)
+            )
         }
     }
 
@@ -2306,7 +2502,13 @@ class TanweerRepository(
                 db.scheduleDao().reconcileGroupSchedule(groupId, slots)
                 Result.success(body)
             } else {
-                Result.failure(Exception(body?.let { "تعذر جلب بيانات الجدول (HTTP ${res.code()})" } ?: "تعذر جلب بيانات الجدول"))
+                Result.failure(
+                    Exception(
+                        body?.let {
+                            AppLocaleManager.str(R.string.repo_schedule_load_http_err, "تعذر جلب بيانات الجدول (HTTP %1\$d)", res.code())
+                        } ?: AppLocaleManager.str(R.string.repo_schedule_load_err, "تعذر جلب بيانات الجدول")
+                    )
+                )
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2318,9 +2520,9 @@ class TanweerRepository(
             val res = api.saveScheduleBatch(groupId, com.magd.tanweer.data.model.BatchScheduleRequest(slots))
             if (res.isSuccessful && res.body()?.success == true) {
                 syncSchedule(groupId)
-                Result.success(res.body()?.message ?: "تم حفظ وتحديث الجدول بنجاح")
+                Result.success(res.body()?.message ?: AppLocaleManager.str(R.string.repo_schedule_save_ok, "تم حفظ وتحديث الجدول بنجاح"))
             } else {
-                Result.failure(Exception(res.body()?.message ?: "تعذر حفظ الجدول"))
+                Result.failure(Exception(res.body()?.message ?: AppLocaleManager.str(R.string.repo_schedule_save_err, "تعذر حفظ الجدول")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2333,7 +2535,7 @@ class TanweerRepository(
             if (res.isSuccessful && res.body() != null) {
                 Result.success(res.body()!!.proposals)
             } else {
-                Result.failure(Exception("تعذر جلب مقترحات الجدول"))
+                Result.failure(Exception(AppLocaleManager.str(R.string.repo_schedule_proposals_err, "تعذر جلب مقترحات الجدول")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2344,9 +2546,9 @@ class TanweerRepository(
         try {
             val res = api.voteScheduleProposal(proposalId, com.magd.tanweer.data.model.VoteProposalRequest(voteType))
             if (res.isSuccessful && res.body()?.success == true) {
-                Result.success(res.body()?.message ?: "تم تسجيل التصويت بنجاح")
+                Result.success(res.body()?.message ?: AppLocaleManager.str(R.string.repo_vote_ok, "تم تسجيل التصويت بنجاح"))
             } else {
-                Result.failure(Exception(res.body()?.message ?: "تعذر التصويت على المقترح"))
+                Result.failure(Exception(res.body()?.message ?: AppLocaleManager.str(R.string.repo_vote_proposal_err, "تعذر التصويت على المقترح")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2358,9 +2560,9 @@ class TanweerRepository(
             val res = api.approveScheduleProposal(proposalId)
             if (res.isSuccessful && res.body()?.success == true) {
                 syncSchedule(groupId)
-                Result.success(res.body()?.message ?: "تم اعتماد وتطبيق المقترح بنجاح")
+                Result.success(res.body()?.message ?: AppLocaleManager.str(R.string.repo_proposal_approve_ok, "تم اعتماد وتطبيق المقترح بنجاح"))
             } else {
-                Result.failure(Exception(res.body()?.message ?: "تعذر اعتماد المقترح"))
+                Result.failure(Exception(res.body()?.message ?: AppLocaleManager.str(R.string.repo_proposal_approve_err, "تعذر اعتماد المقترح")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2371,9 +2573,9 @@ class TanweerRepository(
         try {
             val res = api.rejectScheduleProposal(proposalId)
             if (res.isSuccessful && res.body()?.success == true) {
-                Result.success(res.body()?.message ?: "تم رفض المقترح")
+                Result.success(res.body()?.message ?: AppLocaleManager.str(R.string.repo_proposal_reject_ok, "تم رفض المقترح"))
             } else {
-                Result.failure(Exception(res.body()?.message ?: "تعذر رفض المقترح"))
+                Result.failure(Exception(res.body()?.message ?: AppLocaleManager.str(R.string.repo_proposal_reject_err, "تعذر رفض المقترح")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2388,7 +2590,7 @@ class TanweerRepository(
                 Result.success(body)
             } else {
                 val message = res.errorBody()?.string()?.takeIf { it.isNotBlank() }
-                    ?: "تعذر جلب أعضاء المجموعة (HTTP ${res.code()})"
+                    ?: AppLocaleManager.str(R.string.repo_members_load_err, "تعذر جلب أعضاء المجموعة (HTTP %1\$d)", res.code())
                 Result.failure(Exception(message))
             }
         } catch (e: Exception) {
@@ -2413,13 +2615,17 @@ class TanweerRepository(
             )
             val body = response.body()
             if (response.isSuccessful && body?.success == true) {
-                Result.success(body.message ?: "Group information updated.")
+                Result.success(body.message ?: AppLocaleManager.str(R.string.repo_group_update_ok, "تم تحديث معلومات المجموعة."))
             } else {
                 val serverMessage = body?.error?.message ?: body?.message
                     ?: response.errorBody()?.string()?.takeIf { it.isNotBlank() }
                 Result.failure(
                     IllegalStateException(
-                        serverMessage ?: "Unable to update group information (HTTP " + response.code() + ")."
+                        serverMessage ?: AppLocaleManager.str(
+                            R.string.repo_group_update_err,
+                            "تعذر تحديث معلومات المجموعة (HTTP %1\$d).",
+                            response.code()
+                        )
                     )
                 )
             }
@@ -2432,9 +2638,9 @@ class TanweerRepository(
         try {
             val res = api.updateGroupMemberRole(groupId, targetUserId, com.magd.tanweer.data.model.UpdateMemberRoleRequest(newRole))
             if (res.isSuccessful && res.body()?.success == true) {
-                Result.success(res.body()?.message ?: "تم تحديث رتبة العضو بنجاح")
+                Result.success(res.body()?.message ?: AppLocaleManager.str(R.string.repo_member_role_ok, "تم تحديث رتبة العضو بنجاح"))
             } else {
-                Result.failure(Exception(res.body()?.message ?: "تعذر تحديث رتبة العضو"))
+                Result.failure(Exception(res.body()?.message ?: AppLocaleManager.str(R.string.repo_member_role_err, "تعذر تحديث رتبة العضو")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2445,9 +2651,15 @@ class TanweerRepository(
         try {
             val res = if (isBan) api.banGroupMember(groupId, targetUserId) else api.removeGroupMember(groupId, targetUserId)
             if (res.isSuccessful && res.body()?.success == true) {
-                Result.success(res.body()?.message ?: if (isBan) "تم حظر العضو بنجاح" else "تمت إزالة العضو بنجاح")
+                Result.success(
+                    res.body()?.message ?: if (isBan) {
+                        AppLocaleManager.str(R.string.repo_member_banned_ok, "تم حظر العضو بنجاح")
+                    } else {
+                        AppLocaleManager.str(R.string.repo_member_removed_ok, "تمت إزالة العضو بنجاح")
+                    }
+                )
             } else {
-                Result.failure(Exception(res.body()?.message ?: "تعذر تنفيذ الإجراء"))
+                Result.failure(Exception(res.body()?.message ?: AppLocaleManager.str(R.string.repo_action_failed, "تعذر تنفيذ الإجراء")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2458,9 +2670,9 @@ class TanweerRepository(
         try {
             val res = api.approveGroupJoinRequest(groupId, targetUserId)
             if (res.isSuccessful && res.body()?.success == true) {
-                Result.success(res.body()?.message ?: "تم قبول العضو واعتماده بنجاح")
+                Result.success(res.body()?.message ?: AppLocaleManager.str(R.string.repo_member_approved_ok, "تم قبول العضو واعتماده بنجاح"))
             } else {
-                Result.failure(Exception(res.body()?.message ?: "تعذر اعتماد طلب الانضمام"))
+                Result.failure(Exception(res.body()?.message ?: AppLocaleManager.str(R.string.repo_join_approve_err, "تعذر اعتماد طلب الانضمام")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2471,9 +2683,9 @@ class TanweerRepository(
         try {
             val res = api.rejectGroupJoinRequest(groupId, targetUserId)
             if (res.isSuccessful && res.body()?.success == true) {
-                Result.success(res.body()?.message ?: "تم رفض طلب الانضمام بنجاح")
+                Result.success(res.body()?.message ?: AppLocaleManager.str(R.string.repo_join_rejected_ok, "تم رفض طلب الانضمام بنجاح"))
             } else {
-                Result.failure(Exception(res.body()?.message ?: "تعذر رفض طلب الانضمام"))
+                Result.failure(Exception(res.body()?.message ?: AppLocaleManager.str(R.string.repo_join_reject_err, "تعذر رفض طلب الانضمام")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2485,9 +2697,9 @@ class TanweerRepository(
             val response = api.leaveGroup(groupId)
             val body = response.body()
             if (response.isSuccessful && body?.success == true) {
-                Result.success(body.message ?: "تمت مغادرة المجموعة بنجاح")
+                Result.success(body.message ?: AppLocaleManager.str(R.string.repo_group_leave_ok, "تمت مغادرة المجموعة بنجاح"))
             } else {
-                Result.failure(Exception(body?.error?.message ?: body?.message ?: "تعذر مغادرة المجموعة"))
+                Result.failure(Exception(body?.error?.message ?: body?.message ?: AppLocaleManager.str(R.string.repo_group_leave_err, "تعذر مغادرة المجموعة")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2508,7 +2720,8 @@ class TanweerRepository(
             if (res.isSuccessful && res.body()?.success == true) {
                 Result.success(res.body()!!)
             } else {
-                val errorMsg = res.body()?.error?.message ?: res.body()?.message ?: "تعذر إنشاء المجموعة"
+                val errorMsg = res.body()?.error?.message ?: res.body()?.message
+                    ?: AppLocaleManager.str(R.string.repo_group_create_err, "تعذر إنشاء المجموعة")
                 Result.failure(Exception(errorMsg))
             }
         } catch (e: Exception) {
@@ -2534,9 +2747,9 @@ class TanweerRepository(
                 )
             )
             if (res.isSuccessful && res.body()?.success == true) {
-                Result.success(res.body()?.message ?: "تم إرسال طلب التصحيح بنجاح")
+                Result.success(res.body()?.message ?: AppLocaleManager.str(R.string.repo_correction_ok, "تم إرسال طلب التصحيح بنجاح"))
             } else {
-                Result.failure(Exception(res.body()?.message ?: "تعذر إرسال التصحيح"))
+                Result.failure(Exception(res.body()?.message ?: AppLocaleManager.str(R.string.repo_correction_err, "تعذر إرسال التصحيح")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2549,7 +2762,7 @@ class TanweerRepository(
             if (res.isSuccessful && res.body() != null) {
                 Result.success(res.body()!!.corrections)
             } else {
-                Result.failure(Exception("تعذر جلب طلبات التصحيح"))
+                Result.failure(Exception(AppLocaleManager.str(R.string.repo_corrections_load_err, "تعذر جلب طلبات التصحيح")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2560,9 +2773,9 @@ class TanweerRepository(
         try {
             val res = api.approveCorrection(correctionId)
             if (res.isSuccessful && res.body()?.success == true) {
-                Result.success(res.body()?.message ?: "تم اعتماد التصحيح بنجاح")
+                Result.success(res.body()?.message ?: AppLocaleManager.str(R.string.repo_correction_approve_ok, "تم اعتماد التصحيح بنجاح"))
             } else {
-                Result.failure(Exception(res.body()?.message ?: "تعذر اعتماد التصحيح"))
+                Result.failure(Exception(res.body()?.message ?: AppLocaleManager.str(R.string.repo_correction_approve_err, "تعذر اعتماد التصحيح")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2573,9 +2786,9 @@ class TanweerRepository(
         try {
             val res = api.rejectCorrection(correctionId)
             if (res.isSuccessful && res.body()?.success == true) {
-                Result.success(res.body()?.message ?: "تم رفض طلب التصحيح")
+                Result.success(res.body()?.message ?: AppLocaleManager.str(R.string.repo_correction_reject_ok, "تم رفض طلب التصحيح"))
             } else {
-                Result.failure(Exception(res.body()?.message ?: "تعذر رفض التصحيح"))
+                Result.failure(Exception(res.body()?.message ?: AppLocaleManager.str(R.string.repo_correction_reject_err, "تعذر رفض التصحيح")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2588,7 +2801,7 @@ class TanweerRepository(
             if (res.isSuccessful && res.body() != null) {
                 Result.success(res.body()!!.decisions)
             } else {
-                Result.failure(Exception("تعذر جلب القرارات والتصويتات الجماعية"))
+                Result.failure(Exception(AppLocaleManager.str(R.string.repo_decisions_load_err, "تعذر جلب القرارات والتصويتات الجماعية")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2599,9 +2812,9 @@ class TanweerRepository(
         try {
             val res = api.voteCommunityDecision(decisionId, com.magd.tanweer.data.model.VoteDecisionRequest(voteChoice))
             if (res.isSuccessful && res.body()?.success == true) {
-                Result.success(res.body()?.message ?: "تم تسجيل التصويت بنجاح")
+                Result.success(res.body()?.message ?: AppLocaleManager.str(R.string.repo_vote_ok, "تم تسجيل التصويت بنجاح"))
             } else {
-                Result.failure(Exception(res.body()?.message ?: "تعذر تسجيل التصويت"))
+                Result.failure(Exception(res.body()?.message ?: AppLocaleManager.str(R.string.repo_vote_err, "تعذر تسجيل التصويت")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2614,7 +2827,7 @@ class TanweerRepository(
             if (res.isSuccessful && res.body() != null) {
                 Result.success(res.body()!!)
             } else {
-                Result.failure(Exception("تعذر جلب بيانات مركز المعلم"))
+                Result.failure(Exception(AppLocaleManager.str(R.string.repo_teacher_dash_err, "تعذر جلب بيانات مركز المعلم")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2627,7 +2840,7 @@ class TanweerRepository(
             if (res.isSuccessful && res.body() != null) {
                 Result.success(res.body()!!)
             } else {
-                Result.failure(Exception("تعذر جلب بيانات مركز الإشراف"))
+                Result.failure(Exception(AppLocaleManager.str(R.string.repo_moderator_dash_err, "تعذر جلب بيانات مركز الإشراف")))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2641,7 +2854,17 @@ class TanweerRepository(
             if (res.isSuccessful && body?.success == true) {
                 Result.success(body)
             } else {
-                Result.failure(Exception(body?.let { "الخادم لم يؤكد بيانات إدارة المدرسة" } ?: "تعذر جلب بيانات إدارة المدرسة (HTTP ${res.code()})"))
+                Result.failure(
+                    Exception(
+                        body?.let {
+                            AppLocaleManager.str(R.string.repo_admin_dash_unconfirmed, "الخادم لم يؤكد بيانات إدارة المدرسة")
+                        } ?: AppLocaleManager.str(
+                            R.string.repo_admin_dash_http_err,
+                            "تعذر جلب بيانات إدارة المدرسة (HTTP %1\$d)",
+                            res.code()
+                        )
+                    )
+                )
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2653,7 +2876,7 @@ class TanweerRepository(
             val response = api.getMyAttendanceStatus()
             val body = response.body()
             if (response.isSuccessful && body?.success == true) Result.success(body)
-            else Result.failure(Exception(body?.error?.message ?: "تعذر تحميل حالة الحضور"))
+            else Result.failure(Exception(body?.error?.message ?: AppLocaleManager.str(R.string.repo_att_status_err, "تعذر تحميل حالة الحضور")))
         } catch (error: Exception) {
             Result.failure(error)
         }
@@ -2664,7 +2887,7 @@ class TanweerRepository(
             val response = api.checkInAttendance()
             val body = response.body()
             if (response.isSuccessful && body?.success == true) Result.success(body)
-            else Result.failure(Exception(body?.error?.message ?: "تعذر تسجيل الحضور"))
+            else Result.failure(Exception(body?.error?.message ?: AppLocaleManager.str(R.string.repo_att_checkin_err, "تعذر تسجيل الحضور")))
         } catch (error: Exception) {
             Result.failure(error)
         }
@@ -2675,7 +2898,7 @@ class TanweerRepository(
             val response = api.getAttendanceGroups()
             val body = response.body()
             if (response.isSuccessful && body?.success == true) Result.success(body.groups)
-            else Result.failure(Exception(body?.error?.message ?: "تعذر تحميل شعب الحضور"))
+            else Result.failure(Exception(body?.error?.message ?: AppLocaleManager.str(R.string.repo_att_groups_err, "تعذر تحميل شعب الحضور")))
         } catch (error: Exception) {
             Result.failure(error)
         }
@@ -2692,7 +2915,7 @@ class TanweerRepository(
             )
             val body = response.body()
             if (response.isSuccessful && body?.success == true) Result.success(Unit)
-            else Result.failure(Exception(body?.message ?: "تعذر تحديث إعداد الحضور"))
+            else Result.failure(Exception(body?.message ?: AppLocaleManager.str(R.string.repo_att_setting_err, "تعذر تحديث إعداد الحضور")))
         } catch (error: Exception) {
             Result.failure(error)
         }
@@ -2707,7 +2930,7 @@ class TanweerRepository(
             val response = api.getAttendanceRoster(groupId, fromDate, toDate)
             val body = response.body()
             if (response.isSuccessful && body?.success == true) Result.success(body)
-            else Result.failure(Exception(body?.error?.message ?: "تعذر تحميل سجل الحضور"))
+            else Result.failure(Exception(body?.error?.message ?: AppLocaleManager.str(R.string.repo_att_roster_err, "تعذر تحميل سجل الحضور")))
         } catch (error: Exception) {
             Result.failure(error)
         }
@@ -2729,7 +2952,7 @@ class TanweerRepository(
             )
             val body = response.body()
             if (response.isSuccessful && body?.success == true) Result.success(body)
-            else Result.failure(Exception(body?.error?.message ?: "تعذر تصحيح سجل الحضور"))
+            else Result.failure(Exception(body?.error?.message ?: AppLocaleManager.str(R.string.repo_att_correct_err, "تعذر تصحيح سجل الحضور")))
         } catch (error: Exception) {
             Result.failure(error)
         }
@@ -2742,12 +2965,22 @@ class TanweerRepository(
             )
             val body = response.body()
             if (response.isSuccessful && body?.success == true) {
-                Result.success(body.message ?: "تم تحديث حالة حساب الطالب")
+                Result.success(body.message ?: AppLocaleManager.str(R.string.repo_student_status_ok, "تم تحديث حالة حساب الطالب"))
             } else {
-                Result.failure(Exception(body?.error?.message ?: body?.message ?: "تعذر تحديث حالة حساب الطالب (HTTP ${response.code()})"))
+                Result.failure(
+                    Exception(
+                        body?.error?.message ?: body?.message ?: AppLocaleManager.str(
+                            R.string.repo_student_status_http_err,
+                            "تعذر تحديث حالة حساب الطالب (HTTP %1\$d)",
+                            response.code()
+                        )
+                    )
+                )
             }
         } catch (error: Exception) {
-            Result.failure(Exception(error.localizedMessage ?: "تعذر الاتصال بالخادم لتحديث الحساب"))
+            Result.failure(
+                Exception(error.localizedMessage ?: AppLocaleManager.str(R.string.repo_student_status_net_err, "تعذر الاتصال بالخادم لتحديث الحساب"))
+            )
         }
     }
 
@@ -2756,12 +2989,22 @@ class TanweerRepository(
             val response = api.removeSchoolStudentFromClass(userId)
             val body = response.body()
             if (response.isSuccessful && body?.success == true) {
-                Result.success(body.message ?: "تم فصل الطالب من شعبته")
+                Result.success(body.message ?: AppLocaleManager.str(R.string.repo_student_remove_ok, "تم فصل الطالب من شعبته"))
             } else {
-                Result.failure(Exception(body?.error?.message ?: body?.message ?: "تعذر فصل الطالب من شعبته (HTTP ${response.code()})"))
+                Result.failure(
+                    Exception(
+                        body?.error?.message ?: body?.message ?: AppLocaleManager.str(
+                            R.string.repo_student_remove_http_err,
+                            "تعذر فصل الطالب من شعبته (HTTP %1\$d)",
+                            response.code()
+                        )
+                    )
+                )
             }
         } catch (error: Exception) {
-            Result.failure(Exception(error.localizedMessage ?: "تعذر الاتصال بالخادم لفصل الطالب"))
+            Result.failure(
+                Exception(error.localizedMessage ?: AppLocaleManager.str(R.string.repo_student_remove_net_err, "تعذر الاتصال بالخادم لفصل الطالب"))
+            )
         }
     }
     suspend fun getMyNotifications(archived: Boolean = false): Result<List<com.magd.tanweer.data.model.AppNotification>> = withContext(Dispatchers.IO) {
@@ -2771,7 +3014,11 @@ class TanweerRepository(
             if (res.isSuccessful && body?.success == true) {
                 Result.success(body.notifications)
             } else {
-                Result.failure(Exception("تعذر جلب إشعارات الحساب (HTTP ${res.code()})"))
+                Result.failure(
+                    Exception(
+                        AppLocaleManager.str(R.string.repo_notif_fetch_err, "تعذر جلب إشعارات الحساب (HTTP %1\$d)", res.code())
+                    )
+                )
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -2800,7 +3047,11 @@ class TanweerRepository(
                 Result.failure(
                     Exception(
                         body?.error?.message
-                            ?: "لم يؤكد الخادم تحديث الإشعار (HTTP ${response.code()})"
+                            ?: AppLocaleManager.str(
+                                R.string.repo_notif_update_unconfirmed,
+                                "لم يؤكد الخادم تحديث الإشعار (HTTP %1\$d)",
+                                response.code()
+                            )
                     )
                 )
             }
@@ -2816,7 +3067,12 @@ class TanweerRepository(
             if (res.isSuccessful && body?.success == true && !body.recoveryCode.isNullOrBlank()) {
                 Result.success(body.recoveryCode)
             } else {
-                Result.failure(Exception(body?.error?.message ?: body?.message ?: "تعذر تغيير رمز الاسترداد"))
+                Result.failure(
+                    Exception(
+                        body?.error?.message ?: body?.message
+                            ?: AppLocaleManager.str(R.string.repo_recovery_change_err, "تعذر تغيير رمز الاسترداد")
+                    )
+                )
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -3158,17 +3414,22 @@ class TanweerRepository(
             val response = api.getGroupChatTopics(groupId)
             val body = response.body()
             if (!response.isSuccessful || body?.success != true) {
-                return@withContext resolveHttpError(response, "تعذر جلب مواضيع النقاش")
+                return@withContext resolveHttpError(response, AppLocaleManager.str(R.string.repo_topics_load_err, "تعذر جلب مواضيع النقاش"))
             }
             if (body.topics.any { it.groupId != groupId || it.id.isBlank() || it.rootMessageId.isBlank() }) {
-                return@withContext SyncResult.Error("استجابة مواضيع النقاش لا تطابق المجموعة المطلوبة؛ احتُفظ بالبيانات المحلية")
+                return@withContext SyncResult.Error(
+                    AppLocaleManager.str(
+                        R.string.repo_topics_mismatch_err,
+                        "استجابة مواضيع النقاش لا تطابق المجموعة المطلوبة؛ احتُفظ بالبيانات المحلية"
+                    )
+                )
             }
             db.groupChatTopicDao().replaceTopics(groupId, body.topics.map { it.toRoomTopic() })
             SyncResult.Success(body.topics.size)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            resolveException(error, "تعذر جلب مواضيع النقاش")
+            resolveException(error, AppLocaleManager.str(R.string.repo_topics_load_err, "تعذر جلب مواضيع النقاش"))
         }
     }
 
@@ -3208,11 +3469,16 @@ class TanweerRepository(
             val body = response.body()
             val topic = body?.topic
             if (!response.isSuccessful || body?.success != true || topic == null) {
-                return@withContext resolveHttpError(response, "تعذر جلب رسائل الموضوع")
+                return@withContext resolveHttpError(response, AppLocaleManager.str(R.string.repo_topic_msgs_load_err, "تعذر جلب رسائل الموضوع"))
             }
             if (topic.id != topicId || topic.groupId != groupId ||
                 body.messages.any { it.groupId != groupId || it.topicId != topicId }
-            ) return@withContext SyncResult.Error("رسائل الموضوع لا تطابق المجموعة والموضوع المطلوبين؛ احتُفظ بالبيانات المحلية")
+            ) return@withContext SyncResult.Error(
+                AppLocaleManager.str(
+                    R.string.repo_topic_msgs_mismatch_err,
+                    "رسائل الموضوع لا تطابق المجموعة والموضوع المطلوبين؛ احتُفظ بالبيانات المحلية"
+                )
+            )
             db.withTransaction {
                 db.groupChatTopicDao().upsertTopic(topic.toRoomTopic())
                 if (body.messages.isNotEmpty()) db.chatDao().insertMessages(body.messages.map { it.toChatRoomEntity() })
@@ -3229,7 +3495,7 @@ class TanweerRepository(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            resolveException(error, "تعذر جلب رسائل الموضوع")
+            resolveException(error, AppLocaleManager.str(R.string.repo_topic_msgs_load_err, "تعذر جلب رسائل الموضوع"))
         }
     }
 
@@ -3603,19 +3869,22 @@ class TanweerRepository(
             if (res.isSuccessful && body?.success == true) {
                 if (body.messages.any { it.groupId != groupId }) {
                     return@withContext SyncResult.Error(
-                        "رد الخادم للمحادثة لا يطابق المجموعة المطلوبة؛ احتُفظ بالرسائل المحلية"
+                        AppLocaleManager.str(
+                            R.string.repo_chat_history_mismatch_err,
+                            "رد الخادم للمحادثة لا يطابق المجموعة المطلوبة؛ احتُفظ بالرسائل المحلية"
+                        )
                     )
                 }
                 val messages = body.messages.map { it.toChatRoomEntity() }
                 if (messages.isNotEmpty()) db.chatDao().insertMessages(messages)
                 SyncResult.Success(messages.size)
             } else {
-                resolveHttpError(res, "تعذر جلب سجل المحادثة")
+                resolveHttpError(res, AppLocaleManager.str(R.string.repo_chat_history_load_err, "تعذر جلب سجل المحادثة"))
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            resolveException(e, "تعذر جلب سجل المحادثة")
+            resolveException(e, AppLocaleManager.str(R.string.repo_chat_history_load_err, "تعذر جلب سجل المحادثة"))
         }
     }
 
@@ -3635,11 +3904,11 @@ class TanweerRepository(
     ): GroupChatSearchPage = withContext(Dispatchers.IO) {
         val scopedGroupId = groupId.trim()
         val normalizedQuery = query.trim()
-        require(scopedGroupId.isNotEmpty()) { "المجموعة المطلوبة غير صالحة." }
-        require(normalizedQuery.length in 2..80) { "اكتب حرفين على الأقل للبحث." }
-        require(limit in 1..50) { "عدد نتائج البحث غير صالح." }
+        require(scopedGroupId.isNotEmpty()) { AppLocaleManager.str(R.string.repo_chat_search_invalid_group, "المجموعة المطلوبة غير صالحة.") }
+        require(normalizedQuery.length in 2..80) { AppLocaleManager.str(R.string.repo_chat_search_min_chars, "اكتب حرفين على الأقل للبحث.") }
+        require(limit in 1..50) { AppLocaleManager.str(R.string.repo_chat_search_invalid_limit, "عدد نتائج البحث غير صالح.") }
         require(fromTimestamp == null || toTimestamp == null || fromTimestamp <= toTimestamp) {
-            "نطاق التاريخ غير صالح."
+            AppLocaleManager.str(R.string.repo_chat_search_invalid_range, "نطاق التاريخ غير صالح.")
         }
 
         val currentUserId = db.userDao().getUserSync()?.id.orEmpty()
@@ -3657,13 +3926,19 @@ class TanweerRepository(
             val body = response.body()
             if (response.isSuccessful && body?.success == true) {
                 require(body.groupId == scopedGroupId) {
-                    "رد البحث لا يطابق المجموعة المطلوبة؛ لم تُحفظ النتائج."
+                    AppLocaleManager.str(
+                        R.string.repo_chat_search_group_mismatch,
+                        "رد البحث لا يطابق المجموعة المطلوبة؛ لم تُحفظ النتائج."
+                    )
                 }
                 require(body.results.all {
                     it.groupId == scopedGroupId && it.id.isNotBlank() &&
                         it.deletedAt == null && it.messageType != "SYSTEM"
                 }) {
-                    "تضمن رد البحث رسائل خارج النطاق المسموح؛ لم تُحفظ النتائج."
+                    AppLocaleManager.str(
+                        R.string.repo_chat_search_out_of_scope,
+                        "تضمن رد البحث رسائل خارج النطاق المسموح؛ لم تُحفظ النتائج."
+                    )
                 }
 
                 val messages = body.results.map { item ->
@@ -3679,9 +3954,16 @@ class TanweerRepository(
                 )
             } else {
                 val message = when (response.code()) {
-                    401, 403 -> "لم يعد حسابك مخولاً لعرض سجل هذه المجموعة."
-                    429 -> "أُجريت عمليات بحث كثيرة خلال وقت قصير. انتظر قليلاً ثم أعد المحاولة."
-                    else -> "تعذر البحث في سجل المجموعة حالياً (HTTP ${response.code()})."
+                    401, 403 -> AppLocaleManager.str(R.string.repo_chat_search_forbidden, "لم يعد حسابك مخولاً لعرض سجل هذه المجموعة.")
+                    429 -> AppLocaleManager.str(
+                        R.string.repo_chat_search_rate_limit,
+                        "أُجريت عمليات بحث كثيرة خلال وقت قصير. انتظر قليلاً ثم أعد المحاولة."
+                    )
+                    else -> AppLocaleManager.str(
+                        R.string.repo_chat_search_http_err,
+                        "تعذر البحث في سجل المجموعة حالياً (HTTP %1\$d).",
+                        response.code()
+                    )
                 }
                 throw IllegalStateException(message)
             }
@@ -3733,7 +4015,7 @@ class TanweerRepository(
         generation: Long
     ): SyncResult {
         if (!isActiveChatConnection(groupId, generation)) {
-            return SyncResult.Error("انتهت جلسة المحادثة قبل تحديث سجل الرسائل")
+            return SyncResult.Error(AppLocaleManager.str(R.string.repo_chat_session_ended, "انتهت جلسة المحادثة قبل تحديث سجل الرسائل"))
         }
 
         return try {
@@ -3741,15 +4023,22 @@ class TanweerRepository(
             val body = response.body()
 
             if (!isActiveChatConnection(groupId, generation)) {
-                SyncResult.Error("تم تغيير المجموعة قبل اكتمال تحديث سجل الرسائل")
+                SyncResult.Error(AppLocaleManager.str(R.string.repo_chat_group_changed_before_refresh, "تم تغيير المجموعة قبل اكتمال تحديث سجل الرسائل"))
             } else if (response.isSuccessful && body?.success == true) {
                 if (body.messages.any { it.groupId != groupId || it.id.isBlank() }) {
-                    SyncResult.Error("رد سجل المحادثة لا يطابق المجموعة المطلوبة؛ احتُفظ بالرسائل المحلية")
+                    SyncResult.Error(
+                        AppLocaleManager.str(
+                            R.string.repo_chat_refresh_group_mismatch,
+                            "رد سجل المحادثة لا يطابق المجموعة المطلوبة؛ احتُفظ بالرسائل المحلية"
+                        )
+                    )
                 } else {
                     val messages = body.messages.map { item -> item.toChatRoomEntity() }
 
                     if (!isActiveChatConnection(groupId, generation)) {
-                        return SyncResult.Error("تم تغيير المجموعة قبل حفظ سجل المحادثة")
+                        return SyncResult.Error(
+                            AppLocaleManager.str(R.string.repo_chat_group_changed_before_save, "تم تغيير المجموعة قبل حفظ سجل المحادثة")
+                        )
                     }
                     if (messages.isNotEmpty()) {
                         db.chatDao().insertMessages(messages)
@@ -3764,7 +4053,7 @@ class TanweerRepository(
                     SyncResult.Success(messages.size)
                 }
             } else {
-                resolveHttpError(response, "تعذر تحديث سجل المحادثة")
+                resolveHttpError(response, AppLocaleManager.str(R.string.repo_chat_refresh_err, "تعذر تحديث سجل المحادثة"))
             }
         } catch (error: CancellationException) {
             throw error
@@ -3772,7 +4061,7 @@ class TanweerRepository(
             if (isActiveChatConnection(groupId, generation)) {
                 Log.w("TanweerRepository", "Could not refresh history for active chat group $groupId", error)
             }
-            resolveException(error, "تعذر تحديث سجل المحادثة")
+            resolveException(error, AppLocaleManager.str(R.string.repo_chat_refresh_err, "تعذر تحديث سجل المحادثة"))
         }
     }
 
@@ -4532,7 +4821,14 @@ class TanweerRepository(
         // If any image upload failed, NEVER send phone local paths to the server!
         if (anyUploadFailed) {
             db.contentDao().updateMediaAndSyncStatus(id, serializeMediaList(uploadedMediaItems), "FAILED")
-            return@withContext Result.failure(Exception("تعذر رفع بعض صفحات الدرس إلى الخادم. تم حفظ الدرس محلياً ويمكنك إعادة المحاولة لاحقاً."))
+            return@withContext Result.failure(
+                Exception(
+                    AppLocaleManager.str(
+                        R.string.repo_lesson_pages_upload_partial,
+                        "تعذر رفع بعض صفحات الدرس إلى الخادم. تم حفظ الدرس محلياً ويمكنك إعادة المحاولة لاحقاً."
+                    )
+                )
+            )
         }
 
         // 3. Post lesson content with remote URLs
@@ -4565,12 +4861,22 @@ class TanweerRepository(
                 // Cleanup temporary pending files on success
                 pages.forEach { try { it.file.delete() } catch (_: Exception) {} }
                 val finalId = serverId ?: id
-                Result.success(PublicationResult(finalId, PublicationState.SYNCED, "تم توثيق ونشر الدرس على الخادم بنجاح 🚀"))
+                Result.success(
+                    PublicationResult(
+                        finalId,
+                        PublicationState.SYNCED,
+                        AppLocaleManager.str(R.string.repo_lesson_published_ok, "تم توثيق ونشر الدرس على الخادم بنجاح 🚀")
+                    )
+                )
             } else {
                 db.contentDao().updateMediaAndSyncStatus(id, serializeMediaList(uploadedMediaItems), "FAILED")
                 val body = res.body()
                 val message = body?.error?.message ?: body?.message
-                    ?: if (res.isSuccessful) "الخادم لم يؤكد حفظ الدرس (success=false)" else "فشل تسجيل الدرس على السيرفر (HTTP ${res.code()})"
+                    ?: if (res.isSuccessful) {
+                        AppLocaleManager.str(R.string.repo_lesson_unconfirmed, "الخادم لم يؤكد حفظ الدرس (success=false)")
+                    } else {
+                        AppLocaleManager.str(R.string.repo_lesson_register_err, "فشل تسجيل الدرس على السيرفر (HTTP %1\$d)", res.code())
+                    }
                 Result.failure(Exception(message))
             }
         } catch (e: Exception) {
@@ -4592,13 +4898,19 @@ class TanweerRepository(
             )
             db.outboxDao().insertOutbox(outboxItem)
             db.contentDao().updateMediaAndSyncStatus(id, serializeMediaList(uploadedMediaItems), "PENDING")
-            Result.success(PublicationResult(id, PublicationState.PENDING, "تم حفظ الدرس محلياً، وجارٍ جدولة الرفع عند توفر الاتصال ⏳"))
+            Result.success(
+                PublicationResult(
+                    id,
+                    PublicationState.PENDING,
+                    AppLocaleManager.str(R.string.repo_lesson_queued_local, "تم حفظ الدرس محلياً، وجارٍ جدولة الرفع عند توفر الاتصال ⏳")
+                )
+            )
         }
     }
 
     suspend fun retrySyncContent(contentId: String): Result<Unit> = withContext(Dispatchers.IO) {
         val content = db.contentDao().getContentById(contentId)
-            ?: return@withContext Result.failure(Exception("الدرس غير موجود"))
+            ?: return@withContext Result.failure(Exception(AppLocaleManager.str(R.string.repo_lesson_not_found, "الدرس غير موجود")))
 
         db.contentDao().updateSyncStatus(contentId, "SYNCING")
         val mediaItems = parseMediaJson(content.mediaUrlsJson)
@@ -4646,7 +4958,14 @@ class TanweerRepository(
         db.contentDao().updateMediaAndSyncStatus(contentId, serializeMediaList(updatedMediaItems), if (uploadFailed) "FAILED" else "SYNCING")
 
         if (uploadFailed) {
-            return@withContext Result.failure(Exception("تعذر رفع بعض صفحات الدرس. تأكد من اتصال الإنترنت وحاول مجدداً."))
+            return@withContext Result.failure(
+                Exception(
+                    AppLocaleManager.str(
+                        R.string.repo_lesson_retry_upload_err,
+                        "تعذر رفع بعض صفحات الدرس. تأكد من اتصال الإنترنت وحاول مجدداً."
+                    )
+                )
+            )
         }
 
         try {
@@ -4679,9 +4998,9 @@ class TanweerRepository(
                 val statusCode = res.code()
                 val responseBody = res.body()
                 val message = responseBody?.message ?: when {
-                    res.isSuccessful -> "الخادم لم يؤكد الحفظ (success=false)"
-                    statusCode in listOf(401, 403) -> "لا تملك صلاحية النشر (HTTP $statusCode)"
-                    else -> "رفض الخادم النشر (HTTP $statusCode)"
+                    res.isSuccessful -> AppLocaleManager.str(R.string.repo_publish_unconfirmed, "الخادم لم يؤكد الحفظ (success=false)")
+                    statusCode in listOf(401, 403) -> AppLocaleManager.str(R.string.repo_publish_forbidden, "لا تملك صلاحية النشر (HTTP %1\$d)", statusCode)
+                    else -> AppLocaleManager.str(R.string.repo_publish_rejected, "رفض الخادم النشر (HTTP %1\$d)", statusCode)
                 }
                 db.contentDao().updateSyncStatus(
                     contentId,
@@ -4709,17 +5028,25 @@ class TanweerRepository(
     ): Result<Unit> = withContext(Dispatchers.IO) {
         homeworkMutationMutex.withLock {
             val existing = db.homeworkDao().getHomeworkById(homeworkId)
-                ?: return@withLock Result.failure(IllegalArgumentException("الواجب غير موجود في البيانات المحلية"))
+                ?: return@withLock Result.failure(
+                    IllegalArgumentException(AppLocaleManager.str(R.string.repo_hw_local_missing, "الواجب غير موجود في البيانات المحلية"))
+                )
 
             val currentUserId = db.userDao().getUserSync()?.id.orEmpty()
             if (currentUserId.isBlank() || existing.createdBy.isBlank() || existing.createdBy != currentUserId) {
-                return@withLock Result.failure(SecurityException("لا تملك صلاحية تعديل هذا الواجب"))
+                return@withLock Result.failure(
+                    SecurityException(AppLocaleManager.str(R.string.repo_hw_edit_forbidden, "لا تملك صلاحية تعديل هذا الواجب"))
+                )
             }
             if (!existing.syncStatus.equals("SYNCED", ignoreCase = true)) {
-                return@withLock Result.failure(IllegalStateException("لا يمكن تعديل واجب لم يؤكد الخادم حفظه بعد"))
+                return@withLock Result.failure(
+                    IllegalStateException(AppLocaleManager.str(R.string.repo_hw_edit_unsynced, "لا يمكن تعديل واجب لم يؤكد الخادم حفظه بعد"))
+                )
             }
             if (title.isBlank() || dueDate.isBlank()) {
-                return@withLock Result.failure(IllegalArgumentException("عنوان الواجب وتاريخ التسليم مطلوبان"))
+                return@withLock Result.failure(
+                    IllegalArgumentException(AppLocaleManager.str(R.string.repo_hw_title_due_required, "عنوان الواجب وتاريخ التسليم مطلوبان"))
+                )
             }
 
             try {
@@ -4748,15 +5075,17 @@ class TanweerRepository(
                     Result.success(Unit)
                 } else {
                     val message = body?.error?.message ?: body?.message ?: when (response.code()) {
-                        401, 403 -> "لا تملك صلاحية تعديل هذا الواجب"
-                        else -> "رفض الخادم تحديث الواجب (HTTP ${response.code()})"
+                        401, 403 -> AppLocaleManager.str(R.string.repo_hw_edit_forbidden, "لا تملك صلاحية تعديل هذا الواجب")
+                        else -> AppLocaleManager.str(R.string.repo_hw_update_rejected, "رفض الخادم تحديث الواجب (HTTP %1\$d)", response.code())
                     }
                     Result.failure(Exception(message))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Result.failure(Exception(error.localizedMessage ?: "تعذر الاتصال بالخادم لتحديث الواجب"))
+                Result.failure(
+                    Exception(error.localizedMessage ?: AppLocaleManager.str(R.string.repo_hw_update_net_err, "تعذر الاتصال بالخادم لتحديث الواجب"))
+                )
             }
         }
     }
@@ -4764,14 +5093,20 @@ class TanweerRepository(
     suspend fun deleteHomework(homeworkId: String): Result<Unit> = withContext(Dispatchers.IO) {
         homeworkMutationMutex.withLock {
             val existing = db.homeworkDao().getHomeworkById(homeworkId)
-                ?: return@withLock Result.failure(IllegalArgumentException("الواجب غير موجود في البيانات المحلية"))
+                ?: return@withLock Result.failure(
+                    IllegalArgumentException(AppLocaleManager.str(R.string.repo_hw_local_missing, "الواجب غير موجود في البيانات المحلية"))
+                )
 
             val currentUserId = db.userDao().getUserSync()?.id.orEmpty()
             if (currentUserId.isBlank() || existing.createdBy.isBlank() || existing.createdBy != currentUserId) {
-                return@withLock Result.failure(SecurityException("لا تملك صلاحية حذف هذا الواجب"))
+                return@withLock Result.failure(
+                    SecurityException(AppLocaleManager.str(R.string.repo_hw_delete_forbidden, "لا تملك صلاحية حذف هذا الواجب"))
+                )
             }
             if (!existing.syncStatus.equals("SYNCED", ignoreCase = true)) {
-                return@withLock Result.failure(IllegalStateException("لا يمكن حذف واجب لم يؤكد الخادم حفظه بعد"))
+                return@withLock Result.failure(
+                    IllegalStateException(AppLocaleManager.str(R.string.repo_hw_delete_unsynced, "لا يمكن حذف واجب لم يؤكد الخادم حفظه بعد"))
+                )
             }
 
             try {
@@ -4786,15 +5121,17 @@ class TanweerRepository(
                     Result.success(Unit)
                 } else {
                     val message = body?.error?.message ?: body?.message ?: when (response.code()) {
-                        401, 403 -> "لا تملك صلاحية حذف هذا الواجب"
-                        else -> "رفض الخادم حذف الواجب (HTTP ${response.code()})"
+                        401, 403 -> AppLocaleManager.str(R.string.repo_hw_delete_forbidden, "لا تملك صلاحية حذف هذا الواجب")
+                        else -> AppLocaleManager.str(R.string.repo_hw_delete_rejected, "رفض الخادم حذف الواجب (HTTP %1\$d)", response.code())
                     }
                     Result.failure(Exception(message))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Result.failure(Exception(error.localizedMessage ?: "تعذر الاتصال بالخادم لحذف الواجب"))
+                Result.failure(
+                    Exception(error.localizedMessage ?: AppLocaleManager.str(R.string.repo_hw_delete_net_err, "تعذر الاتصال بالخادم لحذف الواجب"))
+                )
             }
         }
     }
@@ -4861,16 +5198,32 @@ class TanweerRepository(
                 if (serverId != null && serverId != id) {
                     val updatedEntity = entity.copy(id = serverId, syncStatus = "SYNCED")
                     db.homeworkDao().replaceHomeworkId(id, updatedEntity)
-                    Result.success(PublicationResult(serverId, PublicationState.SYNCED, "تم حفظ ونشر الواجب على الخادم بنجاح ✨"))
+                    Result.success(
+                        PublicationResult(
+                            serverId,
+                            PublicationState.SYNCED,
+                            AppLocaleManager.str(R.string.repo_hw_published_ok, "تم حفظ ونشر الواجب على الخادم بنجاح ✨")
+                        )
+                    )
                 } else {
                     db.homeworkDao().updateSyncStatus(id, "SYNCED")
-                    Result.success(PublicationResult(id, PublicationState.SYNCED, "تم حفظ ونشر الواجب على الخادم بنجاح ✨"))
+                    Result.success(
+                        PublicationResult(
+                            id,
+                            PublicationState.SYNCED,
+                            AppLocaleManager.str(R.string.repo_hw_published_ok, "تم حفظ ونشر الواجب على الخادم بنجاح ✨")
+                        )
+                    )
                 }
             } else {
                 db.homeworkDao().updateSyncStatus(id, "FAILED")
                 val body = res.body()
                 val message = body?.error?.message ?: body?.message
-                    ?: if (res.isSuccessful) "الخادم لم يؤكد حفظ الواجب (success=false)" else "فشل حفظ الواجب في السيرفر (HTTP ${res.code()})"
+                    ?: if (res.isSuccessful) {
+                        AppLocaleManager.str(R.string.repo_hw_unconfirmed, "الخادم لم يؤكد حفظ الواجب (success=false)")
+                    } else {
+                        AppLocaleManager.str(R.string.repo_hw_save_http_err, "فشل حفظ الواجب في السيرفر (HTTP %1\$d)", res.code())
+                    }
                 Result.failure(Exception(message))
             }
         } catch (e: Exception) {
@@ -4897,7 +5250,13 @@ class TanweerRepository(
             )
             db.outboxDao().insertOutbox(outboxItem)
             db.homeworkDao().updateSyncStatus(id, "PENDING")
-            Result.success(PublicationResult(id, PublicationState.PENDING, "تم حفظ الواجب محلياً بنجاح، وسيتم رفعه للخادم فور توفر الاتصال ⏳"))
+            Result.success(
+                PublicationResult(
+                    id,
+                    PublicationState.PENDING,
+                    AppLocaleManager.str(R.string.repo_hw_queued_local, "تم حفظ الواجب محلياً بنجاح، وسيتم رفعه للخادم فور توفر الاتصال ⏳")
+                )
+            )
         }
     }
 
@@ -4979,7 +5338,14 @@ class TanweerRepository(
                 syncStatus = "FAILED"
             )
             db.homeworkDao().insertHomework(updatedEntity)
-            return@withContext Result.failure(Exception("تعذر رفع بعض صور الواجب إلى الخادم. تم حفظ الواجب محلياً ويمكنك إعادة المحاولة لاحقاً."))
+            return@withContext Result.failure(
+                Exception(
+                    AppLocaleManager.str(
+                        R.string.repo_hw_images_upload_partial,
+                        "تعذر رفع بعض صور الواجب إلى الخادم. تم حفظ الواجب محلياً ويمكنك إعادة المحاولة لاحقاً."
+                    )
+                )
+            )
         }
 
         try {
@@ -5018,7 +5384,13 @@ class TanweerRepository(
                     id
                 }
                 pages.forEach { try { it.file.delete() } catch (_: Exception) {} }
-                Result.success(PublicationResult(finalId, PublicationState.SYNCED, "تم حفظ ونشر الواجب على الخادم بنجاح ✨"))
+                Result.success(
+                    PublicationResult(
+                        finalId,
+                        PublicationState.SYNCED,
+                        AppLocaleManager.str(R.string.repo_hw_published_ok, "تم حفظ ونشر الواجب على الخادم بنجاح ✨")
+                    )
+                )
             } else {
                 val updatedEntity = entity.copy(
                     mediaUrlsJson = serializeStringList(uploadedUrls),
@@ -5027,7 +5399,11 @@ class TanweerRepository(
                 db.homeworkDao().insertHomework(updatedEntity)
                 val body = res.body()
                 val message = body?.error?.message ?: body?.message
-                    ?: if (res.isSuccessful) "الخادم لم يؤكد حفظ الواجب (success=false)" else "فشل إرسال الواجب للسيرفر (HTTP ${res.code()})"
+                    ?: if (res.isSuccessful) {
+                        AppLocaleManager.str(R.string.repo_hw_unconfirmed, "الخادم لم يؤكد حفظ الواجب (success=false)")
+                    } else {
+                        AppLocaleManager.str(R.string.repo_hw_send_http_err, "فشل إرسال الواجب للسيرفر (HTTP %1\$d)", res.code())
+                    }
                 Result.failure(Exception(message))
             }
         } catch (e: Exception) {
@@ -5057,13 +5433,19 @@ class TanweerRepository(
                 payloadJson = payload
             )
             db.outboxDao().insertOutbox(outboxItem)
-            Result.success(PublicationResult(id, PublicationState.PENDING, "تم حفظ الواجب محلياً بنجاح، وسيتم رفعه للخادم فور توفر الاتصال ⏳"))
+            Result.success(
+                PublicationResult(
+                    id,
+                    PublicationState.PENDING,
+                    AppLocaleManager.str(R.string.repo_hw_queued_local, "تم حفظ الواجب محلياً بنجاح، وسيتم رفعه للخادم فور توفر الاتصال ⏳")
+                )
+            )
         }
     }
 
     suspend fun retrySyncHomework(homeworkId: String): Result<Unit> = withContext(Dispatchers.IO) {
         val hw = db.homeworkDao().getHomeworkById(homeworkId)
-            ?: return@withContext Result.failure(Exception("الواجب غير موجود"))
+            ?: return@withContext Result.failure(Exception(AppLocaleManager.str(R.string.repo_hw_not_found, "الواجب غير موجود")))
         db.homeworkDao().updateSyncStatus(homeworkId, "SYNCING")
 
         val currentUrls = parseStringListJson(hw.mediaUrlsJson)
@@ -5115,7 +5497,14 @@ class TanweerRepository(
         )
 
         if (uploadFailed) {
-            return@withContext Result.failure(Exception("تعذر رفع بعض صور الواجب. تأكد من اتصال الإنترنت وحاول مجدداً."))
+            return@withContext Result.failure(
+                Exception(
+                    AppLocaleManager.str(
+                        R.string.repo_hw_images_retry_err,
+                        "تعذر رفع بعض صور الواجب. تأكد من اتصال الإنترنت وحاول مجدداً."
+                    )
+                )
+            )
         }
 
         try {
@@ -5163,9 +5552,9 @@ class TanweerRepository(
                 val statusCode = res.code()
                 val responseBody = res.body()
                 val message = responseBody?.message ?: when {
-                    res.isSuccessful -> "الخادم لم يؤكد الحفظ (success=false)"
-                    statusCode in listOf(401, 403) -> "لا تملك صلاحية النشر (HTTP $statusCode)"
-                    else -> "رفض الخادم النشر (HTTP $statusCode)"
+                    res.isSuccessful -> AppLocaleManager.str(R.string.repo_publish_unconfirmed, "الخادم لم يؤكد الحفظ (success=false)")
+                    statusCode in listOf(401, 403) -> AppLocaleManager.str(R.string.repo_publish_forbidden, "لا تملك صلاحية النشر (HTTP %1\$d)", statusCode)
+                    else -> AppLocaleManager.str(R.string.repo_publish_rejected, "رفض الخادم النشر (HTTP %1\$d)", statusCode)
                 }
                 db.homeworkDao().updateSyncStatus(
                     homeworkId,
@@ -5205,7 +5594,10 @@ class TanweerRepository(
                 payloadJson = "{\"isCompleted\": $targetStatus}"
             )
             db.outboxDao().insertOutbox(outboxItem)
-            return@withContext HomeworkToggleResult.QueuedOffline(targetStatus, "تم حفظ حالة الواجب محلياً (بانتظار مزامنة الواجب مع السيرفر) ⏳")
+            return@withContext HomeworkToggleResult.QueuedOffline(
+                targetStatus,
+                AppLocaleManager.str(R.string.repo_hw_toggle_queued_sync, "تم حفظ حالة الواجب محلياً (بانتظار مزامنة الواجب مع السيرفر) ⏳")
+            )
         }
 
         try {
@@ -5223,7 +5615,7 @@ class TanweerRepository(
                 HomeworkToggleResult.Failed(
                     currentStatus,
                     responseBody?.message
-                        ?: "الخادم لم يؤكد تغيير حالة الواجب (success=false)"
+                        ?: AppLocaleManager.str(R.string.repo_hw_toggle_unconfirmed, "الخادم لم يؤكد تغيير حالة الواجب (success=false)")
                 )
             } else if (res.code() in listOf(400, 401, 403, 409, 422)) {
                 // Permanent client/authorization rejection: restore the previous local state.
@@ -5235,7 +5627,7 @@ class TanweerRepository(
                 HomeworkToggleResult.Failed(
                     currentStatus,
                     responseBody?.message
-                        ?: "رفض الخادم تغيير حالة الواجب (HTTP ${res.code()})"
+                        ?: AppLocaleManager.str(R.string.repo_hw_toggle_rejected, "رفض الخادم تغيير حالة الواجب (HTTP %1\$d)", res.code())
                 )
             } else if (res.code() == 404) {
                 // If 404 on server, preserve local user action and queue Outbox retry
@@ -5247,7 +5639,10 @@ class TanweerRepository(
                     payloadJson = "{\"isCompleted\": $targetStatus}"
                 )
                 db.outboxDao().insertOutbox(outboxItem)
-                HomeworkToggleResult.QueuedOffline(targetStatus, "تم حفظ الحالة محلياً، بانتظار تأكيد السيرفر 🟡")
+                HomeworkToggleResult.QueuedOffline(
+                    targetStatus,
+                    AppLocaleManager.str(R.string.repo_hw_toggle_local_queued, "تم حفظ الحالة محلياً، بانتظار تأكيد السيرفر 🟡")
+                )
             } else {
                 // Server temporary error -> queue for background retry
                 val outboxItem = OutboxEntity(
@@ -5848,7 +6243,7 @@ class TanweerRepository(
         return when (val refresh = IssueDataSyncCoordinator.refreshIssueDetailsLocked(db, api, issueId)) {
             is IssueDetailsRefreshResult.Success -> SyncResult.Success(refresh.commentsCount)
             is IssueDetailsRefreshResult.InvalidSnapshot -> SyncResult.Error(refresh.message)
-            IssueDetailsRefreshResult.Offline -> SyncResult.Offline("أوفلاين: تفاصيل الاستفسار")
+            IssueDetailsRefreshResult.Offline -> SyncResult.Offline(AppLocaleManager.str(R.string.repo_offline_issue_details, "أوفلاين: تفاصيل الاستفسار"))
         }
     }
 
@@ -5856,7 +6251,7 @@ class TanweerRepository(
         withContext(Dispatchers.IO) {
             issueDataMutex.withLock {
                 val user = db.userDao().getUserSync()
-                    ?: return@withLock Result.failure(Exception("غير مسجل"))
+                    ?: return@withLock Result.failure(Exception(AppLocaleManager.str(R.string.repo_not_signed_in, "غير مسجل")))
                 val commentId = "cmt_" + System.currentTimeMillis()
                 val entity = IssueCommentEntity(
                     id = commentId,
@@ -5890,12 +6285,12 @@ class TanweerRepository(
                         db.issueDao().updateCommentSyncStatus(commentId, "FAILED")
                         Result.failure(
                             Exception(responseBody?.message
-                                ?: "الخادم لم يؤكد حفظ التعليق (success=false)")
+                                ?: AppLocaleManager.str(R.string.repo_comment_unconfirmed, "الخادم لم يؤكد حفظ التعليق (success=false)"))
                         )
                     } else if (res.code() in listOf(400, 401, 403, 404, 409, 422)) {
                         db.issueDao().updateCommentSyncStatus(commentId, "FAILED")
                         Result.failure(Exception(responseBody?.message
-                            ?: "رفض الخادم حفظ التعليق (HTTP " + res.code() + ")"))
+                            ?: AppLocaleManager.str(R.string.repo_comment_rejected, "رفض الخادم حفظ التعليق (HTTP %1\$d)", res.code())))
                     } else {
                         val outboxItem = OutboxEntity(
                             id = "ob_com_" + commentId + "_" + java.util.UUID.randomUUID(),
@@ -5931,11 +6326,11 @@ class TanweerRepository(
     suspend fun queueDeleteIssue(issueId: String): Result<Unit> = withContext(Dispatchers.IO) {
         issueDataMutex.withLock {
             val user = db.userDao().getUserSync()
-                ?: return@withLock Result.failure(IllegalStateException("\u064a\u062c\u0628 \u062a\u0633\u062c\u064a\u0644 \u0627\u0644\u062f\u062e\u0648\u0644 \u0623\u0648\u0644\u0627\u064b"))
+                ?: return@withLock Result.failure(IllegalStateException(AppLocaleManager.str(R.string.repo_login_required, "يجب تسجيل الدخول أولاً")))
             val issue = db.issueDao().getIssueSync(issueId)
                 ?: return@withLock Result.success(Unit)
             if (issue.createdByUserId.isBlank() || issue.createdByUserId != user.id) {
-                return@withLock Result.failure(SecurityException("\u0644\u0627 \u064a\u0645\u0643\u0646\u0643 \u062d\u0630\u0641 \u0627\u0633\u062a\u0641\u0633\u0627\u0631 \u0644\u0627 \u062a\u0645\u0644\u0643\u0647"))
+                return@withLock Result.failure(SecurityException(AppLocaleManager.str(R.string.repo_issue_delete_forbidden, "لا يمكنك حذف استفسار لا تملكه")))
             }
 
             val operationId = "ob_issue_delete_$issueId"
@@ -5987,8 +6382,8 @@ class TanweerRepository(
                     db.issueDao().updateCommentSyncStatus(commentId, "FAILED")
                     Result.failure(
                         Exception(body?.error?.message ?: body?.message
-                            ?: if (res.isSuccessful) "الخادم لم يؤكد حفظ التعليق (success=false)"
-                            else "فشل إرسال التعليق (HTTP " + res.code() + ")")
+                            ?: if (res.isSuccessful) AppLocaleManager.str(R.string.repo_comment_unconfirmed, "الخادم لم يؤكد حفظ التعليق (success=false)")
+                            else AppLocaleManager.str(R.string.repo_comment_send_failed, "فشل إرسال التعليق (HTTP %1\$d)", res.code()))
                     )
                 }
             } catch (e: Exception) {
@@ -6028,10 +6423,10 @@ class TanweerRepository(
                             db.issueDao().revertCommentBestAnswer(issueId, prevBestCommentId)
                         }
                         val errMsg = body?.error?.message ?: body?.message ?: when {
-                            res.isSuccessful -> "الخادم لم يؤكد اعتماد أفضل إجابة (success=false)"
-                            res.code() == 403 -> "عذرًا، فقط صاحب السؤال أو المعلم يمكنه اعتماد أفضل إجابة"
+                            res.isSuccessful -> AppLocaleManager.str(R.string.repo_best_answer_unconfirmed, "الخادم لم يؤكد اعتماد أفضل إجابة (success=false)")
+                            res.code() == 403 -> AppLocaleManager.str(R.string.repo_best_answer_forbidden, "عذرًا، فقط صاحب السؤال أو المعلم يمكنه اعتماد أفضل إجابة")
                             else -> res.message()?.ifBlank { null }
-                                ?: ("فشل اعتماد أفضل إجابة في السيرفر (" + res.code() + ")")
+                                ?: AppLocaleManager.str(R.string.repo_best_answer_failed, "فشل اعتماد أفضل إجابة في السيرفر (%1\$d)", res.code())
                         }
                         Result.failure(Exception(errMsg))
                     }
@@ -6108,10 +6503,10 @@ class TanweerRepository(
             } else if (res.isSuccessful) {
                 db.issueDao().updateSyncStatus(id, "FAILED")
                 Result.failure(Exception(responseBody?.message
-                    ?: "الخادم لم يؤكد إنشاء الاستفسار (success=false)"))
+                    ?: AppLocaleManager.str(R.string.repo_issue_unconfirmed, "الخادم لم يؤكد إنشاء الاستفسار (success=false)")))
             } else if (res.code() in listOf(400, 401, 403, 404, 409, 422)) {
                 db.issueDao().updateSyncStatus(id, "FAILED")
-                Result.failure(Exception(res.message() ?: "فشل إنشاء الاستفسار في السيرفر"))
+                Result.failure(Exception(res.message() ?: AppLocaleManager.str(R.string.repo_issue_create_failed, "فشل إنشاء الاستفسار في السيرفر")))
             } else {
                 val outboxItem = OutboxEntity(
                     id = "ob_isc_${id}_${java.util.UUID.randomUUID()}",
@@ -6172,12 +6567,12 @@ class TanweerRepository(
     ): Result<Unit> = withContext(Dispatchers.IO) {
         examMutationMutex.withLock {
             val existing = db.examDao().getExamById(examId)
-                ?: return@withLock Result.failure(Exception("Exam not found"))
+                ?: return@withLock Result.failure(Exception(AppLocaleManager.str(R.string.repo_exam_not_found, "الاختبار غير موجود")))
             if (!existing.syncStatus.equals("SYNCED", ignoreCase = true)) {
-                return@withLock Result.failure(Exception("Only server-confirmed exams can be edited"))
+                return@withLock Result.failure(Exception(AppLocaleManager.str(R.string.repo_exam_edit_unsynced, "لا يمكن تعديل إلا الاختبارات المؤكدة من الخادم")))
             }
             if (subjectId.isBlank() || title.isBlank() || examDate.isBlank()) {
-                return@withLock Result.failure(Exception("Exam subject, title, and date are required"))
+                return@withLock Result.failure(Exception(AppLocaleManager.str(R.string.repo_exam_fields_required, "المادة والعنوان وتاريخ الاختبار مطلوبة")))
             }
 
             val currentUser = db.userDao().getUserSync()
@@ -6188,7 +6583,7 @@ class TanweerRepository(
             val updatedSubjectName = selectedSubject?.name
                 ?: if (keepExistingSubjectMetadata) existing.subjectName else subjectId
             val updatedSubjectIcon = selectedSubject?.icon
-                ?: if (keepExistingSubjectMetadata) existing.subjectIcon else "??"
+                ?: if (keepExistingSubjectMetadata) existing.subjectIcon else "📝"
             val updatedSubjectColor = selectedSubject?.colorHex
                 ?: if (keepExistingSubjectMetadata) existing.colorHex else "#FF3366"
 
@@ -6226,9 +6621,9 @@ class TanweerRepository(
                     val message = response.body()?.error?.message
                         ?: response.body()?.message
                         ?: when (response.code()) {
-                            401, 403 -> "You are not allowed to edit this exam"
-                            409 -> "Another monthly exam already exists for this subject"
-                            else -> "Unable to update exam (HTTP ${response.code()})"
+                            401, 403 -> AppLocaleManager.str(R.string.repo_exam_edit_forbidden, "لا تملك صلاحية تعديل هذا الاختبار")
+                            409 -> AppLocaleManager.str(R.string.repo_exam_monthly_conflict, "يوجد اختبار شهري آخر مسجل بالفعل لهذه المادة")
+                            else -> AppLocaleManager.str(R.string.repo_exam_update_http_err, "تعذر تحديث الاختبار (HTTP %1\$d)", response.code())
                         }
                     Result.failure(Exception(message))
                 }
@@ -6243,7 +6638,7 @@ class TanweerRepository(
         examMutationMutex.lock()
         try {
             val exam = db.examDao().getExamById(examId)
-                ?: return@withContext Result.failure(Exception("الاختبار غير موجود"))
+                ?: return@withContext Result.failure(Exception(AppLocaleManager.str(R.string.repo_exam_not_found, "الاختبار غير موجود")))
 
             val pendingCreate = db.outboxDao().getPendingMutation(examId, "EXAM_CREATE")
             val pendingDelete = db.outboxDao().getPendingMutation(examId, "EXAM_DELETE")
@@ -6279,12 +6674,12 @@ class TanweerRepository(
                     }
                     res.isSuccessful -> {
                         Result.failure(Exception(responseBody?.message
-                            ?: "الخادم لم يؤكد حذف الاختبار (success=false)"))
+                            ?: AppLocaleManager.str(R.string.repo_exam_del_unconfirmed, "الخادم لم يؤكد حذف الاختبار (success=false)")))
                     }
                     res.code() in 400..499 && res.code() !in listOf(408, 429) -> {
                         val message = when (res.code()) {
-                            401, 403 -> "لا تملك صلاحية حذف هذا الاختبار (HTTP ${res.code()})"
-                            else -> "رفض الخادم حذف الاختبار (HTTP ${res.code()})"
+                            401, 403 -> AppLocaleManager.str(R.string.repo_exam_del_forbidden, "لا تملك صلاحية حذف هذا الاختبار (HTTP %1\$d)", res.code())
+                            else -> AppLocaleManager.str(R.string.repo_exam_del_rejected, "رفض الخادم حذف الاختبار (HTTP %1\$d)", res.code())
                         }
                         Result.failure(Exception(message))
                     }
@@ -6420,7 +6815,7 @@ class TanweerRepository(
             originalValue = originalValue,
             proposedValue = proposedValue,
             reason = reason,
-            authorName = user?.fullName ?: "طالب"
+            authorName = user?.fullName ?: AppLocaleManager.str(R.string.repo_default_student_author, "طالب")
         )
         db.correctionDao().insertCorrection(entity)
 
@@ -6435,13 +6830,13 @@ class TanweerRepository(
                 db.correctionDao().updateStatus(id, "FAILED")
                 Result.failure(
                     Exception(responseBody?.message
-                        ?: if (res.isSuccessful) "الخادم لم يؤكد استلام اقتراح التصحيح (success=false)"
-                        else "تعذر إرسال اقتراح التصحيح (HTTP ${res.code()})")
+                        ?: if (res.isSuccessful) AppLocaleManager.str(R.string.repo_corr_unconfirmed, "الخادم لم يؤكد استلام اقتراح التصحيح (success=false)")
+                        else AppLocaleManager.str(R.string.repo_corr_send_http_err, "تعذر إرسال اقتراح التصحيح (HTTP %1\$d)", res.code()))
                 )
             }
         } catch (error: Exception) {
             db.correctionDao().updateStatus(id, "FAILED")
-            Result.failure(Exception(error.localizedMessage ?: "تعذر الاتصال بالخادم لإرسال التصحيح"))
+            Result.failure(Exception(error.localizedMessage ?: AppLocaleManager.str(R.string.repo_corr_send_net_err, "تعذر الاتصال بالخادم لإرسال التصحيح")))
         }
     }
 
@@ -6451,7 +6846,7 @@ class TanweerRepository(
             if (res.isSuccessful && res.body()?.success == true) {
                 Result.success(res.body()!!)
             } else {
-                Result.failure(Exception(res.message().ifBlank { "تعذر جلب بيانات التحديثات من الخادم" }))
+                Result.failure(Exception(res.message().ifBlank { AppLocaleManager.str(R.string.repo_version_fetch_err, "تعذر جلب بيانات التحديثات من الخادم") }))
             }
         } catch (e: Exception) {
             Result.failure(e)

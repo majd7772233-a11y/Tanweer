@@ -61,7 +61,9 @@ import com.magd.tanweer.ui.GroupSyncSource
 import com.magd.tanweer.ui.TanweerViewModel
 import com.magd.tanweer.ui.components.*
 import com.magd.tanweer.ui.theme.*
+import androidx.annotation.StringRes
 import com.magd.tanweer.util.AcademicAttachmentPolicy
+import com.magd.tanweer.util.AppLocaleManager
 import com.magd.tanweer.util.HomeworkTaskKind
 import com.magd.tanweer.util.HomeworkTaskTypePolicy
 import com.magd.tanweer.util.HomeworkStudyDatePolicy
@@ -75,13 +77,13 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
 
-enum class HomeworkFilter(val label: String, val icon: String) {
-    ALL("الكل", "📋"),
-    TODAY("اليوم", "⚡"),
-    TOMORROW("غداً", "🌅"),
-    THIS_WEEK("الأسبوع", "🗓️"),
-    OVERDUE("متأخر", "⚠️"),
-    COMPLETED("المكتملة", "✅")
+enum class HomeworkFilter(@StringRes val labelRes: Int, val icon: String) {
+    ALL(R.string.homework_filter_all, "📋"),
+    TODAY(R.string.homework_filter_today, "⚡"),
+    TOMORROW(R.string.homework_filter_tomorrow, "🌅"),
+    THIS_WEEK(R.string.homework_filter_week, "🗓️"),
+    OVERDUE(R.string.homework_filter_overdue, "⚠️"),
+    COMPLETED(R.string.homework_filter_completed, "✅")
 }
 
 data class HomeworkScanPage(
@@ -170,7 +172,7 @@ private fun LegacyHomeworkScreenArchive(
                         Toast.makeText(context, context.getString(R.string.notification_reminders_disabled), Toast.LENGTH_SHORT).show()
                     }
                     TanweerNotificationManager.ScheduleReminderResult.SUCCESS -> {
-                        Toast.makeText(context, "🔔 تم تفعيل تذكير دراسي دقيق على جهازك للواجب: ${hw.title}", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, context.getString(R.string.homework_reminder_set_toast, hw.title), Toast.LENGTH_SHORT).show()
                     }
                     TanweerNotificationManager.ScheduleReminderResult.PERMISSION_EXACT_ALARM_DENIED -> {
                         showExactAlarmDialog = true
@@ -179,10 +181,10 @@ private fun LegacyHomeworkScreenArchive(
                         showNotificationSettingsDialog = true
                     }
                     TanweerNotificationManager.ScheduleReminderResult.ALARM_SERVICE_UNAVAILABLE -> {
-                        Toast.makeText(context, "خدمة المنبهات والتذكيرات غير متوفرة على هذا الجهاز حالياً", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, context.getString(R.string.exam_alarm_unavailable_toast), Toast.LENGTH_SHORT).show()
                     }
                     TanweerNotificationManager.ScheduleReminderResult.GENERAL_ERROR -> {
-                        Toast.makeText(context, "تعذر جدولة التذكير. يرجى التحقق من إعدادات النظام والبطارية في جهازك.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, context.getString(R.string.exam_reminder_error_toast), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -267,7 +269,7 @@ private fun LegacyHomeworkScreenArchive(
                 ) {
                     Column {
                         Text(
-                            text = "📝 الواجبات والتكاليف",
+                            text = stringResource(R.string.homework_header_title),
                             style = AppTypography.SectionHeader.copy(color = CyanAccent)
                         )
                         Text(
@@ -286,7 +288,7 @@ private fun LegacyHomeworkScreenArchive(
                         }
                     }
                     GlassButton(
-                        text = "إضافة واجب",
+                        text = stringResource(R.string.homework_add_btn),
                         icon = Icons.Default.Add,
                         onClick = { isLocalAddModalOpen = true },
                         modifier = Modifier.height(38.dp)
@@ -381,7 +383,7 @@ private fun LegacyHomeworkScreenArchive(
                                     style = AppTypography.Chip
                                 )
                                 Text(
-                                    text = filter.label,
+                                    text = stringResource(filter.labelRes),
                                     style = AppTypography.Chip.copy(
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                         color = if (isSelected) TextOnAccent
@@ -449,7 +451,7 @@ private fun LegacyHomeworkScreenArchive(
                             }
                         )
                     } else {
-                        PendingSyncEmptyState(dataLabel = "الواجبات", syncState = scopedHomeworkSyncState)
+                        PendingSyncEmptyState(dataLabel = stringResource(R.string.homework_pending_data_label), syncState = scopedHomeworkSyncState)
                     }
                 }
             } else {
@@ -505,7 +507,7 @@ private fun LegacyHomeworkScreenArchive(
                                 if (matchingBook != null) {
                                     viewModel.openBookInPdfReader(matchingBook, targetPage = (pageNum - 1).coerceAtLeast(0))
                                 } else {
-                                    Toast.makeText(context, "جاري فتح مكتبة الكتب للمادة...", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.homework_opening_library_toast), Toast.LENGTH_SHORT).show()
                                     viewModel.setSubScreen(SubScreen.LIBRARY)
                                 }
                             }
@@ -535,24 +537,24 @@ private fun LegacyHomeworkScreenArchive(
                                     Toast.makeText(context, context.getString(R.string.notification_reminders_disabled), Toast.LENGTH_SHORT).show()
                                 }
                                 TanweerNotificationManager.ScheduleReminderResult.SUCCESS -> {
-                                    Toast.makeText(context, "🔔 تم تفعيل تذكير دراسي دقيق على جهازك للواجب: ${hw.title}", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.homework_reminder_set_toast, hw.title), Toast.LENGTH_SHORT).show()
                                 }
                                 TanweerNotificationManager.ScheduleReminderResult.PERMISSION_NOTIFICATIONS_DENIED -> {
                                     pendingReminderHw = hw
                                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
                                         notificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                                     } else {
-                                        Toast.makeText(context, "تعذر إرسال التنبيه. يرجى منح تنوير إذن الإشعارات من إعدادات الهاتف.", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(context, context.getString(R.string.homework_notif_permission_hint), Toast.LENGTH_LONG).show()
                                     }
                                 }
                                 TanweerNotificationManager.ScheduleReminderResult.PERMISSION_EXACT_ALARM_DENIED -> {
                                     showExactAlarmDialog = true
                                 }
                                 TanweerNotificationManager.ScheduleReminderResult.ALARM_SERVICE_UNAVAILABLE -> {
-                                    Toast.makeText(context, "خدمة التنبيهات غير متوفرة على هذا الجهاز حالياً.", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.exam_alarm_unavailable_toast), Toast.LENGTH_SHORT).show()
                                 }
                                 TanweerNotificationManager.ScheduleReminderResult.GENERAL_ERROR -> {
-                                    Toast.makeText(context, "تعذر جدولة التذكير. تأكد من إعدادات النظام والبطارية في جهازك.", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.exam_reminder_error_toast), Toast.LENGTH_SHORT).show()
                                 }
                             }
                         },
@@ -563,26 +565,26 @@ private fun LegacyHomeworkScreenArchive(
                                 subjectName = hw.subjectName
                             ) { isNowPlanned ->
                                 if (isNowPlanned) {
-                                    Toast.makeText(context, "📌 تمت إضافة الواجب إلى خطة إنجاز اليوم", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.homework_plan_added_toast), Toast.LENGTH_SHORT).show()
                                 } else {
-                                    Toast.makeText(context, "تمت إزالة الواجب من خطة إنجاز اليوم", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.homework_plan_removed_toast), Toast.LENGTH_SHORT).show()
                                 }
                             }
                         },
                         onAskQuestion = {
                             viewModel.addIssue(
-                                title = "استفسار حول واجب ${hw.subjectName}: ${hw.title}",
-                                description = "ما هو المطلوب في هذا الواجب؟ صفحة: ${hw.pageNumbers ?: "-"}، أسئلة: ${hw.questionNumbers ?: "-"}",
+                                title = context.getString(R.string.homework_ask_issue_title, hw.subjectName, hw.title),
+                                description = context.getString(R.string.homework_ask_issue_desc, hw.pageNumbers ?: "-", hw.questionNumbers ?: "-"),
                                 subjectId = hw.subjectId,
                                 homeworkId = hw.id
                             ) { res ->
                                 if (res.isSuccess) {
                                     val outcome = res.getOrNull()
-                                    val msg = outcome?.message ?: "تم فتح استفسار مرتبط بالواجب بنجاح ❓"
+                                    val msg = outcome?.message ?: context.getString(R.string.homework_ask_issue_success)
                                     Toast.makeText(context, msg, if (outcome?.isSynced == true) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
                                     viewModel.setTab(NavigationTab.ISSUES)
                                 } else {
-                                    Toast.makeText(context, res.exceptionOrNull()?.message ?: "تعذر فتح الاستفسار", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, res.exceptionOrNull()?.message ?: context.getString(R.string.homework_ask_issue_failed), Toast.LENGTH_LONG).show()
                                 }
                             }
                         }
@@ -621,15 +623,15 @@ private fun LegacyHomeworkScreenArchive(
                                 }
                                 val outcome = result.getOrNull()
                                 if (outcome?.isSynced == true) {
-                                    Toast.makeText(context, "تم حفظ ونشر الواجب على الخادم بنجاح ✨", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.homework_publish_synced_toast), Toast.LENGTH_SHORT).show()
                                 } else {
-                                    Toast.makeText(context, outcome?.message ?: "تم حفظ الواجب محلياً بنجاح، وسيتم رفعه للخادم فور توفر الاتصال ⏳", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, outcome?.message ?: context.getString(R.string.homework_publish_queued_toast), Toast.LENGTH_LONG).show()
                                 }
                                 isLocalAddModalOpen = false
                                 viewModel.closeAddHomeworkDialog()
                             } else {
-                                val err = result.exceptionOrNull()?.message ?: "حدث خطأ أثناء حفظ الواجب"
-                                Toast.makeText(context, "تعذر النشر: $err", Toast.LENGTH_LONG).show()
+                                val err = result.exceptionOrNull()?.message ?: context.getString(R.string.homework_save_error_generic)
+                                Toast.makeText(context, context.getString(R.string.homework_publish_failed_toast, err), Toast.LENGTH_LONG).show()
                             }
                         }
                     )
@@ -725,16 +727,16 @@ private fun LegacyHomeworkScreenArchive(
         if (showExactAlarmDialog) {
             AlertDialog(
                 onDismissRequest = { showExactAlarmDialog = false },
-                title = { Text("تفعيل التنبيهات الدقيقة ⏰", color = CyanAccent, fontWeight = FontWeight.Bold) },
+                title = { Text(stringResource(R.string.exam_exact_alarm_title), color = CyanAccent, fontWeight = FontWeight.Bold) },
                 text = {
                     Text(
-                        "يتطلب إرسال تذكير الواجب في موعده الدقيق السماح للتطبيق بجدولة التنبيهات والمنبهات (Alarms & Reminders) من إعدادات الهاتف.",
+                        stringResource(R.string.homework_exact_alarm_body),
                         style = AppTypography.BodyLarge.copy(color = TextPrimary)
                     )
                 },
                 confirmButton = {
                     GlassButton(
-                        text = "فتح إعدادات النظام ⚙️",
+                        text = stringResource(R.string.exam_open_system_settings_btn),
                         color = CyanAccent,
                         onClick = {
                             showExactAlarmDialog = false
@@ -753,13 +755,13 @@ private fun LegacyHomeworkScreenArchive(
                                     context.startActivity(intent)
                                 }
                             } catch (_: Exception) {
-                                Toast.makeText(context, "يرجى الانتقال لإعدادات التطبيق وتفعيل المنبهات الدقيقة", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.exam_exact_alarm_fallback_toast), Toast.LENGTH_SHORT).show()
                             }
                         }
                     )
                 },
                 dismissButton = {
-                    GlassOutlinedButton(text = "إلغاء", onClick = { showExactAlarmDialog = false })
+                    GlassOutlinedButton(text = stringResource(R.string.common_cancel), onClick = { showExactAlarmDialog = false })
                 },
                 containerColor = MidnightSurface,
                 shape = RoundedCornerShape(18.dp)
@@ -769,16 +771,16 @@ private fun LegacyHomeworkScreenArchive(
         if (showNotificationSettingsDialog) {
             AlertDialog(
                 onDismissRequest = { showNotificationSettingsDialog = false },
-                title = { Text("إذن التنبيهات والإشعارات 🔔", color = WarmAmber, fontWeight = FontWeight.Bold) },
+                title = { Text(stringResource(R.string.exam_notif_perm_title), color = WarmAmber, fontWeight = FontWeight.Bold) },
                 text = {
                     Text(
-                        "لتذكيرك بموعد تسليم الواجب والمذاكرة، يحتاج تنوير إلى تفعيل إذن الإشعارات من إعدادات جهازك.",
+                        stringResource(R.string.homework_notif_perm_body),
                         style = AppTypography.BodyLarge.copy(color = TextPrimary)
                     )
                 },
                 confirmButton = {
                     GlassButton(
-                        text = "إعدادات الإشعارات ⚙️",
+                        text = stringResource(R.string.exam_notif_settings_btn),
                         color = WarmAmber,
                         onClick = {
                             showNotificationSettingsDialog = false
@@ -797,14 +799,14 @@ private fun LegacyHomeworkScreenArchive(
                                     )
                                     context.startActivity(intent)
                                 } catch (_: Exception) {
-                                    Toast.makeText(context, "يرجى تفعيل الإشعارات من إعدادات الهاتف", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.exam_notif_settings_fallback_toast), Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }
                     )
                 },
                 dismissButton = {
-                    GlassOutlinedButton(text = "إلغاء", onClick = { showNotificationSettingsDialog = false })
+                    GlassOutlinedButton(text = stringResource(R.string.common_cancel), onClick = { showNotificationSettingsDialog = false })
                 },
                 containerColor = MidnightSurface,
                 shape = RoundedCornerShape(18.dp)
@@ -1000,7 +1002,7 @@ fun HomeworkCard(
                             modifier = Modifier.padding(top = 2.dp)
                         ) {
                             Text(
-                                text = if (countdownText.isNotBlank()) countdownText else "التسليم: ${homework.dueDate}",
+                                text = if (countdownText.isNotBlank()) countdownText else stringResource(R.string.homework_due_prefix, homework.dueDate),
                                 style = AppTypography.Body.copy(
                                     color = when {
                                         homework.isCompleted -> EmeraldGreen
@@ -1096,14 +1098,14 @@ fun HomeworkCard(
                                     .padding(horizontal = 8.dp, vertical = 3.dp)
                             ) {
                                 Text(
-                                    text = "📖 صفحة: ${homework.pageNumbers} ↗",
+                                    text = stringResource(R.string.homework_page_chip, homework.pageNumbers.orEmpty()),
                                     style = AppTypography.BodyBold.copy(color = CyanAccent)
                                 )
                             }
                         }
                         if (!homework.questionNumbers.isNullOrBlank()) {
                             Text(
-                                text = "✏️ الأسئلة: ${homework.questionNumbers}",
+                                text = stringResource(R.string.homework_questions_chip, homework.questionNumbers.orEmpty()),
                                 style = AppTypography.Body.copy(color = WarmAmber, fontWeight = FontWeight.Medium)
                             )
                         }
@@ -1137,12 +1139,15 @@ fun HomeworkCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (homework.syncStatus == "FAILED") "⚠️ لم يُرفع للسيرفر (محلي)" else "🔄 جاري المزامنة مع السيرفر...",
+                        text = stringResource(
+                            if (homework.syncStatus == "FAILED") R.string.homework_sync_failed_local
+                            else R.string.homework_sync_in_progress
+                        ),
                         style = AppTypography.CaptionNormal.copy(color = if (homework.syncStatus == "FAILED") Color(0xFFFF8A80) else CyanAccent)
                     )
                     if (homework.syncStatus == "FAILED" && onRetrySync != null) {
                         Text(
-                            text = "إعادة المحاولة 🔁",
+                            text = stringResource(R.string.homework_sync_retry),
                             style = AppTypography.Caption.copy(color = CyanAccent, fontWeight = FontWeight.Bold),
                             modifier = Modifier.clickable { onRetrySync() }
                         )
@@ -1170,7 +1175,7 @@ fun HomeworkCard(
                         ) {
                             Icon(
                                 Icons.Default.PushPin,
-                                contentDescription = if (isPlanned) "إزالة من الخطة" else "إضافة للخطة",
+                                contentDescription = stringResource(if (isPlanned) R.string.homework_plan_remove_cd else R.string.homework_plan_add_cd),
                                 tint = if (isPlanned) WarmAmber else TextSecondary,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -1181,7 +1186,7 @@ fun HomeworkCard(
                             onClick = onSetReminder,
                             modifier = Modifier.size(32.dp)
                         ) {
-                            Icon(Icons.Default.NotificationsNone, contentDescription = "تذكير", tint = CyanAccent, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.NotificationsNone, contentDescription = stringResource(R.string.homework_reminder_cd), tint = CyanAccent, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -1194,9 +1199,9 @@ fun HomeworkCard(
                     border = androidx.compose.foundation.BorderStroke(1.dp, CyanAccent.copy(alpha = 0.5f)),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                 ) {
-                    Icon(Icons.Default.QuestionMark, contentDescription = "اسأل عن الواجب", modifier = Modifier.size(14.dp))
+                    Icon(Icons.Default.QuestionMark, contentDescription = stringResource(R.string.homework_ask_btn), modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("اسأل عن الواجب", style = AppTypography.Caption.copy(fontWeight = FontWeight.Bold))
+                    Text(stringResource(R.string.homework_ask_btn), style = AppTypography.Caption.copy(fontWeight = FontWeight.Bold))
                 }
             }
         }
@@ -1209,12 +1214,12 @@ fun getRemainingTimeText(dueDateStr: String): String {
         val dueDate = sdf.parse(dueDateStr) ?: return ""
         val now = Date()
         val diffMs = dueDate.time + (24 * 60 * 60 * 1000L - 1) - now.time
-        if (diffMs < 0) return "متأخر ⚠️"
+        if (diffMs < 0) return AppLocaleManager.str(R.string.homework_remaining_overdue, "متأخر ⚠️")
         val hours = (diffMs / (1000 * 60 * 60)).toInt()
         return when {
-            hours < 24 -> "متبقي $hours ساعة ⏳"
-            hours < 48 -> "متبقي يوم واحد 🌅"
-            else -> "متبقي ${hours / 24} أيام 🗓️"
+            hours < 24 -> AppLocaleManager.str(R.string.homework_remaining_hours, "متبقي $hours ساعة ⏳", hours)
+            hours < 48 -> AppLocaleManager.str(R.string.homework_remaining_one_day, "متبقي يوم واحد 🌅")
+            else -> AppLocaleManager.str(R.string.homework_remaining_days, "متبقي ${hours / 24} أيام 🗓️", hours / 24)
         }
     } catch (_: Exception) {
         return ""
@@ -1354,12 +1359,12 @@ fun AddHomeworkDialog(
                     }
                     showDatePicker = false
                 }) {
-                    Text("تأكيد", color = CyanAccent, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.homework_study_date_confirm), color = CyanAccent, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDatePicker = false }) {
-                    Text("إلغاء", color = TextSecondary)
+                    Text(stringResource(R.string.common_cancel), color = TextSecondary)
                 }
             },
             colors = DatePickerDefaults.colors(
@@ -1527,7 +1532,7 @@ fun AddHomeworkDialog(
         } else {
             Toast.makeText(
                 context,
-                "يلزم السماح لتنوير باستخدام الكاميرا حتى تتمكن من تصوير مرفقات الواجب.",
+                context.getString(R.string.homework_camera_perm_toast),
                 Toast.LENGTH_LONG
             ).show()
         }
@@ -1565,16 +1570,22 @@ fun AddHomeworkDialog(
                                     .clip(CircleShape)
                                     .background(GlassSurface)
                             ) {
-                                Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = TextPrimary)
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.homework_close_cd), tint = TextPrimary)
                             }
                             Text(
-                                text = if (isOfficial) "إضافة واجب رسمي معتمد 📝" else "إضافة وتوثيق واجب مدرسي 📝",
+                                text = stringResource(if (isOfficial) R.string.homework_dialog_title_official else R.string.homework_dialog_title_student),
                                 style = AppTypography.CardTitle.copy(color = CyanAccent)
                             )
                         }
 
                         GlassPill(
-                            text = if (isOfficial) "رسمي من الأستاذ 🎓" else if (taskType == "HOMEWORK") "واجب منزلي" else "مشروع / بحث",
+                            text = stringResource(
+                                when {
+                                    isOfficial -> R.string.homework_dialog_pill_official
+                                    taskType == "HOMEWORK" -> R.string.homework_dialog_pill_homework
+                                    else -> R.string.homework_dialog_pill_project
+                                }
+                            ),
                             color = CyanAccent,
                             bgColor = CyanGlow
                         )
@@ -1593,12 +1604,18 @@ fun AddHomeworkDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         GlassOutlinedButton(
-                            text = "إلغاء",
+                            text = stringResource(R.string.common_cancel),
                             onClick = { if (!isSubmitting) { discardDraftPages(); onDismiss() } },
                             modifier = Modifier.weight(1f)
                         )
                         GlassButton(
-                            text = if (isSubmitting) "جارٍ النشر..." else if (isOfficial) "نشر الواجب الرسمي ⭐" else "حفظ ونشر الواجب ✨",
+                            text = stringResource(
+                                when {
+                                    isSubmitting -> R.string.homework_publishing_btn
+                                    isOfficial -> R.string.homework_publish_official_btn
+                                    else -> R.string.homework_publish_student_btn
+                                }
+                            ),
                             enabled = title.isNotBlank() && !isSubmitting,
                             onClick = {
                                 if (title.isNotBlank() && !isSubmitting) {
@@ -1650,7 +1667,7 @@ fun AddHomeworkDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            "واجب مدرسي 📝",
+                            stringResource(R.string.homework_type_homework_chip),
                             style = AppTypography.Button,
                             fontWeight = if (taskType == "HOMEWORK") FontWeight.Bold else FontWeight.Normal,
                             color = if (taskType == "HOMEWORK") TextOnAccent else TextPrimary
@@ -1667,7 +1684,7 @@ fun AddHomeworkDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            "مشروع / بحث 🎯",
+                            stringResource(R.string.homework_type_project_chip),
                             style = AppTypography.Button,
                             fontWeight = if (taskType == "TASK") FontWeight.Bold else FontWeight.Normal,
                             color = if (taskType == "TASK") TextOnAccent else TextPrimary
@@ -1675,7 +1692,7 @@ fun AddHomeworkDialog(
                     }
                 }
 
-                Text("اختر المادة الدراسية:", style = AppTypography.FieldLabel, color = TextSecondary)
+                Text(stringResource(R.string.homework_choose_subject), style = AppTypography.FieldLabel, color = TextSecondary)
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1704,23 +1721,23 @@ fun AddHomeworkDialog(
                 GlassTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = "عنوان الواجب أو التكليف *",
-                    placeholder = "مثال: حل تمارين المتتاليات الحسابية"
+                    label = stringResource(R.string.homework_title_required_label),
+                    placeholder = stringResource(R.string.homework_title_placeholder)
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassTextField(
                         value = pageNumbers,
                         onValueChange = { pageNumbers = it },
-                        label = "رقم الصفحة",
-                        placeholder = "42 - 43",
+                        label = stringResource(R.string.homework_page_label),
+                        placeholder = stringResource(R.string.homework_page_placeholder),
                         modifier = Modifier.weight(1f)
                     )
                     GlassTextField(
                         value = questionNumbers,
                         onValueChange = { questionNumbers = it },
-                        label = "أرقام الأسئلة",
-                        placeholder = "1 إلى 8",
+                        label = stringResource(R.string.homework_questions_label),
+                        placeholder = stringResource(R.string.homework_questions_placeholder),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1728,8 +1745,8 @@ fun AddHomeworkDialog(
                 GlassTextField(
                     value = details,
                     onValueChange = { details = it },
-                    label = "تفاصيل إضافية (اختياري)",
-                    placeholder = "ملاحظات المعلم أو شروط ومواصفات الحل..."
+                    label = stringResource(R.string.homework_details_optional_label),
+                    placeholder = stringResource(R.string.homework_details_optional_placeholder)
                 )
 
                 GlassCard(
@@ -1783,7 +1800,7 @@ fun AddHomeworkDialog(
                 }
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "موعد التسليم (تاريخ تقويمي معتمد) *",
+                        text = stringResource(R.string.homework_due_date_required_label),
                         style = AppTypography.FieldLabel,
                         color = TextSecondary
                     )
@@ -1816,7 +1833,7 @@ fun AddHomeworkDialog(
                             )
                         }
                         GlassPill(
-                            text = "تحديد التاريخ 📅",
+                            text = stringResource(R.string.exam_sheet_pick_date_pill),
                             color = CyanAccent,
                             bgColor = CyanGlow
                         )
@@ -1833,7 +1850,7 @@ fun AddHomeworkDialog(
                         .padding(10.dp)
                 ) {
                     Text(
-                        text = "📷 إدراج صور الواجب / الحل (اختياري)",
+                        text = stringResource(R.string.homework_attachments_heading),
                         style = AppTypography.BodyBold.copy(color = CyanAccent)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -1857,7 +1874,7 @@ fun AddHomeworkDialog(
                         ) {
                             Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("الاستوديو", style = AppTypography.CaptionNormal)
+                            Text(stringResource(R.string.homework_gallery_btn), style = AppTypography.CaptionNormal)
                         }
 
                         OutlinedButton(
@@ -1880,7 +1897,7 @@ fun AddHomeworkDialog(
                         ) {
                             Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("الكاميرا", style = AppTypography.CaptionNormal)
+                            Text(stringResource(R.string.homework_camera_btn), style = AppTypography.CaptionNormal)
                         }
                     }
 
@@ -1901,7 +1918,7 @@ fun AddHomeworkDialog(
                                     if (page.displayBitmap != null) {
                                         Image(
                                             bitmap = page.displayBitmap.asImageBitmap(),
-                                            contentDescription = "صفحة ${index + 1}",
+                                            contentDescription = stringResource(R.string.homework_page_thumb_cd, index + 1),
                                             modifier = Modifier.fillMaxSize(),
                                             contentScale = ContentScale.Crop
                                         )
@@ -1930,7 +1947,7 @@ fun AddHomeworkDialog(
                                             .clip(CircleShape)
                                             .background(Color.Black.copy(alpha = 0.7f))
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "حذف", tint = Color.White, modifier = Modifier.size(12.dp))
+                                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.library_storage_delete_cd), tint = Color.White, modifier = Modifier.size(12.dp))
                                     }
                                 }
                             }

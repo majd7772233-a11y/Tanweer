@@ -15,6 +15,7 @@ import com.magd.tanweer.MainActivity
 import com.magd.tanweer.R
 import com.magd.tanweer.data.local.TanweerDatabase
 import com.magd.tanweer.data.notifications.NotificationNavigationPolicy
+import com.magd.tanweer.util.AppLocaleManager
 import com.magd.tanweer.util.HomeworkTaskKind
 import com.magd.tanweer.util.HomeworkTaskTypePolicy
 import com.magd.tanweer.util.NotificationDeliveryPolicy
@@ -29,6 +30,9 @@ import java.util.concurrent.atomic.AtomicLong
 object TanweerNotificationManager {
 
     const val CHANNEL_ID = "tanweer_academic_channel"
+    const val CHANNEL_HOMEWORK_UPDATES = "homework_updates"
+    const val CHANNEL_HOMEWORK_REMINDERS = "homework_reminders"
+    const val CHANNEL_HOMEWORK_REVIEWS = "homework_reviews"
     internal const val NOTIFICATION_HOMEWORK_ID = 2001
     internal const val NOTIFICATION_EXAM_ID = 2002
     internal const val NOTIFICATION_SCHEDULE_ID = 2003
@@ -77,16 +81,43 @@ object TanweerNotificationManager {
 
     fun initChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = "التنبيهات الأكاديمية والمدرسية"
-            val descriptionText = "إشعارات تذكيرية بالواجبات المدرسية، مواعيد الاختبارات، والجدول الدراسي"
-            val importance = NotificationManager.IMPORTANCE_HIGH
-            val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
-                description = descriptionText
-                enableVibration(true)
-            }
             val notificationManager: NotificationManager =
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
+            val channels = listOf(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    AppLocaleManager.str(R.string.notif_channel_academic_name, "التنبيهات الأكاديمية والمدرسية"),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = AppLocaleManager.str(R.string.notif_channel_academic_desc, "إشعارات تذكيرية بالواجبات المدرسية، مواعيد الاختبارات، والجدول الدراسي")
+                    enableVibration(true)
+                },
+                NotificationChannel(
+                    CHANNEL_HOMEWORK_UPDATES,
+                    AppLocaleManager.str(R.string.notif_channel_hw_updates_name, "تحديثات الواجبات"),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = AppLocaleManager.str(R.string.notif_channel_hw_updates_desc, "تنبيهات نشر الواجبات وتحديث إصداراتها وإغلاقها")
+                    enableVibration(true)
+                },
+                NotificationChannel(
+                    CHANNEL_HOMEWORK_REMINDERS,
+                    AppLocaleManager.str(R.string.notif_channel_hw_reminders_name, "تذكيرات مواعيد الواجبات"),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = AppLocaleManager.str(R.string.notif_channel_hw_reminders_desc, "تذكيرات المواعيد النهائية وتسليم الواجبات")
+                    enableVibration(true)
+                },
+                NotificationChannel(
+                    CHANNEL_HOMEWORK_REVIEWS,
+                    AppLocaleManager.str(R.string.notif_channel_hw_reviews_name, "نتائج وملاحظات الواجبات"),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = AppLocaleManager.str(R.string.notif_channel_hw_reviews_desc, "إشعارات اعتماد الدرجات أو إعادة الواجب أو صفحات الدفتر للتصحيح")
+                    enableVibration(true)
+                }
+            )
+            notificationManager.createNotificationChannels(channels)
         }
     }
 
@@ -533,9 +564,19 @@ object TanweerNotificationManager {
                             val nextExam = upcoming.minByOrNull { it.examDate }!!
                             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
                                 .setSmallIcon(R.mipmap.ic_launcher)
-                                .setContentTitle("🔴 تذكير بالاختبارات القادمة")
-                                .setContentText("اختبار ${nextExam.subjectName} بتاريخ ${nextExam.examDate}")
-                                .setStyle(NotificationCompat.BigTextStyle().bigText("اختبار ${nextExam.subjectName}: ${nextExam.title}، المقرر: ${nextExam.requiredChapters ?: "كامل المنهج"}."))
+                                .setContentTitle(AppLocaleManager.str(R.string.notif_upcoming_exams_title, "🔴 تذكير بالاختبارات القادمة"))
+                                .setContentText(AppLocaleManager.str(R.string.notif_upcoming_exams_text, "اختبار %1\$s بتاريخ %2\$s", nextExam.subjectName, nextExam.examDate))
+                                .setStyle(
+                                    NotificationCompat.BigTextStyle().bigText(
+                                        AppLocaleManager.str(
+                                            R.string.notif_upcoming_exams_big,
+                                            "اختبار %1\$s: %2\$s، المقرر: %3\$s.",
+                                            nextExam.subjectName,
+                                            nextExam.title,
+                                            nextExam.requiredChapters ?: AppLocaleManager.str(R.string.notif_full_curriculum_fallback, "كامل المنهج")
+                                        )
+                                    )
+                                )
                                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                                 .setContentIntent(pendingExamIntent)
                                 .setAutoCancel(true)
@@ -567,8 +608,8 @@ object TanweerNotificationManager {
                         if (slots.isNotEmpty()) {
                             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
                                 .setSmallIcon(R.mipmap.ic_launcher)
-                                .setContentTitle("🏫 جدول حصص اليوم")
-                                .setContentText("لديك ${slots.size} حصص دراسية مجدولة لليوم.")
+                                .setContentTitle(AppLocaleManager.str(R.string.notif_today_schedule_title, "🏫 جدول حصص اليوم"))
+                                .setContentText(AppLocaleManager.str(R.string.notif_today_schedule_text, "لديك %1\$d حصص دراسية مجدولة لليوم.", slots.size))
                                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                                 .setContentIntent(pendingScheduleIntent)
                                 .setAutoCancel(true)
@@ -1004,11 +1045,16 @@ object TanweerNotificationManager {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("🔴 اقترب موعد اختبار: $subjectName")
-            .setContentText("تذكير: $title")
+            .setContentTitle(AppLocaleManager.str(R.string.notif_exam_soon_title, "🔴 اقترب موعد اختبار: %1\$s", subjectName))
+            .setContentText(AppLocaleManager.str(R.string.notif_exam_soon_text, "تذكير: %1\$s", title))
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "تذكير بموعد اختبار مادة $subjectName:\n$title\nراجع المقررات والفصول المطلوبة من جدول الاختبارات في تطبيق تنوير."
+                    AppLocaleManager.str(
+                        R.string.notif_exam_soon_big,
+                        "تذكير بموعد اختبار مادة %1\$s:\n%2\$s\nراجع المقررات والفصول المطلوبة من جدول الاختبارات في تطبيق تنوير.",
+                        subjectName,
+                        title
+                    )
                 )
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)

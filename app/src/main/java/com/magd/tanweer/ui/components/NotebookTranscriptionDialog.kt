@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.ContentItem
 import com.magd.tanweer.ui.theme.*
 import kotlinx.coroutines.Dispatchers
@@ -133,7 +135,7 @@ fun NotebookTranscriptionDialog(
         result.fold(
             onSuccess = { refreshLocalTrigger++ },
             onFailure = { error ->
-                currentPageLoadError = error.message ?: "تعذر تنزيل صورة الدرس"
+                currentPageLoadError = error.message ?: context.getString(R.string.notebook_download_page_failed)
             }
         )
         isLoadingCurrentPage = false
@@ -165,9 +167,9 @@ fun NotebookTranscriptionDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("✍️ وضع نقل الدرس للدفتر", fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Black, color = CyanAccent)
+                            Text(stringResource(R.string.notebook_mode_title), fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Black, color = CyanAccent)
                             GlassPill(
-                                text = if (isLocallySaved) "محلي على جهازك ✓" else "متاح سحابياً ☁️",
+                                text = if (isLocallySaved) stringResource(R.string.notebook_saved_local_pill) else stringResource(R.string.notebook_cloud_pill),
                                 color = if (isLocallySaved) EmeraldGreen else WarmAmber,
                                 bgColor = if (isLocallySaved) EmeraldGreen.copy(alpha = 0.2f) else WarmAmber.copy(alpha = 0.2f)
                             )
@@ -188,7 +190,7 @@ fun NotebookTranscriptionDialog(
                             .clip(CircleShape)
                             .background(GlassSurface)
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = TextPrimary)
+                        Icon(Icons.Default.Close, contentDescription = stringResource(R.string.notebook_close_cd), tint = TextPrimary)
                     }
                 }
 
@@ -223,7 +225,7 @@ fun NotebookTranscriptionDialog(
                         if (isLocallySaved) {
                             AsyncImage(
                                 model = localBoardFile,
-                                contentDescription = "لوحة السبورة صفحة ${currentPageIndex + 1}",
+                                contentDescription = stringResource(R.string.notebook_board_image_cd, currentPageIndex + 1),
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer(
@@ -242,16 +244,16 @@ fun NotebookTranscriptionDialog(
                             ) {
                                 if (isLoadingCurrentPage || isDownloadingAll) {
                                     CircularProgressIndicator(color = CyanAccent, strokeWidth = 2.dp)
-                                    Text("يجري تنزيل صفحة الدرس بأمان...", fontSize = tanweerTextSize(12f), color = TextSecondary)
+                                    Text(stringResource(R.string.notebook_downloading_page), fontSize = tanweerTextSize(12f), color = TextSecondary)
                                 } else {
                                     Text(
-                                        currentPageLoadError ?: "الصورة غير محفوظة على هذا الجهاز بعد",
+                                        currentPageLoadError ?: stringResource(R.string.notebook_not_saved_yet),
                                         fontSize = tanweerTextSize(12f),
                                         color = TextSecondary,
                                         textAlign = TextAlign.Center
                                     )
                                     TextButton(onClick = { refreshLocalTrigger++ }) {
-                                        Text("إعادة محاولة التنزيل", color = CyanAccent)
+                                        Text(stringResource(R.string.notebook_retry_download), color = CyanAccent)
                                     }
                                 }
                             }
@@ -261,8 +263,8 @@ fun NotebookTranscriptionDialog(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            Text("📝 لا تتوفر لوحات مصورة لهذا الدرس", fontSize = tanweerTextSize(14f), color = TextSecondary)
-                            Text("يمكنك نسخ ملخص الدرس المكتوب بالأسفل مباشرة إلى دفترك.", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                            Text(stringResource(R.string.notebook_no_boards), fontSize = tanweerTextSize(14f), color = TextSecondary)
+                            Text(stringResource(R.string.notebook_copy_summary_hint), fontSize = tanweerTextSize(11f), color = TextSecondary)
                         }
                     }
 
@@ -285,7 +287,7 @@ fun NotebookTranscriptionDialog(
                                         currentMedia?.url
                                     }
                                     if (sourcePath.isNullOrBlank()) {
-                                        Toast.makeText(context, "لا توجد لوحة مصورة لحفظها", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, context.getString(R.string.notebook_no_board_to_save), Toast.LENGTH_SHORT).show()
                                         return@clickable
                                     }
                                     scope.launch {
@@ -298,17 +300,17 @@ fun NotebookTranscriptionDialog(
                                         )
                                         saveResult.fold(
                                             onSuccess = {
-                                                Toast.makeText(context, "تم حفظ اللوحة في معرض الصور بنجاح 🖼️ (Pictures/Tanweer)", Toast.LENGTH_LONG).show()
+                                                Toast.makeText(context, context.getString(R.string.notebook_saved_gallery_success), Toast.LENGTH_LONG).show()
                                             },
                                             onFailure = { err ->
-                                                Toast.makeText(context, "تعذر حفظ الصورة: ${err.localizedMessage}", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, context.getString(R.string.notebook_save_gallery_failed, err.localizedMessage ?: ""), Toast.LENGTH_SHORT).show()
                                             }
                                         )
                                     }
                                 }
                                 .padding(horizontal = 8.dp, vertical = 5.dp)
                         ) {
-                            Text("حفظ في المعرض 🖼️", fontSize = tanweerTextSize(10f), color = TextPrimary, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.notebook_save_gallery_btn), fontSize = tanweerTextSize(10f), color = TextPrimary, fontWeight = FontWeight.Bold)
                         }
 
                         // High Contrast Toggle
@@ -320,7 +322,7 @@ fun NotebookTranscriptionDialog(
                                 .padding(horizontal = 8.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = if (isHighContrast) "تباين عالٍ 👁️" else "تباين عادي",
+                                text = if (isHighContrast) stringResource(R.string.notebook_contrast_high) else stringResource(R.string.notebook_contrast_normal),
                                 fontSize = tanweerTextSize(10f),
                                 fontWeight = FontWeight.Bold,
                                 color = if (isHighContrast) TextOnAccent else TextPrimary
@@ -340,7 +342,7 @@ fun NotebookTranscriptionDialog(
                                 }
                                 .padding(horizontal = 8.dp, vertical = 5.dp)
                             ) {
-                                Text("إعادة الحجم 🔍", fontSize = tanweerTextSize(10f), color = TextPrimary)
+                                Text(stringResource(R.string.notebook_reset_zoom), fontSize = tanweerTextSize(10f), color = TextPrimary)
                             }
                         }
                     }
@@ -356,7 +358,7 @@ fun NotebookTranscriptionDialog(
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = "اللوحة ${currentPageIndex + 1} من ${mediaList.size}",
+                                text = stringResource(R.string.notebook_board_counter, currentPageIndex + 1, mediaList.size),
                                 fontSize = tanweerTextSize(11f),
                                 fontWeight = FontWeight.Bold,
                                 color = CyanAccent
@@ -391,11 +393,11 @@ fun NotebookTranscriptionDialog(
                                     else com.magd.tanweer.util.TanweerHapticManager.HapticType.CLICK
                                 )
                                 if (nextState) {
-                                    val label = if (mediaList.isNotEmpty()) "اللوحة ${currentPageIndex + 1}" else "ملخص الدرس"
-                                    Toast.makeText(context, "أحسنت! تم حفظ نقل $label إلى دفترك ✓", Toast.LENGTH_SHORT).show()
+                                    val label = if (mediaList.isNotEmpty()) context.getString(R.string.notebook_board_label, currentPageIndex + 1) else context.getString(R.string.notebook_summary_label)
+                                    Toast.makeText(context, context.getString(R.string.notebook_progress_saved_toast, label), Toast.LENGTH_SHORT).show()
                                 }
                             } else {
-                                Toast.makeText(context, "تعذر حفظ التقدم بأمان. تم الاحتفاظ بملف الدفتر لاستعادته.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, context.getString(R.string.notebook_progress_save_error), Toast.LENGTH_LONG).show()
                             }
                         }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -417,7 +419,7 @@ fun NotebookTranscriptionDialog(
                                         else com.magd.tanweer.util.TanweerHapticManager.HapticType.CLICK
                                     )
                                 } else {
-                                    Toast.makeText(context, "تعذر حفظ التقدم بأمان؛ لم يتم تغيير حالة الصفحة.", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, context.getString(R.string.notebook_progress_checkbox_error), Toast.LENGTH_LONG).show()
                                 }
                             },
                             colors = CheckboxDefaults.colors(
@@ -427,9 +429,9 @@ fun NotebookTranscriptionDialog(
                         )
                         Column {
                             val statusTitle = if (mediaList.isNotEmpty()) {
-                                if (isCurrentPageCompleted) "تم نقل هذه اللوحة إلى الدفتر المدرسي ✓" else "انقر هنا لتأكيد نقل هذه اللوحة إلى دفترك"
+                                if (isCurrentPageCompleted) stringResource(R.string.notebook_status_board_done) else stringResource(R.string.notebook_status_board_todo)
                             } else {
-                                if (isCurrentPageCompleted) "تم تدوين ملخص الدرس في دفترك المدرسي ✓" else "انقر هنا لتأكيد تدوين ملخص الدرس في دفترك"
+                                if (isCurrentPageCompleted) stringResource(R.string.notebook_status_summary_done) else stringResource(R.string.notebook_status_summary_todo)
                             }
                             Text(
                                 text = statusTitle,
@@ -439,9 +441,9 @@ fun NotebookTranscriptionDialog(
                             )
                             val totalCompleted = completedPages.values.count { it }
                             val progressSubtitle = if (mediaList.isNotEmpty()) {
-                                "إنجاز النقل للدفتر: $totalCompleted من ${mediaList.size} لوحات مكتملة"
+                                stringResource(R.string.notebook_progress_boards, totalCompleted, mediaList.size)
                             } else {
-                                if (isCurrentPageCompleted) "تم النقل للدفتر بنجاح (1 من 1)" else "بانتظار النقل للدفتر (0 من 1)"
+                                if (isCurrentPageCompleted) stringResource(R.string.notebook_progress_summary_done) else stringResource(R.string.notebook_progress_summary_todo)
                             }
                             Text(
                                 text = progressSubtitle,
@@ -472,7 +474,7 @@ fun NotebookTranscriptionDialog(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (currentPageIndex > 0) GlassSurface else MidnightBackground)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "السابق", tint = if (currentPageIndex > 0) CyanAccent else TextSecondary)
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.notebook_prev_cd), tint = if (currentPageIndex > 0) CyanAccent else TextSecondary)
                         }
 
                         IconButton(
@@ -485,14 +487,14 @@ fun NotebookTranscriptionDialog(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (currentPageIndex < mediaList.size - 1) GlassSurface else MidnightBackground)
                         ) {
-                            Icon(Icons.Default.ArrowForward, contentDescription = "التالي", tint = if (currentPageIndex < mediaList.size - 1) CyanAccent else TextSecondary)
+                            Icon(Icons.Default.ArrowForward, contentDescription = stringResource(R.string.notebook_next_cd), tint = if (currentPageIndex < mediaList.size - 1) CyanAccent else TextSecondary)
                         }
                     }
 
                     // Download all boards locally for 100% offline access
                     if (mediaList.isNotEmpty()) {
                         GlassOutlinedButton(
-                            text = if (isDownloadingAll) "جاري التحميل..." else if (isLocallySaved) "محفوظ محلياً ✓" else "تنزيل الكل 📥",
+                            text = if (isDownloadingAll) stringResource(R.string.notebook_downloading_all) else if (isLocallySaved) stringResource(R.string.notebook_downloaded_all) else stringResource(R.string.notebook_download_all_btn),
                             onClick = {
                                 scope.launch {
                                     isDownloadingAll = true
@@ -504,7 +506,7 @@ fun NotebookTranscriptionDialog(
                                             Toast.makeText(context, cachingResult.summaryMessage, Toast.LENGTH_LONG).show()
                                         },
                                         onFailure = { err ->
-                                            val msg = err.message ?: "تعذر تنزيل الصور، تأكد من اتصال الإنترنت."
+                                            val msg = err.message ?: context.getString(R.string.notebook_download_all_failed)
                                             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                         }
                                     )
@@ -516,24 +518,24 @@ fun NotebookTranscriptionDialog(
 
                     // Share Lesson with Classmate
                     GlassButton(
-                        text = "مشاركة الدرس 📢",
+                        text = stringResource(R.string.notebook_share_btn),
                         onClick = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             val clipText = buildString {
-                                appendLine("📝 درس ناقص تم توثيقه في تطبيق تنوير:")
-                                appendLine("المادة: ${content.subjectName}")
-                                appendLine("عنوان الدرس: ${content.title}")
-                                appendLine("تاريخ الدرس: ${content.studyDate}")
-                                appendLine("عدد لوحات الشرح: ${content.media.size} لوحات")
+                                appendLine(context.getString(R.string.notebook_share_header))
+                                appendLine(context.getString(R.string.notebook_share_subject, content.subjectName))
+                                appendLine(context.getString(R.string.notebook_share_title, content.title))
+                                appendLine(context.getString(R.string.notebook_share_date, content.studyDate))
+                                appendLine(context.getString(R.string.notebook_share_boards_count, content.media.size))
                                 if (!content.description.isNullOrBlank()) {
                                     appendLine()
-                                    appendLine("ملخص الشرح:")
+                                    appendLine(context.getString(R.string.notebook_share_summary_heading))
                                     appendLine(content.description)
                                 }
-                                appendLine("افتح تطبيق تنوير لمطالعة اللوحات ونقلها لدفترك!")
+                                appendLine(context.getString(R.string.notebook_share_footer))
                             }
                             clipboard.setPrimaryClip(ClipData.newPlainText("Shared Tanweer Lesson", clipText))
-                            Toast.makeText(context, "تم نسخ تفاصيل الدرس لمشاركته مع زملائك في الشعبة 📋", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.notebook_share_copied_toast), Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.weight(1f)
                     )

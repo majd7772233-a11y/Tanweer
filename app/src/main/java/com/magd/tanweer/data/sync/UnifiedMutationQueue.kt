@@ -3,6 +3,7 @@ package com.magd.tanweer.data.sync
 import androidx.room.withTransaction
 import android.content.Context
 import android.util.Log
+import com.magd.tanweer.R
 import com.magd.tanweer.data.local.OutboxDao
 import com.magd.tanweer.data.local.OutboxEntity
 import com.magd.tanweer.data.local.TanweerDatabase
@@ -11,6 +12,7 @@ import com.magd.tanweer.data.remote.PermanentHttpFailureException
 import com.magd.tanweer.data.remote.PostMessageRequest
 import com.magd.tanweer.data.remote.TanweerApiService
 import com.magd.tanweer.data.remote.isRetryableHttpStatus
+import com.magd.tanweer.util.AppLocaleManager
 import kotlinx.coroutines.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancelAndJoin
@@ -287,7 +289,7 @@ class UnifiedMutationQueue private constructor(
                     SyncErrorInfo(
                         operation = "DRAIN_QUEUE",
                         entityId = "all",
-                        message = e.localizedMessage ?: "حدث خطأ أثناء مزامنة البيانات غير المعلقة"
+                        message = e.localizedMessage ?: AppLocaleManager.str(R.string.queue_non_pending_sync_err, "حدث خطأ أثناء مزامنة البيانات غير المعلقة")
                     )
                 )
             } finally {
@@ -310,7 +312,7 @@ class UnifiedMutationQueue private constructor(
                         outboxDao.deleteOutbox(item.id)
                         true
                     } else {
-                        handleMutationFailure(item, "خطأ في إرسال الرسالة (${res.code()})")
+                        handleMutationFailure(item, AppLocaleManager.str(R.string.queue_chat_send_err, "خطأ في إرسال الرسالة (%1\$d)", res.code()))
                         false
                     }
                 }
@@ -324,17 +326,17 @@ class UnifiedMutationQueue private constructor(
                         } else {
                             val failure = res.exceptionOrNull()
                             if (failure is PermanentHttpFailureException) {
-                                handleMutationFailure(item, failure.message ?: "رفض الخادم مزامنة الواجب")
+                                handleMutationFailure(item, failure.message ?: AppLocaleManager.str(R.string.queue_hw_sync_rejected, "رفض الخادم مزامنة الواجب"))
                                 outboxDao.deleteOutbox(item.id)
                                 db.homeworkDao().updateSyncStatus(item.entityId, "FAILED")
                                 true
                             } else {
-                                handleMutationFailure(item, failure?.message ?: "فشل مزامنة الواجب مع الخادم")
+                                handleMutationFailure(item, failure?.message ?: AppLocaleManager.str(R.string.queue_hw_sync_failed, "فشل مزامنة الواجب مع الخادم"))
                                 false
                             }
                         }
                     } else {
-                        handleMutationFailure(item, "محرك رفع الواجبات غير مهيأ بعد")
+                        handleMutationFailure(item, AppLocaleManager.str(R.string.queue_hw_engine_not_ready, "محرك رفع الواجبات غير مهيأ بعد"))
                         false
                     }
                 }
@@ -348,17 +350,17 @@ class UnifiedMutationQueue private constructor(
                         } else {
                             val failure = res.exceptionOrNull()
                             if (failure is PermanentHttpFailureException) {
-                                handleMutationFailure(item, failure.message ?: "رفض الخادم مزامنة الدرس")
+                                handleMutationFailure(item, failure.message ?: AppLocaleManager.str(R.string.queue_lesson_sync_rejected, "رفض الخادم مزامنة الدرس"))
                                 outboxDao.deleteOutbox(item.id)
                                 db.contentDao().updateSyncStatus(item.entityId, "FAILED")
                                 true
                             } else {
-                                handleMutationFailure(item, failure?.message ?: "فشل مزامنة الدرس مع الخادم")
+                                handleMutationFailure(item, failure?.message ?: AppLocaleManager.str(R.string.queue_lesson_sync_failed, "فشل مزامنة الدرس مع الخادم"))
                                 false
                             }
                         }
                     } else {
-                        handleMutationFailure(item, "محرك رفع الدروس غير مهيأ بعد")
+                        handleMutationFailure(item, AppLocaleManager.str(R.string.queue_lesson_engine_not_ready, "محرك رفع الدروس غير مهيأ بعد"))
                         false
                     }
                 }
@@ -379,11 +381,11 @@ class UnifiedMutationQueue private constructor(
                                 db.homeworkDao().insertCompletion(com.magd.tanweer.data.local.HomeworkCompletionEntity(homeworkId = item.entityId, userId = currentUserId))
                             }
                         }
-                        handleMutationFailure(item, "رفض الخادم تغيير حالة الواجب (HTTP __CODE__)".replace("__CODE__", res.code().toString()))
+                        handleMutationFailure(item, AppLocaleManager.str(R.string.queue_hw_toggle_rejected, "رفض الخادم تغيير حالة الواجب (HTTP %1\$d)", res.code()))
                         outboxDao.deleteOutbox(item.id)
                         false
                     } else {
-                        handleMutationFailure(item, "فشل مزامنة حالة الواجب مع الخادم (${res.code()})")
+                        handleMutationFailure(item, AppLocaleManager.str(R.string.queue_hw_toggle_failed, "فشل مزامنة حالة الواجب مع الخادم (%1\$d)", res.code()))
                         false
                     }
                 }
@@ -402,11 +404,11 @@ class UnifiedMutationQueue private constructor(
                         if (isCompleted != null) {
                             db.examDao().updateExamCompletion(item.entityId, !isCompleted)
                         }
-                        handleMutationFailure(item, "رفض الخادم تغيير حالة الاختبار (HTTP __CODE__)".replace("__CODE__", res.code().toString()))
+                        handleMutationFailure(item, AppLocaleManager.str(R.string.queue_exam_toggle_rejected, "رفض الخادم تغيير حالة الاختبار (HTTP %1\$d)", res.code()))
                         outboxDao.deleteOutbox(item.id)
                         false
                     } else {
-                        handleMutationFailure(item, "فشل مزامنة حالة الاختبار مع الخادم (${res.code()})")
+                        handleMutationFailure(item, AppLocaleManager.str(R.string.queue_exam_toggle_failed, "فشل مزامنة حالة الاختبار مع الخادم (%1\$d)", res.code()))
                         false
                     }
                 }
@@ -464,15 +466,19 @@ class UnifiedMutationQueue private constructor(
                         } else if (!isRetryableHttpStatus(res.code())) {
                             val body = res.body()
                             val message = body?.error?.message ?: body?.message
-                                ?: if (res.isSuccessful) "الخادم لم يؤكد حفظ الاختبار (success=false)" else "رفض الخادم رفع الاختبار (${res.code()})"
+                                ?: if (res.isSuccessful) {
+                                    AppLocaleManager.str(R.string.queue_exam_unconfirmed, "الخادم لم يؤكد حفظ الاختبار (success=false)")
+                                } else {
+                                    AppLocaleManager.str(R.string.queue_exam_rejected, "رفض الخادم رفع الاختبار (%1\$d)", res.code())
+                                }
                             markMutationPermanentlyFailed(item, message)
                             true
                         } else {
-                            handleMutationFailure(item, "فشل رفع الاختبار إلى الخادم (${res.code()})")
+                            handleMutationFailure(item, AppLocaleManager.str(R.string.queue_exam_upload_failed, "فشل رفع الاختبار إلى الخادم (%1\$d)", res.code()))
                             false
                         }
                     } else {
-                        markMutationPermanentlyFailed(item, "تعذر العثور على بيانات الاختبار محلياً (id: ${item.entityId})")
+                        markMutationPermanentlyFailed(item, AppLocaleManager.str(R.string.queue_exam_local_missing, "تعذر العثور على بيانات الاختبار محلياً (id: %1\$s)", item.entityId))
                         true
                     }
                 }
@@ -498,17 +504,21 @@ class UnifiedMutationQueue private constructor(
                         } else if (!isRetryableHttpStatus(res.code())) {
                             val body = res.body()
                             val message = body?.error?.message ?: body?.message
-                                ?: if (res.isSuccessful) "الخادم لم يؤكد نشر الفعالية (success=false)" else "رفض الخادم إنشاء الفعالية (HTTP ${res.code()})"
+                                ?: if (res.isSuccessful) {
+                                    AppLocaleManager.str(R.string.queue_event_unconfirmed, "الخادم لم يؤكد نشر الفعالية (success=false)")
+                                } else {
+                                    AppLocaleManager.str(R.string.queue_event_rejected, "رفض الخادم إنشاء الفعالية (HTTP %1\$d)", res.code())
+                                }
                             handleMutationFailure(item, message)
                             outboxDao.deleteOutbox(item.id)
                             db.eventDao().updateSyncStatus(ev.id, "FAILED")
                             true
                         } else {
-                            handleMutationFailure(item, "فشل رفع الفعالية إلى الخادم (HTTP __CODE__)".replace("__CODE__", res.code().toString()))
+                            handleMutationFailure(item, AppLocaleManager.str(R.string.queue_event_upload_failed, "فشل رفع الفعالية إلى الخادم (HTTP %1\$d)", res.code()))
                             false
                         }
                     } else {
-                        handleMutationFailure(item, "تعذر العثور على الفعالية محلياً للمزامنة (id: __ID__)".replace("__ID__", item.entityId))
+                        handleMutationFailure(item, AppLocaleManager.str(R.string.queue_event_local_missing, "تعذر العثور على الفعالية محلياً للمزامنة (id: %1\$s)", item.entityId))
                         outboxDao.deleteOutbox(item.id)
                         true
                     }
@@ -532,11 +542,18 @@ class UnifiedMutationQueue private constructor(
                             outboxDao.deleteOutbox(item.id)
                             true
                         } else {
-                            handleMutationFailure(item, res.body()?.error?.message ?: res.body()?.message ?: if (res.isSuccessful) "الخادم لم يؤكد نشر السؤال (success=false)" else "فشل رفع السؤال إلى الخادم (${res.code()})")
+                            handleMutationFailure(
+                                item,
+                                res.body()?.error?.message ?: res.body()?.message ?: if (res.isSuccessful) {
+                                    AppLocaleManager.str(R.string.queue_issue_unconfirmed, "الخادم لم يؤكد نشر السؤال (success=false)")
+                                } else {
+                                    AppLocaleManager.str(R.string.queue_issue_upload_failed, "فشل رفع السؤال إلى الخادم (%1\$d)", res.code())
+                                }
+                            )
                             false
                         }
                     } else {
-                        handleMutationFailure(item, "تعذر العثور على السؤال محلياً للمزامنة (id: ${item.entityId})")
+                        handleMutationFailure(item, AppLocaleManager.str(R.string.queue_issue_local_missing, "تعذر العثور على السؤال محلياً للمزامنة (id: %1\$s)", item.entityId))
                         false
                     }
                 }
@@ -556,9 +573,9 @@ class UnifiedMutationQueue private constructor(
                         response.code() in 400..499 && response.code() !in listOf(408, 429) -> {
                             val code = response.code()
                             val message = if (code == 401 || code == 403) {
-                                "\u0644\u0627 \u062a\u0645\u062a\u0644\u0643 \u0635\u0644\u0627\u062d\u064a\u0629 \u062d\u0630\u0641 \u0647\u0630\u0627 \u0627\u0644\u0627\u0633\u062a\u0641\u0633\u0627\u0631\u061b \u0623\u064f\u0639\u064a\u062f \u0625\u0638\u0647\u0627\u0631\u0647 \u0641\u064a \u0627\u0644\u0642\u0627\u0626\u0645\u0629 ($code)"
+                                AppLocaleManager.str(R.string.queue_issue_del_forbidden, "لا تمتلك صلاحية حذف هذا الاستفسار؛ أُعيد إظهاره في القائمة (%1\$d)", code)
                             } else {
-                                "\u0631\u0641\u0636 \u0627\u0644\u062e\u0627\u062f\u0645 \u062d\u0630\u0641 \u0627\u0644\u0627\u0633\u062a\u0641\u0633\u0627\u0631\u061b \u0623\u064f\u0639\u064a\u062f \u0625\u0638\u0647\u0627\u0631\u0647 \u0641\u064a \u0627\u0644\u0642\u0627\u0626\u0645\u0629 ($code)"
+                                AppLocaleManager.str(R.string.queue_issue_del_rejected, "رفض الخادم حذف الاستفسار؛ أُعيد إظهاره في القائمة (%1\$d)", code)
                             }
                             db.withTransaction {
                                 db.issueDao().updateIssueSyncStatus(item.entityId, "DELETE_REJECTED")
@@ -568,7 +585,7 @@ class UnifiedMutationQueue private constructor(
                             true
                         }
                         else -> {
-                            handleMutationFailure(item, "\u062a\u0639\u0630\u0631 \u062d\u0630\u0641 \u0627\u0644\u0627\u0633\u062a\u0641\u0633\u0627\u0631 \u0645\u0624\u0642\u062a\u0627\u064b (${response.code()})\u061b \u0633\u062a\u062a\u0645 \u0625\u0639\u0627\u062f\u0629 \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629 \u0644\u0627\u062d\u0642\u0627\u064b")
+                            handleMutationFailure(item, AppLocaleManager.str(R.string.queue_issue_del_temp_failed, "تعذر حذف الاستفسار مؤقتاً (%1\$d)؛ ستتم إعادة المحاولة لاحقاً", response.code()))
                             false
                         }
                     }
@@ -589,7 +606,7 @@ class UnifiedMutationQueue private constructor(
                             issueId = payload.optString("issueId", "")
                             val commentText = payload.optString("comment", "")
                             if (issueId.isBlank() || commentText.isBlank()) {
-                                handleMutationFailure(item, "تعذر قراءة بيانات التعليق للمزامنة")
+                                handleMutationFailure(item, AppLocaleManager.str(R.string.queue_comment_payload_err, "تعذر قراءة بيانات التعليق للمزامنة"))
                                 return@withLock false
                             }
                             request = com.magd.tanweer.data.remote.AddCommentRequest(
@@ -621,9 +638,9 @@ class UnifiedMutationQueue private constructor(
                                 item,
                                 body?.error?.message ?: body?.message
                                     ?: if (response.isSuccessful) {
-                                        "الخادم لم يؤكد إرسال التعليق (success=false)"
+                                        AppLocaleManager.str(R.string.queue_comment_unconfirmed, "الخادم لم يؤكد إرسال التعليق (success=false)")
                                     } else {
-                                        "فشل إرسال التعليق (HTTP " + response.code() + ")"
+                                        AppLocaleManager.str(R.string.queue_comment_send_failed, "فشل إرسال التعليق (HTTP %1\$d)", response.code())
                                     }
                             )
                             false
@@ -646,11 +663,18 @@ class UnifiedMutationQueue private constructor(
                             outboxDao.deleteOutbox(item.id)
                             true
                         } else {
-                            handleMutationFailure(item, res.body()?.error?.message ?: res.body()?.message ?: if (res.isSuccessful) "الخادم لم يؤكد استلام طلب التصحيح (success=false)" else "فشل رفع طلب التصحيح (${res.code()})")
+                            handleMutationFailure(
+                                item,
+                                res.body()?.error?.message ?: res.body()?.message ?: if (res.isSuccessful) {
+                                    AppLocaleManager.str(R.string.queue_correction_unconfirmed, "الخادم لم يؤكد استلام طلب التصحيح (success=false)")
+                                } else {
+                                    AppLocaleManager.str(R.string.queue_correction_upload_failed, "فشل رفع طلب التصحيح (%1\$d)", res.code())
+                                }
+                            )
                             false
                         }
                     } else {
-                        handleMutationFailure(item, "تعذر العثور على طلب التصحيح محلياً (id: ${item.entityId})")
+                        handleMutationFailure(item, AppLocaleManager.str(R.string.queue_correction_local_missing, "تعذر العثور على طلب التصحيح محلياً (id: %1\$s)", item.entityId))
                         false
                     }
                 }
@@ -669,11 +693,11 @@ class UnifiedMutationQueue private constructor(
 
                     when {
                         createStillActive -> {
-                            handleMutationFailure(item, "تأجيل حذف الاختبار حتى يكتمل رفعه إلى الخادم")
+                            handleMutationFailure(item, AppLocaleManager.str(R.string.queue_exam_del_defer_create, "تأجيل حذف الاختبار حتى يكتمل رفعه إلى الخادم"))
                             false
                         }
                         pendingToggle?.status == "SYNCING" -> {
-                            handleMutationFailure(item, "تأجيل حذف الاختبار حتى تكتمل مزامنة حالة المراجعة")
+                            handleMutationFailure(item, AppLocaleManager.str(R.string.queue_exam_del_defer_toggle, "تأجيل حذف الاختبار حتى تكتمل مزامنة حالة المراجعة"))
                             false
                         }
                         else -> {
@@ -690,16 +714,16 @@ class UnifiedMutationQueue private constructor(
                                 res.code() in 400..499 && res.code() !in listOf(408, 429) -> {
                                     db.examDao().updateSyncStatus(item.entityId, "SYNCED")
                                     val message = if (res.code() == 401 || res.code() == 403) {
-                                        "لا تملك صلاحية حذف هذا الاختبار من الخادم (${res.code()})"
+                                        AppLocaleManager.str(R.string.queue_exam_del_forbidden, "لا تملك صلاحية حذف هذا الاختبار من الخادم (%1\$d)", res.code())
                                     } else {
-                                        "رفض الخادم حذف الاختبار (${res.code()})"
+                                        AppLocaleManager.str(R.string.queue_exam_del_rejected, "رفض الخادم حذف الاختبار (%1\$d)", res.code())
                                     }
                                     handleMutationFailure(item, message)
                                     outboxDao.deleteOutbox(item.id)
                                     true
                                 }
                                 else -> {
-                                    handleMutationFailure(item, "فشل حذف الاختبار من الخادم (${res.code()})")
+                                    handleMutationFailure(item, AppLocaleManager.str(R.string.queue_exam_del_failed, "فشل حذف الاختبار من الخادم (%1\$d)", res.code()))
                                     false
                                 }
                             }
@@ -727,11 +751,11 @@ class UnifiedMutationQueue private constructor(
                             outboxDao.deleteOutbox(item.id)
                             true
                         } else {
-                            handleMutationFailure(item, "فشل حذف الحصة من الخادم (${res.code()})")
+                            handleMutationFailure(item, AppLocaleManager.str(R.string.queue_slot_del_failed, "فشل حذف الحصة من الخادم (%1\$d)", res.code()))
                             false
                         }
                     } else {
-                        handleMutationFailure(item, "معرّف الحصة غير صالح للحذف: ${item.entityId}")
+                        handleMutationFailure(item, AppLocaleManager.str(R.string.queue_slot_del_invalid_id, "معرّف الحصة غير صالح للحذف: %1\$s", item.entityId))
                         false
                     }
                 }
@@ -783,11 +807,18 @@ class UnifiedMutationQueue private constructor(
                             outboxDao.deleteOutbox(item.id)
                             true
                         } else {
-                            handleMutationFailure(item, res.body()?.error?.message ?: res.body()?.message ?: if (res.isSuccessful) "الخادم لم يؤكد حفظ الحصة (success=false)" else "فشل حفظ الحصة في الخادم (${res.code()})")
+                            handleMutationFailure(
+                                item,
+                                res.body()?.error?.message ?: res.body()?.message ?: if (res.isSuccessful) {
+                                    AppLocaleManager.str(R.string.queue_slot_save_unconfirmed, "الخادم لم يؤكد حفظ الحصة (success=false)")
+                                } else {
+                                    AppLocaleManager.str(R.string.queue_slot_save_failed, "فشل حفظ الحصة في الخادم (%1\$d)", res.code())
+                                }
+                            )
                             false
                         }
                     } else {
-                        handleMutationFailure(item, "تعذر العثور على بيانات الحصة محلياً (id: ${item.entityId})")
+                        handleMutationFailure(item, AppLocaleManager.str(R.string.queue_slot_local_missing, "تعذر العثور على بيانات الحصة محلياً (id: %1\$s)", item.entityId))
                         false
                     }
                 }
@@ -795,12 +826,12 @@ class UnifiedMutationQueue private constructor(
                     // CRITICAL: NEVER delete unhandled outbox items silently!
                     // Retain them with an explicit failure state, error logging, and exponential backoff retry.
                     Log.w("UnifiedMutationQueue", "Unknown mutation operation type: ${item.entityType} (id: ${item.id}). Preserving in outbox.")
-                    handleMutationFailure(item, "نوع العملية غير معرّف في المحرك الموحد: ${item.entityType}")
+                    handleMutationFailure(item, AppLocaleManager.str(R.string.queue_unknown_mutation, "نوع العملية غير معرّف في المحرك الموحد: %1\$s", item.entityType))
                     false
                 }
             }
         } catch (e: Exception) {
-            handleMutationFailure(item, e.localizedMessage ?: "خطأ في الاتصال بالشبكة")
+            handleMutationFailure(item, e.localizedMessage ?: AppLocaleManager.str(R.string.queue_network_err, "خطأ في الاتصال بالشبكة"))
             false
         }
     }

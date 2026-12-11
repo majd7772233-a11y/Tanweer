@@ -1,6 +1,7 @@
 package com.magd.tanweer.util
 
 import android.content.Context
+import com.magd.tanweer.R
 import com.magd.tanweer.data.local.ChatMessageEntity
 import com.magd.tanweer.data.model.*
 
@@ -163,16 +164,17 @@ object ArabicSearchEngine {
             .apply()
     }
 
-    val suggestedKeywords = listOf(
-        "رياضيات",
-        "فيزياء",
-        "كيمياء",
-        "أحياء",
-        "لغة عربية",
-        "اختبار",
-        "واجب",
-        "سبورة",
-        "فعالية",
-        "استفسار"
-    )
+    val suggestedKeywords: List<String>
+        get() = listOf(
+            AppLocaleManager.str(R.string.search_kw_math, "رياضيات"),
+            AppLocaleManager.str(R.string.search_kw_physics, "فيزياء"),
+            AppLocaleManager.str(R.string.search_kw_chemistry, "كيمياء"),
+            AppLocaleManager.str(R.string.search_kw_biology, "أحياء"),
+            AppLocaleManager.str(R.string.search_kw_arabic, "لغة عربية"),
+            AppLocaleManager.str(R.string.search_kw_exam, "اختبار"),
+            AppLocaleManager.str(R.string.search_kw_homework, "واجب"),
+            AppLocaleManager.str(R.string.search_kw_board, "سبورة"),
+            AppLocaleManager.str(R.string.search_kw_event, "فعالية"),
+            AppLocaleManager.str(R.string.search_kw_question, "استفسار")
+        )
 }

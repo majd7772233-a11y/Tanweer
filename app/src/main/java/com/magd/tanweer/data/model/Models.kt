@@ -1,5 +1,7 @@
 package com.magd.tanweer.data.model
 
+import com.magd.tanweer.R
+import com.magd.tanweer.util.AppLocaleManager
 import com.squareup.moshi.JsonClass
 
 @JsonClass(generateAdapter = true)
@@ -58,94 +60,93 @@ data class SubjectItem(
 )
 
 object SchoolHierarchy {
-    val grades = listOf(
-        GradeInfo(7, "الصف السابع", listOf("A")),
-        GradeInfo(8, "الصف الثامن", listOf("A", "B")),
-        GradeInfo(9, "الصف التاسع", listOf("A", "B")),
-        GradeInfo(10, "الأول الثانوي", listOf("A", "B", "C", "D")),
-        GradeInfo(11, "الثاني الثانوي", listOf("A", "B", "C", "D")),
-        GradeInfo(12, "الثالث الثانوي", listOf("A", "B", "C"))
-    )
+    val grades: List<GradeInfo>
+        get() = listOf(
+            GradeInfo(7, getGradeName(7), listOf("A")),
+            GradeInfo(8, getGradeName(8), listOf("A", "B")),
+            GradeInfo(9, getGradeName(9), listOf("A", "B")),
+            GradeInfo(10, getGradeName(10), listOf("A", "B", "C", "D")),
+            GradeInfo(11, getGradeName(11), listOf("A", "B", "C", "D")),
+            GradeInfo(12, getGradeName(12), listOf("A", "B", "C"))
+        )
 
     fun getSectionArabicName(sectionCode: String): String {
         return when (sectionCode.uppercase()) {
-            "A" -> "أ"
-            "B" -> "ب"
-            "C" -> "ج"
-            "D" -> "د"
+            "A" -> AppLocaleManager.str(R.string.school_section_a, "أ")
+            "B" -> AppLocaleManager.str(R.string.school_section_b, "ب")
+            "C" -> AppLocaleManager.str(R.string.school_section_c, "ج")
+            "D" -> AppLocaleManager.str(R.string.school_section_d, "د")
             else -> sectionCode
         }
     }
 
     fun getGradeName(gradeId: Int): String {
         return when (gradeId) {
-            5 -> "الصف الخامس"
-            6 -> "الصف السادس"
-            7 -> "الصف السابع"
-            8 -> "الصف الثامن"
-            9 -> "الصف التاسع"
-            10 -> "الأول الثانوي"
-            11 -> "الثاني الثانوي"
-            12 -> "الثالث الثانوي"
-            else -> "الصف $gradeId"
+            5 -> AppLocaleManager.str(R.string.school_grade_5, "الصف الخامس")
+            6 -> AppLocaleManager.str(R.string.school_grade_6, "الصف السادس")
+            7 -> AppLocaleManager.str(R.string.school_grade_7, "الصف السابع")
+            8 -> AppLocaleManager.str(R.string.school_grade_8, "الصف الثامن")
+            9 -> AppLocaleManager.str(R.string.school_grade_9, "الصف التاسع")
+            10 -> AppLocaleManager.str(R.string.school_grade_10, "الأول الثانوي")
+            11 -> AppLocaleManager.str(R.string.school_grade_11, "الثاني الثانوي")
+            12 -> AppLocaleManager.str(R.string.school_grade_12, "الثالث الثانوي")
+            else -> AppLocaleManager.str(R.string.school_grade_generic, "الصف %1\$d", gradeId)
         }
     }
 
     // Official subject mappings per grade requirement
-    // Grades 7, 8, 9: قرآن، إسلامية، لغة عربية، لغة إنجليزية، رياضيات، علوم، اجتماعيات
-    private val subjectsGrades7to9 = listOf(
-        SubjectItem("quran", "القرآن الكريم", "✨", "#1DE9B6"),
-        SubjectItem("islamic", "التربية الإسلامية", "🕌", "#00B0FF"),
-        SubjectItem("arabic", "اللغة العربية", "📖", "#FFB300"),
-        SubjectItem("english", "اللغة الإنجليزية", "🇬🇧", "#2979FF"),
-        SubjectItem("math", "الرياضيات", "📐", "#00E5FF"),
-        SubjectItem("science", "العلوم", "🔬", "#69F0AE"),
-        SubjectItem("social", "الاجتماعيات", "🌍", "#FF9100")
+    private fun subjectsGrades7to9(): List<SubjectItem> = listOf(
+        SubjectItem("quran", AppLocaleManager.str(R.string.school_subject_quran, "القرآن الكريم"), "✨", "#1DE9B6"),
+        SubjectItem("islamic", AppLocaleManager.str(R.string.school_subject_islamic, "التربية الإسلامية"), "🕌", "#00B0FF"),
+        SubjectItem("arabic", AppLocaleManager.str(R.string.school_subject_arabic, "اللغة العربية"), "📖", "#FFB300"),
+        SubjectItem("english", AppLocaleManager.str(R.string.school_subject_english, "اللغة الإنجليزية"), "🇬🇧", "#2979FF"),
+        SubjectItem("math", AppLocaleManager.str(R.string.school_subject_math, "الرياضيات"), "📐", "#00E5FF"),
+        SubjectItem("science", AppLocaleManager.str(R.string.school_subject_science, "العلوم"), "🔬", "#69F0AE"),
+        SubjectItem("social", AppLocaleManager.str(R.string.school_subject_social, "الاجتماعيات"), "🌍", "#FF9100")
     )
 
-    // Grade 10 (أول ثانوي): قرآن، إسلامية، لغة عربية، لغة إنجليزية، رياضيات، كيمياء، فيزياء، أحياء، جغرافيا، تاريخ، وطنية
-    private val subjectsGrade10 = listOf(
-        SubjectItem("quran", "القرآن الكريم", "✨", "#1DE9B6"),
-        SubjectItem("islamic", "التربية الإسلامية", "🕌", "#00B0FF"),
-        SubjectItem("arabic", "اللغة العربية", "📖", "#FFB300"),
-        SubjectItem("english", "اللغة الإنجليزية", "🇬🇧", "#2979FF"),
-        SubjectItem("math", "الرياضيات", "📐", "#00E5FF"),
-        SubjectItem("chemistry", "الكيمياء", "🧪", "#00E676"),
-        SubjectItem("physics", "الفيزياء", "⚡", "#7C4DFF"),
-        SubjectItem("biology", "الأحياء", "🧬", "#69F0AE"),
-        SubjectItem("geography", "الجغرافيا", "🧭", "#FFAB00"),
-        SubjectItem("history", "التاريخ", "🏛️", "#FF6D00"),
-        SubjectItem("civics", "التربية الوطنية", "🇾🇪", "#E040FB")
+    private fun subjectsGrade10(): List<SubjectItem> = listOf(
+        SubjectItem("quran", AppLocaleManager.str(R.string.school_subject_quran, "القرآن الكريم"), "✨", "#1DE9B6"),
+        SubjectItem("islamic", AppLocaleManager.str(R.string.school_subject_islamic, "التربية الإسلامية"), "🕌", "#00B0FF"),
+        SubjectItem("arabic", AppLocaleManager.str(R.string.school_subject_arabic, "اللغة العربية"), "📖", "#FFB300"),
+        SubjectItem("english", AppLocaleManager.str(R.string.school_subject_english, "اللغة الإنجليزية"), "🇬🇧", "#2979FF"),
+        SubjectItem("math", AppLocaleManager.str(R.string.school_subject_math, "الرياضيات"), "📐", "#00E5FF"),
+        SubjectItem("chemistry", AppLocaleManager.str(R.string.school_subject_chemistry, "الكيمياء"), "🧪", "#00E676"),
+        SubjectItem("physics", AppLocaleManager.str(R.string.school_subject_physics, "الفيزياء"), "⚡", "#7C4DFF"),
+        SubjectItem("biology", AppLocaleManager.str(R.string.school_subject_biology, "الأحياء"), "🧬", "#69F0AE"),
+        SubjectItem("geography", AppLocaleManager.str(R.string.school_subject_geography, "الجغرافيا"), "🧭", "#FFAB00"),
+        SubjectItem("history", AppLocaleManager.str(R.string.school_subject_history, "التاريخ"), "🏛️", "#FF6D00"),
+        SubjectItem("civics", AppLocaleManager.str(R.string.school_subject_civics, "التربية الوطنية"), "🇾🇪", "#E040FB")
     )
 
-    // Grades 11 and 12 (ثاني وثالث ثانوي - على حسب):
-    private val subjectsGrades11and12 = listOf(
-        SubjectItem("quran", "القرآن الكريم", "✨", "#1DE9B6"),
-        SubjectItem("islamic", "التربية الإسلامية", "🕌", "#00B0FF"),
-        SubjectItem("arabic", "اللغة العربية", "📖", "#FFB300"),
-        SubjectItem("english", "اللغة الإنجليزية", "🇬🇧", "#2979FF"),
-        SubjectItem("math", "الرياضيات", "📐", "#00E5FF"),
-        SubjectItem("chemistry", "الكيمياء", "🧪", "#00E676"),
-        SubjectItem("physics", "الفيزياء", "⚡", "#7C4DFF"),
-        SubjectItem("biology", "الأحياء", "🧬", "#69F0AE"),
-        SubjectItem("geography", "الجغرافيا", "🧭", "#FFAB00"),
-        SubjectItem("history", "التاريخ", "🏛️", "#FF6D00"),
-        SubjectItem("civics", "التربية الوطنية", "🇾🇪", "#E040FB"),
-        SubjectItem("computer", "الحاسوب وتكنولوجيا المعلومات", "💻", "#00B0FF")
+    private fun subjectsGrades11and12(): List<SubjectItem> = listOf(
+        SubjectItem("quran", AppLocaleManager.str(R.string.school_subject_quran, "القرآن الكريم"), "✨", "#1DE9B6"),
+        SubjectItem("islamic", AppLocaleManager.str(R.string.school_subject_islamic, "التربية الإسلامية"), "🕌", "#00B0FF"),
+        SubjectItem("arabic", AppLocaleManager.str(R.string.school_subject_arabic, "اللغة العربية"), "📖", "#FFB300"),
+        SubjectItem("english", AppLocaleManager.str(R.string.school_subject_english, "اللغة الإنجليزية"), "🇬🇧", "#2979FF"),
+        SubjectItem("math", AppLocaleManager.str(R.string.school_subject_math, "الرياضيات"), "📐", "#00E5FF"),
+        SubjectItem("chemistry", AppLocaleManager.str(R.string.school_subject_chemistry, "الكيمياء"), "🧪", "#00E676"),
+        SubjectItem("physics", AppLocaleManager.str(R.string.school_subject_physics, "الفيزياء"), "⚡", "#7C4DFF"),
+        SubjectItem("biology", AppLocaleManager.str(R.string.school_subject_biology, "الأحياء"), "🧬", "#69F0AE"),
+        SubjectItem("geography", AppLocaleManager.str(R.string.school_subject_geography, "الجغرافيا"), "🧭", "#FFAB00"),
+        SubjectItem("history", AppLocaleManager.str(R.string.school_subject_history, "التاريخ"), "🏛️", "#FF6D00"),
+        SubjectItem("civics", AppLocaleManager.str(R.string.school_subject_civics, "التربية الوطنية"), "🇾🇪", "#E040FB"),
+        SubjectItem("computer", AppLocaleManager.str(R.string.school_subject_computer, "الحاسوب وتكنولوجيا المعلومات"), "💻", "#00B0FF")
     )
 
     fun getSubjectsForGrade(gradeId: Int): List<SubjectItem> {
         return when (gradeId) {
-            7, 8, 9 -> subjectsGrades7to9
-            10 -> subjectsGrade10
-            11, 12 -> subjectsGrades11and12
-            else -> subjectsGrades11and12
+            7, 8, 9 -> subjectsGrades7to9()
+            10 -> subjectsGrade10()
+            11, 12 -> subjectsGrades11and12()
+            else -> subjectsGrades11and12()
         }
     }
 }
 
 // Global default list for search/filter fallbacks
-val DefaultSubjects = SchoolHierarchy.getSubjectsForGrade(11)
+val DefaultSubjects: List<SubjectItem>
+    get() = SchoolHierarchy.getSubjectsForGrade(11)
 
 @JsonClass(generateAdapter = true)
 data class GroupItem(
@@ -208,7 +209,7 @@ data class ScheduleProposalItem(
     val id: String,
     val groupId: String,
     val proposedBy: String,
-    val proposerName: String = "طالب في الشعبة",
+    val proposerName: String = AppLocaleManager.str(R.string.model_default_proposer_name, "طالب في الشعبة"),
     val proposerRole: String = "STUDENT",
     val dayOfWeek: Int,
     val slotOrder: Int,
@@ -330,7 +331,7 @@ data class CommunityDecisionItem(
     val title: String,
     val description: String? = null,
     val requestedBy: String,
-    val requesterName: String = "عضو في الشعبة",
+    val requesterName: String = AppLocaleManager.str(R.string.model_default_requester_name, "عضو في الشعبة"),
     val totalEligibleVoters: Int = 1,
     val thresholdPercent: Int = 50,
     val votesFor: Int = 0,
@@ -685,18 +686,18 @@ object BookParser {
 
         val (subjectId, subjectName, subjectIcon) = mapSubject(subjectPart)
         val partAr = when {
-            subjectPart.contains("activities") -> "كتاب الأنشطة والتجارب العملية"
-            subjectPart.contains("pupil") || subjectPart.contains("pubil") -> "كتاب الطالب (Pupils Book)"
-            subjectPart.contains("work") -> "كتاب التدريبات (Workbook)"
-            partNumber == null -> "كتاب المنهج الكامل"
-            partNumber == 1 -> "الجزء الأول"
-            partNumber == 2 -> "الجزء الثاني"
-            partNumber == 3 -> "الجزء الثالث"
-            else -> "الجزء $partNumber"
+            subjectPart.contains("activities") -> AppLocaleManager.str(R.string.book_part_activities, "كتاب الأنشطة والتجارب العملية")
+            subjectPart.contains("pupil") || subjectPart.contains("pubil") -> AppLocaleManager.str(R.string.book_part_pupil, "كتاب الطالب (Pupils Book)")
+            subjectPart.contains("work") -> AppLocaleManager.str(R.string.book_part_workbook, "كتاب التدريبات (Workbook)")
+            partNumber == null -> AppLocaleManager.str(R.string.book_part_full, "كتاب المنهج الكامل")
+            partNumber == 1 -> AppLocaleManager.str(R.string.book_part_1, "الجزء الأول")
+            partNumber == 2 -> AppLocaleManager.str(R.string.book_part_2, "الجزء الثاني")
+            partNumber == 3 -> AppLocaleManager.str(R.string.book_part_3, "الجزء الثالث")
+            else -> AppLocaleManager.str(R.string.book_part_numbered, "الجزء %1\$d", partNumber)
         }
 
-        val gradeName = SchoolHierarchy.getGradeName(gradePart)
-        val title = "كتاب $subjectName ($partAr)"
+        SchoolHierarchy.getGradeName(gradePart)
+        val title = AppLocaleManager.str(R.string.book_title_pattern, "كتاب %1\$s (%2\$s)", subjectName, partAr)
         val sizeMb = Math.round((asset.size.toDouble() / (1024.0 * 1024.0)) * 10.0) / 10.0
         val canonicalId = com.magd.tanweer.util.BookCatalogResolver.getCanonicalBookId(gradePart, subjectId, partNumber)
 
@@ -705,7 +706,7 @@ object BookParser {
             gradeId = gradePart,
             subjectId = subjectId,
             title = title,
-            edition = "إصدار رسمي - تنوير",
+            edition = AppLocaleManager.str(R.string.book_official_edition, "إصدار رسمي - تنوير"),
             fileSizeMb = sizeMb,
             fileUrl = asset.browser_download_url,
             thumbnailUrl = null,
@@ -717,33 +718,33 @@ object BookParser {
     private fun mapSubject(sub: String): Triple<String, String, String> {
         val s = sub.lowercase()
         return when {
-            s.contains("neighborhoodsactivities") -> Triple("biology_act", "الأنشطة والتجارب - الأحياء", "🧬")
-            s.contains("neighborhoods") -> Triple("biology", "الأحياء (علم الأحياء)", "🧬")
-            s.contains("chemistryactivities") -> Triple("chemistry_act", "الأنشطة والتجارب - الكيمياء", "🧪")
-            s.contains("chemistry") -> Triple("chemistry", "الكيمياء", "🧪")
-            s.contains("physicsactivities") -> Triple("physics_act", "الأنشطة والتجارب - الفيزياء", "⚡")
-            s.contains("physics") || s.contains("فيز") -> Triple("physics", "الفيزياء", "⚡")
-            s.contains("englishpubils") || s.contains("englishpupils") -> Triple("english", "اللغة الإنجليزية (كتاب الطالب)", "🇬🇧")
-            s.contains("englishwork") -> Triple("english_work", "اللغة الإنجليزية (كتاب الأنشطة)", "🇬🇧")
-            s.contains("english") || s.contains("إنجليز") || s.contains("انجليز") -> Triple("english", "اللغة الإنجليزية", "🇬🇧")
-            s.contains("syntax") -> Triple("syntax", "النحو والصرف والقواعد", "📖")
-            s.contains("literature") -> Triple("literature", "الأدب والنصوص والبلاغة", "📖")
-            s.contains("reading") -> Triple("reading", "القراءة والمطالعة", "📖")
-            s.contains("arabic") || s.contains("عرب") -> Triple("arabic", "اللغة العربية", "📖")
-            s.contains("sirprophet") -> Triple("sirah", "السيرة النبوية الشريفة", "🕌")
-            s.contains("hadith") -> Triple("hadith", "الحديث الشريف وعلومه", "🕌")
-            s.contains("eman") -> Triple("eman", "الإيمان والتربية الإيمانية", "✨")
-            s.contains("quran") || s.contains("قرآن") || s.contains("قران") -> Triple("quran", "القرآن الكريم وتلاوته", "✨")
-            s.contains("islam") || s.contains("إسلام") || s.contains("اسلام") -> Triple("islamic", "التربية الإسلامية", "🕌")
-            s.contains("nationaleducation") -> Triple("civics", "التربية الوطنية", "🇾🇪")
-            s.contains("ymenisociety") -> Triple("yemen_society", "المجتمع اليمني والقضايا المعاصرة", "🇾🇪")
-            s.contains("civic") || s.contains("وطن") -> Triple("civics", "التربية الوطنية", "🇾🇪")
-            s.contains("geographic") || s.contains("geography") || s.contains("جغراف") -> Triple("geography", "الجغرافيا", "🧭")
-            s.contains("history") || s.contains("تاريخ") -> Triple("history", "التاريخ", "🏛️")
-            s.contains("math") || s.contains("رياض") -> Triple("math", "الرياضيات", "📐")
-            s.contains("science") || s.contains("علوم") -> Triple("science", "العلوم", "🔬")
-            s.contains("computer") || s.contains("حاس") -> Triple("computer", "الحاسوب وتكنولوجيا المعلومات", "💻")
-            s.contains("bio") || s.contains("أحياء") || s.contains("احياء") -> Triple("biology", "الأحياء", "🧬")
+            s.contains("neighborhoodsactivities") -> Triple("biology_act", AppLocaleManager.str(R.string.book_subject_biology_act, "الأنشطة والتجارب - الأحياء"), "🧬")
+            s.contains("neighborhoods") -> Triple("biology", AppLocaleManager.str(R.string.book_subject_biology_full, "الأحياء (علم الأحياء)"), "🧬")
+            s.contains("chemistryactivities") -> Triple("chemistry_act", AppLocaleManager.str(R.string.book_subject_chemistry_act, "الأنشطة والتجارب - الكيمياء"), "🧪")
+            s.contains("chemistry") -> Triple("chemistry", AppLocaleManager.str(R.string.school_subject_chemistry, "الكيمياء"), "🧪")
+            s.contains("physicsactivities") -> Triple("physics_act", AppLocaleManager.str(R.string.book_subject_physics_act, "الأنشطة والتجارب - الفيزياء"), "⚡")
+            s.contains("physics") || s.contains("فيز") -> Triple("physics", AppLocaleManager.str(R.string.school_subject_physics, "الفيزياء"), "⚡")
+            s.contains("englishpubils") || s.contains("englishpupils") -> Triple("english", AppLocaleManager.str(R.string.book_subject_english_pupil, "اللغة الإنجليزية (كتاب الطالب)"), "🇬🇧")
+            s.contains("englishwork") -> Triple("english_work", AppLocaleManager.str(R.string.book_subject_english_work, "اللغة الإنجليزية (كتاب الأنشطة)"), "🇬🇧")
+            s.contains("english") || s.contains("إنجليز") || s.contains("انجليز") -> Triple("english", AppLocaleManager.str(R.string.school_subject_english, "اللغة الإنجليزية"), "🇬🇧")
+            s.contains("syntax") -> Triple("syntax", AppLocaleManager.str(R.string.book_subject_syntax, "النحو والصرف والقواعد"), "📖")
+            s.contains("literature") -> Triple("literature", AppLocaleManager.str(R.string.book_subject_literature, "الأدب والنصوص والبلاغة"), "📖")
+            s.contains("reading") -> Triple("reading", AppLocaleManager.str(R.string.book_subject_reading, "القراءة والمطالعة"), "📖")
+            s.contains("arabic") || s.contains("عرب") -> Triple("arabic", AppLocaleManager.str(R.string.school_subject_arabic, "اللغة العربية"), "📖")
+            s.contains("sirprophet") -> Triple("sirah", AppLocaleManager.str(R.string.book_subject_sirah, "السيرة النبوية الشريفة"), "🕌")
+            s.contains("hadith") -> Triple("hadith", AppLocaleManager.str(R.string.book_subject_hadith, "الحديث الشريف وعلومه"), "🕌")
+            s.contains("eman") -> Triple("eman", AppLocaleManager.str(R.string.book_subject_eman, "الإيمان والتربية الإيمانية"), "✨")
+            s.contains("quran") || s.contains("قرآن") || s.contains("قران") -> Triple("quran", AppLocaleManager.str(R.string.book_subject_quran_recitation, "القرآن الكريم وتلاوته"), "✨")
+            s.contains("islam") || s.contains("إسلام") || s.contains("اسلام") -> Triple("islamic", AppLocaleManager.str(R.string.school_subject_islamic, "التربية الإسلامية"), "🕌")
+            s.contains("nationaleducation") -> Triple("civics", AppLocaleManager.str(R.string.school_subject_civics, "التربية الوطنية"), "🇾🇪")
+            s.contains("ymenisociety") -> Triple("yemen_society", AppLocaleManager.str(R.string.book_subject_yemen_society, "المجتمع اليمني والقضايا المعاصرة"), "🇾🇪")
+            s.contains("civic") || s.contains("وطن") -> Triple("civics", AppLocaleManager.str(R.string.school_subject_civics, "التربية الوطنية"), "🇾🇪")
+            s.contains("geographic") || s.contains("geography") || s.contains("جغراف") -> Triple("geography", AppLocaleManager.str(R.string.school_subject_geography, "الجغرافيا"), "🧭")
+            s.contains("history") || s.contains("تاريخ") -> Triple("history", AppLocaleManager.str(R.string.school_subject_history, "التاريخ"), "🏛️")
+            s.contains("math") || s.contains("رياض") -> Triple("math", AppLocaleManager.str(R.string.school_subject_math, "الرياضيات"), "📐")
+            s.contains("science") || s.contains("علوم") -> Triple("science", AppLocaleManager.str(R.string.school_subject_science, "العلوم"), "🔬")
+            s.contains("computer") || s.contains("حاس") -> Triple("computer", AppLocaleManager.str(R.string.school_subject_computer, "الحاسوب وتكنولوجيا المعلومات"), "💻")
+            s.contains("bio") || s.contains("أحياء") || s.contains("احياء") -> Triple("biology", AppLocaleManager.str(R.string.school_subject_biology, "الأحياء"), "🧬")
             else -> Triple(sub, sub.replaceFirstChar { it.uppercase() }, "📕")
         }
     }

@@ -1,5 +1,6 @@
 package com.magd.tanweer.util
 
+import com.magd.tanweer.R
 import com.magd.tanweer.data.local.BookEntity
 import com.magd.tanweer.data.model.CatalogBookItem
 import com.magd.tanweer.data.model.BooksCatalogResponse
@@ -27,7 +28,7 @@ data class CanonicalBook(
         gradeId = gradeId,
         subjectId = subjectId,
         title = title,
-        edition = edition ?: "إصدار رسمي - المناهج المعتمدة",
+        edition = edition ?: AppLocaleManager.str(R.string.book_edition_official_curriculum, "إصدار رسمي - المناهج المعتمدة"),
         fileSizeMb = fileSizeMb,
         fileUrl = fileUrl,
         thumbnailUrl = null,
@@ -90,31 +91,31 @@ object BookCatalogResolver {
     fun mapSubjectMeta(subjectKey: String): Triple<String, String, String> {
         val norm = normalizeSubjectKey(subjectKey)
         return when (norm) {
-            "biology_act" -> Triple("biology_act", "الأنشطة والتجارب - الأحياء", "🧬")
-            "biology" -> Triple("biology", "علم الأحياء", "🧬")
-            "chemistry_act" -> Triple("chemistry_act", "الأنشطة والتجارب - الكيمياء", "🧪")
-            "chemistry" -> Triple("chemistry", "الكيمياء", "🧪")
-            "physics_act" -> Triple("physics_act", "الأنشطة والتجارب - الفيزياء", "⚡")
-            "physics" -> Triple("physics", "الفيزياء", "⚡")
-            "english_pupils" -> Triple("english_pupils", "اللغة الإنجليزية (كتاب الطالب)", "🇬🇧")
-            "english_work" -> Triple("english_work", "اللغة الإنجليزية (كتاب الأنشطة)", "🇬🇧")
-            "english" -> Triple("english", "اللغة الإنجليزية", "🇬🇧")
-            "syntax" -> Triple("syntax", "النحو والصرف والقواعد", "📖")
-            "literature" -> Triple("literature", "الأدب والنصوص والبلاغة", "📖")
-            "reading" -> Triple("reading", "القراءة والمطالعة", "📖")
-            "arabic" -> Triple("arabic", "اللغة العربية", "📖")
-            "sirah" -> Triple("sirah", "السيرة النبوية الشريفة", "🕌")
-            "hadith" -> Triple("hadith", "الحديث الشريف وعلومه", "🕌")
-            "eman" -> Triple("eman", "الإيمان والتربية الإيمانية", "✨")
-            "quran" -> Triple("quran", "القرآن الكريم وتلاوته", "✨")
-            "islamic" -> Triple("islamic", "التربية الإسلامية", "🕌")
-            "civics" -> Triple("civics", "التربية الوطنية", "🇾🇪")
-            "yemen_society" -> Triple("yemen_society", "المجتمع اليمني والقضايا المعاصرة", "🇾🇪")
-            "geography" -> Triple("geography", "الجغرافيا", "🧭")
-            "history" -> Triple("history", "التاريخ", "🏛️")
-            "math" -> Triple("math", "الرياضيات", "📐")
-            "science" -> Triple("science", "العلوم", "🔬")
-            "computer" -> Triple("computer", "الحاسوب وتكنولوجيا المعلومات", "💻")
+            "biology_act" -> Triple("biology_act", AppLocaleManager.str(R.string.book_subject_biology_act, "الأنشطة والتجارب - الأحياء"), "🧬")
+            "biology" -> Triple("biology", AppLocaleManager.str(R.string.book_subject_biology_full, "الأحياء (علم الأحياء)"), "🧬")
+            "chemistry_act" -> Triple("chemistry_act", AppLocaleManager.str(R.string.book_subject_chemistry_act, "الأنشطة والتجارب - الكيمياء"), "🧪")
+            "chemistry" -> Triple("chemistry", AppLocaleManager.str(R.string.school_subject_chemistry, "الكيمياء"), "🧪")
+            "physics_act" -> Triple("physics_act", AppLocaleManager.str(R.string.book_subject_physics_act, "الأنشطة والتجارب - الفيزياء"), "⚡")
+            "physics" -> Triple("physics", AppLocaleManager.str(R.string.school_subject_physics, "الفيزياء"), "⚡")
+            "english_pupils" -> Triple("english_pupils", AppLocaleManager.str(R.string.book_subject_english_pupil, "اللغة الإنجليزية (كتاب الطالب)"), "🇬🇧")
+            "english_work" -> Triple("english_work", AppLocaleManager.str(R.string.book_subject_english_work, "اللغة الإنجليزية (كتاب الأنشطة)"), "🇬🇧")
+            "english" -> Triple("english", AppLocaleManager.str(R.string.school_subject_english, "اللغة الإنجليزية"), "🇬🇧")
+            "syntax" -> Triple("syntax", AppLocaleManager.str(R.string.book_subject_syntax, "النحو والصرف والقواعد"), "📖")
+            "literature" -> Triple("literature", AppLocaleManager.str(R.string.book_subject_literature, "الأدب والنصوص والبلاغة"), "📖")
+            "reading" -> Triple("reading", AppLocaleManager.str(R.string.book_subject_reading, "القراءة والمطالعة"), "📖")
+            "arabic" -> Triple("arabic", AppLocaleManager.str(R.string.school_subject_arabic, "اللغة العربية"), "📖")
+            "sirah" -> Triple("sirah", AppLocaleManager.str(R.string.book_subject_sirah, "السيرة النبوية الشريفة"), "🕌")
+            "hadith" -> Triple("hadith", AppLocaleManager.str(R.string.book_subject_hadith, "الحديث الشريف وعلومه"), "🕌")
+            "eman" -> Triple("eman", AppLocaleManager.str(R.string.book_subject_eman, "الإيمان والتربية الإيمانية"), "✨")
+            "quran" -> Triple("quran", AppLocaleManager.str(R.string.book_subject_quran_recitation, "القرآن الكريم وتلاوته"), "✨")
+            "islamic" -> Triple("islamic", AppLocaleManager.str(R.string.school_subject_islamic, "التربية الإسلامية"), "🕌")
+            "civics" -> Triple("civics", AppLocaleManager.str(R.string.school_subject_civics, "التربية الوطنية"), "🇾🇪")
+            "yemen_society" -> Triple("yemen_society", AppLocaleManager.str(R.string.book_subject_yemen_society, "المجتمع اليمني والقضايا المعاصرة"), "🇾🇪")
+            "geography" -> Triple("geography", AppLocaleManager.str(R.string.school_subject_geography, "الجغرافيا"), "🧭")
+            "history" -> Triple("history", AppLocaleManager.str(R.string.school_subject_history, "التاريخ"), "🏛️")
+            "math" -> Triple("math", AppLocaleManager.str(R.string.school_subject_math, "الرياضيات"), "📐")
+            "science" -> Triple("science", AppLocaleManager.str(R.string.book_subject_science, "العلوم"), "🔬")
+            "computer" -> Triple("computer", AppLocaleManager.str(R.string.school_subject_computer, "الحاسوب وتكنولوجيا المعلومات"), "💻")
             else -> Triple(norm, norm.replaceFirstChar { it.uppercase() }, "📕")
         }
     }
@@ -138,17 +139,17 @@ object BookCatalogResolver {
         val canonicalId = getCanonicalBookId(gradePart, normSubjId, partNumber)
 
         val partAr = when {
-            subjectPart.contains("activities") -> "كتاب الأنشطة والتجارب العملية"
-            subjectPart.contains("pupil") || subjectPart.contains("pubil") -> "كتاب الطالب (Pupils Book)"
-            subjectPart.contains("work") -> "كتاب التدريبات (Workbook)"
-            partNumber == null || partNumber == 0 -> "كتاب المنهج الكامل"
-            partNumber == 1 -> "الجزء الأول"
-            partNumber == 2 -> "الجزء الثاني"
-            partNumber == 3 -> "الجزء الثالث"
-            else -> "الجزء $partNumber"
+            subjectPart.contains("activities") -> AppLocaleManager.str(R.string.book_part_activities, "كتاب الأنشطة والتجارب العملية")
+            subjectPart.contains("pupil") || subjectPart.contains("pubil") -> AppLocaleManager.str(R.string.book_part_pupil, "كتاب الطالب (Pupils Book)")
+            subjectPart.contains("work") -> AppLocaleManager.str(R.string.book_part_workbook, "كتاب التدريبات (Workbook)")
+            partNumber == null || partNumber == 0 -> AppLocaleManager.str(R.string.book_part_full, "كتاب المنهج الكامل")
+            partNumber == 1 -> AppLocaleManager.str(R.string.book_part_1, "الجزء الأول")
+            partNumber == 2 -> AppLocaleManager.str(R.string.book_part_2, "الجزء الثاني")
+            partNumber == 3 -> AppLocaleManager.str(R.string.book_part_3, "الجزء الثالث")
+            else -> AppLocaleManager.str(R.string.book_part_numbered, "الجزء %1\$d", partNumber)
         }
 
-        val title = "كتاب $subjectName ($partAr)"
+        val title = AppLocaleManager.str(R.string.book_title_pattern, "كتاب %1\$s (%2\$s)", subjectName, partAr)
         val sizeMb = Math.round((asset.size.toDouble() / (1024.0 * 1024.0)) * 10.0) / 10.0
 
         return BookEntity(
@@ -156,7 +157,7 @@ object BookCatalogResolver {
             gradeId = gradePart,
             subjectId = normSubjId,
             title = title,
-            edition = "إصدار رسمي - المناهج المعتمدة",
+            edition = AppLocaleManager.str(R.string.book_edition_official_curriculum, "إصدار رسمي - المناهج المعتمدة"),
             fileSizeMb = sizeMb,
             fileUrl = asset.browser_download_url,
             thumbnailUrl = null,
@@ -174,14 +175,14 @@ object BookCatalogResolver {
 
         val subjectName = if (item.subject_name.isNotBlank()) item.subject_name else defaultSubjName
         val subjectIcon = if (item.subject_icon.isNotBlank()) item.subject_icon else defaultSubjIcon
-        val title = if (item.title.isNotBlank()) item.title else "كتاب $subjectName"
+        val title = if (item.title.isNotBlank()) item.title else AppLocaleManager.str(R.string.book_title_simple, "كتاب %1\$s", subjectName)
 
         return BookEntity(
             id = canonicalId,
             gradeId = item.grade_id,
             subjectId = normSubjId,
             title = title,
-            edition = item.edition ?: "إصدار معتمد - المناهج الدراسية",
+            edition = item.edition ?: AppLocaleManager.str(R.string.book_edition_approved_curriculum, "إصدار معتمد - المناهج الدراسية"),
             fileSizeMb = if (item.size_mb > 0) item.size_mb else (item.size_bytes.toDouble() / (1024 * 1024)),
             fileUrl = item.download_url,
             thumbnailUrl = null,

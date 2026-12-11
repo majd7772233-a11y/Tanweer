@@ -22,11 +22,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.magd.tanweer.BuildConfig
+import com.magd.tanweer.R
 import com.magd.tanweer.data.remote.SystemVersionResponse
 import com.magd.tanweer.ui.TanweerViewModel
 import com.magd.tanweer.ui.components.GlassButton
@@ -49,17 +51,18 @@ fun VersionCheckScreen(
     val installedVersionCode = BuildConfig.VERSION_CODE
 
     var isChecking by remember { mutableStateOf(false) }
-    var lastCheckedTime by remember { mutableStateOf<String?>("لم يتم الفحص بعد") }
+    val notCheckedLabel = stringResource(R.string.version_not_checked)
+    var lastCheckedTime by remember { mutableStateOf<String?>(notCheckedLabel) }
     var checkErrorMessage by remember { mutableStateOf<String?>(null) }
     var versionInfoState by remember { mutableStateOf<AppVersionInfo?>(null) }
 
     val defaultChangelog = listOf(
-        "✨ نظام الحوكمة الموحد والتصويت الشامل على القرارات المدرسية",
-        "📷 ماسح السبورة الذكي عالي الدقة ومعالجة التباين التلقائي",
-        "📚 مكتبة المناهج الذكية مع إدارة متقدمة للتخزين والذاكرة",
-        "🛡️ محرك الصلاحيات الهرمي وتأمين ترقيات الرتب المدرسية",
-        "🚀 دعم واسع للأجهزة بدءاً من Android 6.0 (API 23+) فما فوق",
-        "🔄 دعم العمل بدون اتصال مع حفظ محلي وإعادة محاولة تلقائية عند توفر الإنترنت"
+        stringResource(R.string.version_changelog_1),
+        stringResource(R.string.version_changelog_2),
+        stringResource(R.string.version_changelog_3),
+        stringResource(R.string.version_changelog_4),
+        stringResource(R.string.version_changelog_5),
+        stringResource(R.string.version_changelog_6)
     )
 
     fun performVersionCheck() {
@@ -71,17 +74,17 @@ fun VersionCheckScreen(
             result.fold(
                 onSuccess = { res ->
                     versionInfoState = res
-                    lastCheckedTime = "منذ لحظات"
+                    lastCheckedTime = context.getString(R.string.version_moments_ago)
                     if (res.isUpdateAvailable) {
-                        Toast.makeText(context, "يتوفر تحديث جديد: الإصدار ${res.currentVersionName} 🚀", Toast.LENGTH_LONG).show()
+                        Toast.makeText(context, context.getString(R.string.version_update_available_toast, res.currentVersionName), Toast.LENGTH_LONG).show()
                     } else {
-                        Toast.makeText(context, "أنت تستخدم أحدث إصدار معتمد من تـنـويـر ✓", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, context.getString(R.string.version_up_to_date), Toast.LENGTH_SHORT).show()
                     }
                 },
                 onFailure = { err ->
-                    checkErrorMessage = err.localizedMessage ?: "تعذر الوصول إلى خادم التحديثات"
-                    lastCheckedTime = "فشل الاتصال"
-                    Toast.makeText(context, "تعذر فحص التحديثات: تأكد من اتصال الإنترنت", Toast.LENGTH_SHORT).show()
+                    checkErrorMessage = err.localizedMessage ?: context.getString(R.string.version_server_unreachable)
+                    lastCheckedTime = context.getString(R.string.version_connection_failed)
+                    Toast.makeText(context, context.getString(R.string.version_check_failed_toast), Toast.LENGTH_SHORT).show()
                 }
             )
         }
@@ -133,7 +136,7 @@ fun VersionCheckScreen(
                     }
 
                     Text(
-                        text = "منظومة تـنـويـر التعليمية",
+                        text = stringResource(R.string.version_hero_title),
                         fontSize = tanweerTextSize(20f),
                         fontWeight = FontWeight.Black,
                         color = TextPrimary
@@ -144,7 +147,7 @@ fun VersionCheckScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         GlassPill(
-                            text = "الإصدار $installedVersionName",
+                            text = stringResource(R.string.version_badge_version, installedVersionName),
                             color = CyanAccent,
                             bgColor = CyanGlow
                         )
@@ -154,14 +157,14 @@ fun VersionCheckScreen(
                             bgColor = GlassSurface
                         )
                         GlassPill(
-                            text = if (isUpdateAvailable) "يتوفر تحديث ⚠️" else "نسخة رسمية ✓",
+                            text = if (isUpdateAvailable) stringResource(R.string.version_badge_update) else stringResource(R.string.version_badge_official),
                             color = if (isUpdateAvailable) WarmAmber else EmeraldGreen,
                             bgColor = if (isUpdateAvailable) WarmAmber.copy(alpha = 0.15f) else EmeraldGreen.copy(alpha = 0.15f)
                         )
                     }
 
                     Text(
-                        text = "المنصة التعاونية المدرسية الذكية للطلاب والمعلمين وإدارات المدارس",
+                        text = stringResource(R.string.version_hero_subtitle),
                         fontSize = tanweerTextSize(12f),
                         color = TextSecondary,
                         textAlign = TextAlign.Center,
@@ -175,7 +178,7 @@ fun VersionCheckScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         GlassButton(
-                            text = if (isChecking) "جاري الفحص من السيرفر..." else "فحص التحديثات الآن 🔄",
+                            text = if (isChecking) stringResource(R.string.version_checking_btn) else stringResource(R.string.version_check_btn),
                             icon = Icons.Default.Refresh,
                             onClick = { performVersionCheck() },
                             modifier = Modifier.weight(1f),
@@ -184,7 +187,7 @@ fun VersionCheckScreen(
                     }
 
                     Text(
-                        text = "آخر فحص: ${lastCheckedTime ?: "الآن"}",
+                        text = stringResource(R.string.version_last_checked, lastCheckedTime ?: stringResource(R.string.version_now)),
                         fontSize = tanweerTextSize(11f),
                         color = TextMuted
                     )
@@ -227,7 +230,7 @@ fun VersionCheckScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = "يتوفر إصدار جديد (${versionInfo.currentVersionName})",
+                                        text = stringResource(R.string.version_new_available, versionInfo.currentVersionName),
                                         fontSize = tanweerTextSize(14f),
                                         fontWeight = FontWeight.Bold,
                                         color = if (versionInfo.isMandatory) Color(0xFFFF5252) else WarmAmber
@@ -239,7 +242,11 @@ fun VersionCheckScreen(
                                     )
                                 }
                                 Text(
-                                    text = "تاريخ الإطلاق: ${versionInfo.releaseDate ?: "معتمد"} • إصدار جهازك: v${versionInfo.installedVersionName}",
+                                    text = stringResource(
+                                        R.string.version_release_meta,
+                                        versionInfo.releaseDate ?: stringResource(R.string.version_approved_date),
+                                        versionInfo.installedVersionName
+                                    ),
                                     fontSize = tanweerTextSize(11f),
                                     color = TextSecondary
                                 )
@@ -248,7 +255,7 @@ fun VersionCheckScreen(
 
                         if (versionInfo.isMandatory) {
                             Text(
-                                text = "⚠️ هذا التحديث إلزامي لضمان توافق البيانات وأمان الحساب المدرسي.",
+                                text = stringResource(R.string.version_mandatory_notice),
                                 fontSize = tanweerTextSize(12f),
                                 color = Color(0xFFFF8A80),
                                 fontWeight = FontWeight.SemiBold
@@ -262,7 +269,7 @@ fun VersionCheckScreen(
 
                         if (isApkDownloaded) {
                             GlassButton(
-                                text = "فحص الحزمة وتثبيت التحديث الآن 📦",
+                                text = stringResource(R.string.version_install_downloaded_btn),
                                 icon = Icons.Default.InstallMobile,
                                 color = EmeraldGreen,
                                 onClick = {
@@ -275,7 +282,7 @@ fun VersionCheckScreen(
                                         is com.magd.tanweer.util.ApkVerificationResult.Valid -> {
                                             Toast.makeText(
                                                 context,
-                                                "تم التحقق بنجاح من سلامة الحزمة الرسمية (v${verification.versionName}) ✓",
+                                                context.getString(R.string.version_apk_verified_toast, verification.versionName),
                                                 Toast.LENGTH_SHORT
                                             ).show()
                                             AppVersionManager.launchPackageInstaller(context, expectedApkFile)
@@ -283,7 +290,7 @@ fun VersionCheckScreen(
                                         is com.magd.tanweer.util.ApkVerificationResult.Invalid -> {
                                             Toast.makeText(
                                                 context,
-                                                "فشل التحقق من الملف: ${verification.reason}",
+                                                context.getString(R.string.version_apk_invalid_toast, verification.reason),
                                                 Toast.LENGTH_LONG
                                             ).show()
                                         }
@@ -293,7 +300,7 @@ fun VersionCheckScreen(
                             )
                         } else if (!versionInfo.directApkUrl.isNullOrBlank()) {
                             GlassButton(
-                                text = "تنزيل ملف التحديث الرسمي (APK) 📥",
+                                text = stringResource(R.string.version_download_apk_btn),
                                 icon = Icons.Default.Download,
                                 color = EmeraldGreen,
                                 onClick = {
@@ -308,7 +315,7 @@ fun VersionCheckScreen(
                         }
 
                         Text(
-                            text = "ℹ️ وفق معايير أمان أندرويد، يتطلب التثبيت تأكيدك عبر مثبت الحزم الرسمي، ولا يتم تثبيت أي تطبيق صامتاً.",
+                            text = stringResource(R.string.version_android_install_note),
                             fontSize = tanweerTextSize(11f),
                             color = TextMuted,
                             textAlign = TextAlign.Center,
@@ -317,7 +324,7 @@ fun VersionCheckScreen(
 
                         // Honest Web Page button
                         GlassButton(
-                            text = "الانتقال إلى صفحة الإصدار في المتصفح 🌐",
+                            text = stringResource(R.string.version_open_browser_btn),
                             icon = Icons.Default.OpenInBrowser,
                             color = WarmAmber,
                             onClick = {
@@ -325,7 +332,7 @@ fun VersionCheckScreen(
                                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(versionInfo.webpageUrl))
                                     context.startActivity(intent)
                                 } catch (e: Exception) {
-                                    Toast.makeText(context, "تعذر فتح المتصفح", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.version_browser_error), Toast.LENGTH_SHORT).show()
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -355,13 +362,13 @@ fun VersionCheckScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "وضع عدم الاتصال / تعذر فحص الخادم",
+                                text = stringResource(R.string.version_offline_title),
                                 fontSize = tanweerTextSize(14f),
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimary
                             )
                             Text(
-                                text = checkErrorMessage ?: "يرجى التحقق من الشبكة لمعرفة آخر الإصدارات",
+                                text = checkErrorMessage ?: stringResource(R.string.version_offline_default_msg),
                                 fontSize = tanweerTextSize(11f),
                                 color = TextSecondary
                             )
@@ -391,13 +398,13 @@ fun VersionCheckScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "أنت تستخدم أحدث إصدار معتمد من تـنـويـر ✓",
+                                text = stringResource(R.string.version_up_to_date),
                                 fontSize = tanweerTextSize(14f),
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimary
                             )
                             Text(
-                                text = "النسخة الحالية $installedVersionName مثبتة ومحدثة بالكامل",
+                                text = stringResource(R.string.version_installed_subtitle, installedVersionName),
                                 fontSize = tanweerTextSize(11f),
                                 color = TextSecondary
                             )
@@ -410,7 +417,7 @@ fun VersionCheckScreen(
         // Changelog Section
         item {
             Text(
-                text = "سجل التحديثات والميزات الجديدة في الإصدار ${versionInfo?.currentVersionName ?: installedVersionName}:",
+                text = stringResource(R.string.version_changelog_heading, versionInfo?.currentVersionName ?: installedVersionName),
                 fontSize = tanweerTextSize(14f),
                 fontWeight = FontWeight.Bold,
                 color = CyanAccent,
@@ -447,14 +454,14 @@ fun VersionCheckScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "📱 معلومات بيئة التشغيل والتوافق المعتمدة:",
+                        text = stringResource(R.string.version_compat_heading),
                         fontSize = tanweerTextSize(13f),
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
-                    Text("• متوافق مع كافة أجهزة Android بدءاً من Android 6.0 (API 23+) فما فوق", fontSize = tanweerTextSize(12f), color = TextSecondary)
-                    Text("• واجهات مستخدم حديثة مبنية بتقنية Jetpack Compose و Material 3", fontSize = tanweerTextSize(12f), color = TextSecondary)
-                    Text("• قاعدة بيانات Room المحلية عالية الأداء والمعزولة أمنيًا مع دعم كامل لنمط Offline-First", fontSize = tanweerTextSize(12f), color = TextSecondary)
+                    Text(stringResource(R.string.version_compat_1), fontSize = tanweerTextSize(12f), color = TextSecondary)
+                    Text(stringResource(R.string.version_compat_2), fontSize = tanweerTextSize(12f), color = TextSecondary)
+                    Text(stringResource(R.string.version_compat_3), fontSize = tanweerTextSize(12f), color = TextSecondary)
                 }
             }
         }

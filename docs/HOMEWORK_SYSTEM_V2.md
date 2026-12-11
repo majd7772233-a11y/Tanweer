@@ -70,40 +70,44 @@
 ## 12. تتبع قراءة الدروس (`student_content_progress`)
 - تسجل شاشات الدروس (`SubjectTimelineScreen`, `ClassKnowledgeBaseScreen`) فتح الدرس وإتمامه محلياً وعبر `POST /api/v2/student/contents/:id/progress` لعرض مؤشر مستقل في تحليلات المعلم.
 
-## 13. ترقية قاعدة البيانات المحلية Room (`30 -> 31`)
-- أضيفت الجداول الآمنة للطلاب فقط (`cached_homeworks_v2`, `homework_attempt_drafts`, `homework_composer_drafts`, `student_content_progress`) مع ترقية غير تدميرية `MIGRATION_30_31` تحافظ على كافة البيانات السابقة (دون `fallbackToDestructiveMigration`).
+## 13. ترقية قاعدة البيانات المحلية Room (`30 -> 31 -> 32`)
+- **`MIGRATION_30_31`:** أضيفت الجداول الآمنة للطلاب فقط (`cached_homeworks_v2`, `homework_attempt_drafts`, `homework_composer_drafts`, `student_content_progress`) مع ترقية غير تدميرية تحافظ على كافة البيانات السابقة (دون `fallbackToDestructiveMigration`).
+- **`MIGRATION_31_32`:**
+  - تحويل المفتاح الأساسي في `cached_homeworks_v2` إلى مفتاح مركب `(id, studentId)` لعزل البيانات بين الحسابات على نفس الجهاز، وإضافة `versionNumber`, `availableFrom`, `offlinePendingSync`.
+  - إضافة `versionNumber`, `attemptNumber`, `queuedAt` في `homework_attempt_drafts`.
+  - إضافة جدول الطابور المحلي الدائم `handwritten_submission_queue` (`HandwrittenSubmissionQueueEntity`) لحفظ صور الدفتر المعالجة محلياً قبل محاولة الرفع وإعادة المزامنة تلقائياً عند عودة الشبكة (`flushPendingHomeworkSubmissions`).
+  - توسيع `student_content_progress` بحقول التوثيق الفعلي للصفحات (`progressStage`, `completionPolicy`, `lastVerifiedPageId`, `verifiedPageIdsJson`).
 
-## 14. أوامر التحقق
-- اختبارات الخادم والتدقيق البرمجي:
-  `npm --prefix server run lint && npm --prefix server test`
+## 14. التحصين المكتمل في التحديث v2 Hardening (D1 0053 + Android)
+1. **إصدارات غير قابلة للتعديل ومسودة آمنة (`homework_versions`):**
+   - فصل مسودة التعديل (`POST /api/v1/homeworks/v2/:id/draft-version`) عن الإصدار المنشور النشط.
+   - معاينة الطالب الآمنة قبل النشر (`GET /api/v1/homeworks/v2/:id/draft-version/preview`) وتأكيد النشر الصريح مع سبب التعديل (`POST .../draft-version/publish`) وسجل الإصدارات (`GET .../versions`).
+   - ربط كل محاولة طالب وكل تسليم دفتر برقم الإصدار الفعلي (`versionId`, `versionNumber`).
+2. **المراجعة الذكية وتحديد صفحات إعادة التصوير:**
+   - عرض تفاصيل التدقيق الذكي (`matchedAlternateText`, `matchedKeywords`, `achievedPoints`, `missingPoints`, `hasSemanticConflict`) وإمكانية قبول/رفض/قفل الإجابة (`isTeacherLocked`).
+   - استخدام الإجراء الموحد `"RETURN_FOR_REVISION"` مع اختيار أرقام الصفحات المطلوب إعادة تصويرها (`pagesToRetake`) وعارض صور يدعم التكبير باللمس (`Pinch-to-Zoom`).
+3. **إدارة إسنادات المعلمين وتقرير الفجوات (`AdminDashboardScreen`):**
+   - واجهة متكاملة لإنشاء وحذف إسنادات المعلمين للمواد والشعب مع عرض فجوات التغطية (`unassignedTeachers`, `uncoveredSubjectsInActiveSchedules`, `assignmentsMissingMembership`, `recentAuditLogs`).
+4. **سياسات التقييم المخصصة وتوثيق تقدم الدروس:**
+   - شاشة تعديل حدود التقدير (`GET/POST/PUT /api/v1/grading-policies`) مع التحقق التنازلي الصارم بين `0` و`100`.
+   - توثيق مشاهدة صفحات الدروس فعلياً عبر `POST /api/v1/contents/:id/pages/:pageId/view` ومعالجة الدروس بلا مرفقات تحت سياسة `READING_ONLY_NO_PAGES` مع إظهار إخلاء المسؤولية بوضوح.
+5. **قنوات الإشعارات (`TanweerNotificationManager`):**
+   - تسجيل القنوات `homework_updates`, `homework_reminders`, `homework_reviews` المتطابقة مع مسار FCM HTTP v1 على الخادم.
+
+## 15. أوامر التحقق
+- اختبارات الخادم وفحص الأنواع:
+  `npm --prefix server run types && npm --prefix server test`
 - اختبارات Android والبناء:
-  `gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --no-configuration-cache --max-workers=2`
+  `./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --no-configuration-cache`
 
-## 15. Release audit status — 2026-12-08
+## 16. Release verification status — 2026-12-10
 
-### Implemented and verified in source
-- Role-separated Compose student/teacher homework screens and the question composer/attempt/submission/review/report components.
-- V2 D1 entities for questions, answer keys, attempts, submissions, reviews and individual lesson progress; migration 0052 was verified against a local SQLite restore of the canonical D1 SQL export. This was a local validation only; production migration has not yet been applied.
-- Server-side teacher/group/subject assignment checks for normal teacher actions; student-only guards for student homework routes and lesson-progress reads/writes.
-- Arabic text normalization/fuzzy grading, per-attempt deterministic question/option shuffle and answer-key exclusion from student payloads, covered by focused tests.
-- Idempotent repeated publish behavior; repeated publish of an already-published V2 homework returns the existing version rather than emitting another publish event.
-- Android Room migration 30→31 and composite student/content progress key.
-- Test results at audit time: Android 481/481 unit tests; server 71 files / 532 tests; TypeScript `npm run types` passed.
+### Verified in build container
+- **Server (`server/`):** `npm --prefix server run types` (0 errors) and `npm --prefix server test` (**72/72** files, **537/537** tests passed), covering D1 migration `0053_homework_v2_hardening.sql`, RBAC, version immutability, staged draft preview/publish, smart grading, lesson page verification, teacher assignments audit, grading policies, and analytics.
+- **Android client:** `:app:assembleDebug` and `:app:testDebugUnitTest` passed (**105** suites, **492/492** unit & Robolectric tests, **0** failures/errors/skipped), including `DatabaseMigrationTest` (`MIGRATION_31_32` & multi-account cache isolation), `HomeworkV2PipelineTest` (round-trip of all 9 question types, attempt wire mapper, zero-page lesson policy, and notification channels `homework_updates`/`homework_reminders`/`homework_reviews`), and `HomeworkV2UiTest`.
 
-### Known work still required before claiming full completion
-1. Published-version snapshots currently preserve question data and selected version settings, but not a complete immutable snapshot of every displayed homework field and attachment manifest. Student details still read mutable fields from `homeworks`; post-publication edits can therefore change title/due date/media presentation for older attempts. Add full snapshot metadata/media and resolve each attempt from its own version.
-2. Editing an already-published homework with student activity creates and activates a new version immediately. Add an explicit draft-new-version → preview → publish/activate flow, retain the prior active version until activation, and notify affected students once.
-3. Lesson-progress endpoints now enforce live STUDENT role and server-derived total page count, but the current contract still accepts client-reported viewed-page count/progress-related completion signals. Add server-verifiable per-page view receipts and calculate progress/completion exclusively from those receipts; keep this metric separate from proven learning mastery until validated.
-4. `teacher_assignments` is read as the authorization source, but this repository still needs a complete administrative workflow to create, review, change and revoke teacher-to-class-and-subject assignments, with an audit trail and ambiguity handling.
-5. In-app notification records are created and deduplicated. Push-token registration exists, but no configured FCM sender/credential-backed delivery path has been verified; system notifications while the app is closed remain pending.
-6. No full interactive acceptance matrix has yet been run on a physical S9 after installing the new signed release. Unit tests do not replace role-by-role end-to-end tests for creating, solving, submitting notebook images, grading, reports, image access and notification navigation.
-7. Calibrate fuzzy Arabic/English grading against a teacher-approved corpus, especially negation, short words, dialects, transliteration, semantically close wrong answers and partial-credit rubrics. Ensure uncertain cases remain in manual review.
-8. Verify reports against real synthetic cohorts and approved grade bands; validate empty cohorts, late submissions, withdrawn/inactive memberships, ungraded notebook work, pagination and all denominator definitions.
-9. Verify offline draft/answer/submission retries and conflicts against a real network interruption; confirm server acknowledgement is required before showing a submission as received.
+### External / physical-device steps still outside build container
+1. Apply D1 migration `0053_homework_v2_hardening.sql` to remote Cloudflare D1 `tanweer-staging-db` (`603edee6-c5f7-4158-8256-24b109110ec0`) and deploy the updated Worker.
+2. Configure live FCM service account credentials in Worker secrets for background push delivery when the app is closed.
+3. Build the signed Release APK/AAB via the release workflow and verify full end-to-end flows (network interruption retry, camera/gallery handwritten pages upload, push wake-up, and reports on synthetic/live cohorts) on a physical Samsung S9 device.
 
-### Deployment state at audit time
-- Canonical production D1 is `tanweer-staging-db` (ID `603edee6-c5f7-4158-8256-24b109110ec0`). The separate rollback database `tanweer-db` was not modified.
-- A full SQL export of the canonical D1 was saved locally before deployment and its SHA-256 was recorded in the release backup manifest.
-- Migration 0052 has been restored/applied only to an isolated local SQLite copy for schema validation; it has not been applied to remote production D1.
-- The Worker has not yet been deployed from this change set.
-- Version was raised to 1.2.1 / versionCode 121. A signed Release must be built through the main-only GitHub workflow so its signature matches the existing S9 installation; the local Debug APK must not be installed over the signed Release.

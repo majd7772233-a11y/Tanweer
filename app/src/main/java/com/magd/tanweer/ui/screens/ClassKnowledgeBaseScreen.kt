@@ -24,12 +24,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.magd.tanweer.R
 import com.magd.tanweer.data.model.*
 import com.magd.tanweer.ui.GroupSyncSource
 import com.magd.tanweer.ui.TanweerViewModel
@@ -76,7 +78,7 @@ fun ClassKnowledgeBaseScreen(
         // Show comprehensive Subject Catalog Grid for selecting any subject without forcing Math
         SubjectHubCatalog(
             subjects = gradeSubjects,
-            gradeName = currentUser?.gradeName ?: "المرحلة الدراسية",
+            gradeName = currentUser?.gradeName ?: stringResource(R.string.kb_default_grade_name),
             onSelectSubject = { subjId ->
                 viewModel.openSubjectKnowledgeBase(subjId)
             },
@@ -141,7 +143,7 @@ fun ClassKnowledgeBaseScreen(
         ) {
             Column {
                 Text(
-                    text = "بنك معرفة المادة ومستودع الدروس 📚",
+                    text = stringResource(R.string.kb_header_title),
                     fontSize = tanweerTextSize(15f),
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
@@ -172,7 +174,7 @@ fun ClassKnowledgeBaseScreen(
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Text(
-                        text = "📚 جميع المواد",
+                        text = stringResource(R.string.kb_all_subjects_chip),
                         fontSize = tanweerTextSize(13f),
                         fontWeight = FontWeight.Bold,
                         color = CyanAccent
@@ -248,7 +250,7 @@ fun ClassKnowledgeBaseScreen(
                                 color = TextPrimary
                             )
                             Text(
-                                text = "شعبة المادة الرسمية • ${currentUser?.gradeName ?: ""}",
+                                text = stringResource(R.string.kb_official_section_subtitle, currentUser?.gradeName ?: ""),
                                 fontSize = tanweerTextSize(12f),
                                 color = TextSecondary
                             )
@@ -264,7 +266,7 @@ fun ClassKnowledgeBaseScreen(
                         ) {
                             Icon(Icons.Default.Book, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("الكتاب", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.kb_book_btn), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -276,10 +278,10 @@ fun ClassKnowledgeBaseScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceAround
                 ) {
-                    KnowledgeStatItem("الدروس", ClassKnowledgeBasePresentationPolicy.countLabel(subjectContents.size, hasContentsSnapshot), themeColor)
-                    KnowledgeStatItem("الواجبات", ClassKnowledgeBasePresentationPolicy.countLabel(subjectHomeworks.size, hasHomeworkSnapshot), WarmAmber)
-                    KnowledgeStatItem("الاختبارات", ClassKnowledgeBasePresentationPolicy.countLabel(subjectExams.size, hasExamsSnapshot), RubyRed)
-                    KnowledgeStatItem("الأسئلة", ClassKnowledgeBasePresentationPolicy.countLabel(subjectIssues.size, hasIssuesSnapshot), EmeraldGreen)
+                    KnowledgeStatItem(stringResource(R.string.kb_stat_lessons), ClassKnowledgeBasePresentationPolicy.countLabel(subjectContents.size, hasContentsSnapshot), themeColor)
+                    KnowledgeStatItem(stringResource(R.string.kb_stat_homework), ClassKnowledgeBasePresentationPolicy.countLabel(subjectHomeworks.size, hasHomeworkSnapshot), WarmAmber)
+                    KnowledgeStatItem(stringResource(R.string.kb_stat_exams), ClassKnowledgeBasePresentationPolicy.countLabel(subjectExams.size, hasExamsSnapshot), RubyRed)
+                    KnowledgeStatItem(stringResource(R.string.kb_stat_questions), ClassKnowledgeBasePresentationPolicy.countLabel(subjectIssues.size, hasIssuesSnapshot), EmeraldGreen)
                 }
             }
         }
@@ -297,27 +299,27 @@ fun ClassKnowledgeBaseScreen(
             Tab(
                 selected = activeTab == 0,
                 onClick = { activeTab = 0 },
-                text = { Text("📅 الدروس (${ClassKnowledgeBasePresentationPolicy.countLabel(subjectContents.size, hasContentsSnapshot)})", fontSize = tanweerTextSize(13f)) }
+                text = { Text(stringResource(R.string.kb_tab_lessons, ClassKnowledgeBasePresentationPolicy.countLabel(subjectContents.size, hasContentsSnapshot)), fontSize = tanweerTextSize(13f)) }
             )
             Tab(
                 selected = activeTab == 1,
                 onClick = { activeTab = 1 },
-                text = { Text("📝 الواجبات (${ClassKnowledgeBasePresentationPolicy.countLabel(subjectHomeworks.size, hasHomeworkSnapshot)})", fontSize = tanweerTextSize(13f)) }
+                text = { Text(stringResource(R.string.kb_tab_homework, ClassKnowledgeBasePresentationPolicy.countLabel(subjectHomeworks.size, hasHomeworkSnapshot)), fontSize = tanweerTextSize(13f)) }
             )
             Tab(
                 selected = activeTab == 2,
                 onClick = { activeTab = 2 },
-                text = { Text("🔴 الاختبارات (${ClassKnowledgeBasePresentationPolicy.countLabel(subjectExams.size, hasExamsSnapshot)})", fontSize = tanweerTextSize(13f)) }
+                text = { Text(stringResource(R.string.kb_tab_exams, ClassKnowledgeBasePresentationPolicy.countLabel(subjectExams.size, hasExamsSnapshot)), fontSize = tanweerTextSize(13f)) }
             )
             Tab(
                 selected = activeTab == 3,
                 onClick = { activeTab = 3 },
-                text = { Text("❓ الأسئلة (${ClassKnowledgeBasePresentationPolicy.countLabel(subjectIssues.size, hasIssuesSnapshot)})", fontSize = tanweerTextSize(13f)) }
+                text = { Text(stringResource(R.string.kb_tab_issues, ClassKnowledgeBasePresentationPolicy.countLabel(subjectIssues.size, hasIssuesSnapshot)), fontSize = tanweerTextSize(13f)) }
             )
             Tab(
                 selected = activeTab == 4,
                 onClick = { activeTab = 4 },
-                text = { Text("📖 الكتاب المدرسي", fontSize = tanweerTextSize(13f)) }
+                text = { Text(stringResource(R.string.kb_tab_book), fontSize = tanweerTextSize(13f)) }
             )
         }
 
@@ -336,26 +338,47 @@ fun ClassKnowledgeBaseScreen(
                     if (subjectContents.isEmpty()) {
                         item {
                             if (hasAuthoritativeSnapshot(scopedContentsSyncState)) {
-                                EmptyStateKnowledge("لا توجد دروس موثقة في ${currentSubject.name} حتى الآن")
+                                EmptyStateKnowledge(stringResource(R.string.kb_empty_lessons, currentSubject.name))
                             } else {
-                                PendingSyncEmptyState("دروس ${currentSubject.name}", scopedContentsSyncState)
+                                PendingSyncEmptyState(stringResource(R.string.kb_pending_lessons, currentSubject.name), scopedContentsSyncState)
                             }
                         }
                     } else {
+                        item {
+                            GlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                backgroundColor = GlassSurface
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.hw_v2_lesson_progress_disclaimer),
+                                    color = TextMuted,
+                                    fontSize = tanweerTextSize(10.5f),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
                         items(subjectContents, key = { it.id }) { item ->
-                            val isDone = contentProgressMap[item.id]?.isCompleted == true
+                            val progress = contentProgressMap[item.id]
                             KnowledgeContentCard(
                                 item = item,
-                                isCompletedByStudent = isDone,
-                                onMarkCompleted = {
-                                    val totalPages = maxOf(1, item.media.size)
+                                progress = progress,
+                                onMarkOpened = {
                                     viewModel.recordLessonProgress(
                                         contentId = item.id,
                                         groupId = activeGroupId,
-                                        viewedPagesCount = totalPages,
-                                        totalPagesCount = totalPages,
-                                        markCompleted = true
+                                        viewedPageIds = emptyList(),
+                                        totalPagesCount = item.media.size
                                     )
+                                },
+                                onAttachmentOpened = { attachment ->
+                                    if (currentUser?.role.equals("STUDENT", ignoreCase = true)) {
+                                        viewModel.recordLessonPageView(
+                                            contentId = item.id,
+                                            pageId = attachment.id,
+                                            groupId = activeGroupId,
+                                            totalPagesCountHint = item.media.size
+                                        )
+                                    }
                                 },
                                 onRequestCorrection = { correctionDialogContent = item }
                             )
@@ -366,9 +389,9 @@ fun ClassKnowledgeBaseScreen(
                     if (subjectHomeworks.isEmpty()) {
                         item {
                             if (hasAuthoritativeSnapshot(scopedHomeworkSyncState)) {
-                                EmptyStateKnowledge("لا توجد واجبات مسجلة لهذه المادة")
+                                EmptyStateKnowledge(stringResource(R.string.kb_empty_homework))
                             } else {
-                                PendingSyncEmptyState("واجبات ${currentSubject.name}", scopedHomeworkSyncState)
+                                PendingSyncEmptyState(stringResource(R.string.kb_pending_homework, currentSubject.name), scopedHomeworkSyncState)
                             }
                         }
                     } else {
@@ -379,7 +402,7 @@ fun ClassKnowledgeBaseScreen(
                                     if (subjectBook != null) {
                                         viewModel.openBookInPdfReader(subjectBook, targetPage = page)
                                     } else {
-                                        Toast.makeText(context, "لم يتم العثور على كتاب المادة", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, context.getString(R.string.kb_book_not_found_toast), Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             )
@@ -390,9 +413,9 @@ fun ClassKnowledgeBaseScreen(
                     if (subjectExams.isEmpty()) {
                         item {
                             if (hasAuthoritativeSnapshot(scopedExamsSyncState)) {
-                                EmptyStateKnowledge("لا توجد اختبارات محددة لهذه المادة")
+                                EmptyStateKnowledge(stringResource(R.string.kb_empty_exams))
                             } else {
-                                PendingSyncEmptyState("اختبارات ${currentSubject.name}", scopedExamsSyncState)
+                                PendingSyncEmptyState(stringResource(R.string.kb_pending_exams, currentSubject.name), scopedExamsSyncState)
                             }
                         }
                     } else {
@@ -405,9 +428,9 @@ fun ClassKnowledgeBaseScreen(
                     if (subjectIssues.isEmpty()) {
                         item {
                             if (hasAuthoritativeSnapshot(scopedIssuesSyncState)) {
-                                EmptyStateKnowledge("لا توجد استفسارات مفتوحة في هذه المادة")
+                                EmptyStateKnowledge(stringResource(R.string.kb_empty_issues))
                             } else {
-                                PendingSyncEmptyState("استفسارات ${currentSubject.name}", scopedIssuesSyncState)
+                                PendingSyncEmptyState(stringResource(R.string.kb_pending_issues, currentSubject.name), scopedIssuesSyncState)
                             }
                         }
                     } else {
@@ -437,7 +460,7 @@ fun ClassKnowledgeBaseScreen(
                                                 color = TextPrimary
                                             )
                                             Text(
-                                                text = "الطبعة الرسمية • ${subjectBook.fileSizeMb} ميغابايت",
+                                                text = stringResource(R.string.kb_book_edition_size, subjectBook.fileSizeMb.toString()),
                                                 fontSize = tanweerTextSize(12f),
                                                 color = TextSecondary
                                             )
@@ -446,16 +469,16 @@ fun ClassKnowledgeBaseScreen(
                                             onClick = { viewModel.openBookInPdfReader(subjectBook) },
                                             colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
                                         ) {
-                                            Text("فتح القارئ 📖", color = Color.Black, fontWeight = FontWeight.Bold)
+                                            Text(stringResource(R.string.kb_open_reader_btn), color = Color.Black, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
                             }
                         } else {
                             if (hasAuthoritativeGradeSnapshot(currentUser?.gradeId, librarySyncGradeId, librarySyncState)) {
-                                EmptyStateKnowledge("لم يتم العثور على ملف الكتاب المنهجي لهذه المادة في المكتبة")
+                                EmptyStateKnowledge(stringResource(R.string.kb_empty_book))
                             } else {
-                                PendingSyncEmptyState("كتاب ${currentSubject.name}", librarySyncState)
+                                PendingSyncEmptyState(stringResource(R.string.kb_pending_book, currentSubject.name), librarySyncState)
                             }
                         }
                     }
@@ -499,12 +522,17 @@ fun KnowledgeStatItem(label: String, value: String, color: Color) {
     }
 }
 @Composable
-fun KnowledgeContentCard(
+internal fun KnowledgeContentCard(
     item: ContentItem,
-    isCompletedByStudent: Boolean = false,
-    onMarkCompleted: (() -> Unit)? = null,
+    progress: com.magd.tanweer.data.model.ContentProgressItem? = null,
+    onMarkOpened: (() -> Unit)? = null,
+    onAttachmentOpened: ((com.magd.tanweer.util.AcademicAttachmentItem) -> Unit)? = null,
     onRequestCorrection: () -> Unit
 ) {
+    val hasPages = item.media.isNotEmpty()
+    val stageLabel = progress?.let {
+        HomeworkV2StatusLabels.lessonProgressStageLabel(it.progressStage, it.completionPolicy)
+    }
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
         backgroundColor = GlassSurface
@@ -525,23 +553,35 @@ fun KnowledgeContentCard(
                         color = CyanAccent
                     )
                     Text(
-                        text = "تاريخ التوثيق: " + item.studyDate,
+                        text = stringResource(R.string.kb_doc_date, item.studyDate),
                         fontSize = tanweerTextSize(11f),
                         color = TextMuted,
                         modifier = Modifier.fillMaxWidth()
                     )
-                }
-                if (onMarkCompleted != null) {
-                    TextButton(onClick = onMarkCompleted) {
+                    if (!stageLabel.isNullOrBlank()) {
                         Text(
-                            text = if (isCompletedByStudent) "✅ مكتمل" else "إتمام الدرس",
+                            text = if (hasPages && progress != null) {
+                                stringResource(R.string.kb_pages_progress, stageLabel, progress.viewedPagesCount, maxOf(progress.totalPagesCount, item.media.size))
+                            } else {
+                                stageLabel
+                            },
+                            fontSize = tanweerTextSize(10.5f),
+                            color = if (progress?.isCompleted == true) EmeraldGreen else WarmAmber,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                if (onMarkOpened != null && !hasPages) {
+                    TextButton(onClick = onMarkOpened) {
+                        Text(
+                            text = if (progress != null) stringResource(R.string.kb_opened_btn) else stringResource(R.string.kb_mark_opened_btn),
                             fontSize = tanweerTextSize(11f),
-                            color = if (isCompletedByStudent) EmeraldGreen else CyanAccent
+                            color = CyanAccent
                         )
                     }
                 }
                 TextButton(onClick = onRequestCorrection) {
-                    Text("❌ تصحيح", fontSize = tanweerTextSize(11f), color = RubyRed)
+                    Text(stringResource(R.string.kb_correction_btn), fontSize = tanweerTextSize(11f), color = RubyRed)
                 }
             }
             if (!item.description.isNull_or_empty()) {
@@ -555,7 +595,10 @@ fun KnowledgeContentCard(
             val attachments = remember(item.media) {
                 AcademicAttachmentPolicy.fromMedia(item.media, NetworkModule.apiBaseUrl)
             }
-            AcademicAttachmentStrip(attachments = attachments)
+            AcademicAttachmentStrip(
+                attachments = attachments,
+                onAttachmentOpened = onAttachmentOpened
+            )
 
         }
     }
@@ -586,7 +629,7 @@ fun KnowledgeHomeworkCard(
                     color = TextPrimary
                 )
                 Text(
-                    text = "موعد التسليم: " + homework.dueDate,
+                    text = stringResource(R.string.kb_due_date_label, homework.dueDate),
                     fontSize = tanweerTextSize(11f),
                     color = WarmAmber,
                     modifier = Modifier.fillMaxWidth()
@@ -606,9 +649,9 @@ fun KnowledgeHomeworkCard(
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = if (pageReference.isRange) {
-                        "📖 الصفحات: ${pageReference.firstPage}–${pageReference.lastPage}"
+                        stringResource(R.string.kb_pages_range_label, pageReference.firstPage, pageReference.lastPage)
                     } else {
-                        "📖 الصفحة: ${pageReference.firstPage}"
+                        stringResource(R.string.kb_page_single_label, pageReference.firstPage)
                     },
                     fontSize = tanweerTextSize(11f),
                     color = CyanAccent,
@@ -621,9 +664,9 @@ fun KnowledgeHomeworkCard(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     val actionLabel = if (pageReference.isRange) {
-                        "فتح بداية النطاق (صفحة ${pageReference.firstPage}) في الكتاب"
+                        stringResource(R.string.kb_open_range_start_btn, pageReference.firstPage)
                     } else {
-                        "فتح صفحة ${pageReference.firstPage} مباشرة في الكتاب"
+                        stringResource(R.string.kb_open_page_btn, pageReference.firstPage)
                     }
                     Text(actionLabel, fontSize = tanweerTextSize(11f), color = CyanAccent, fontWeight = FontWeight.Bold)
                 }
@@ -656,14 +699,14 @@ fun KnowledgeExamCard(exam: ExamItem) {
                     color = RubyRed
                 )
                 Text(
-                    "الموعد: " + exam.examDate,
+                    stringResource(R.string.kb_exam_date_label, exam.examDate),
                     fontSize = tanweerTextSize(11f),
                     color = TextMuted,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
             if (!exam.requiredChapters.isNull_or_empty()) {
-                Text("📚 المطلوب: ${localizedChapterListLabel(exam.requiredChapters)}", fontSize = tanweerTextSize(12f), color = TextSecondary, modifier = Modifier.padding(top = 4.dp))
+                Text(stringResource(R.string.kb_exam_required_label, localizedChapterListLabel(exam.requiredChapters)), fontSize = tanweerTextSize(12f), color = TextSecondary, modifier = Modifier.padding(top = 4.dp))
             }
         }
     }
@@ -723,7 +766,7 @@ fun KnowledgeIssueCard(
                 },
                 supportingContent = {
                     Text(
-                        text = "💬 " + issue.commentsCount.coerceAtLeast(0) + " إجابات",
+                        text = stringResource(R.string.kb_issue_replies_count, issue.commentsCount.coerceAtLeast(0)),
                         fontSize = tanweerTextSize(11f),
                         color = CyanAccent,
                         modifier = Modifier.fillMaxWidth()
@@ -757,12 +800,12 @@ fun CorrectionRequestModal(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("اقتراح تصحيح للدرس ✍️", fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold) },
+        title = { Text(stringResource(R.string.kb_correction_modal_title), fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("عنوان الدرس: ${contentItem.title}", fontSize = tanweerTextSize(12f), color = TextSecondary)
+                Text(stringResource(R.string.kb_correction_lesson_title, contentItem.title), fontSize = tanweerTextSize(12f), color = TextSecondary)
 
-                Text("ما هو الحقل المراد تصويبه؟", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.kb_correction_field_prompt), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -770,36 +813,36 @@ fun CorrectionRequestModal(
                     FilterChip(
                         selected = fieldName == "TITLE",
                         onClick = { fieldName = "TITLE" },
-                        label = { Text("العنوان", fontSize = tanweerTextSize(11f)) }
+                        label = { Text(stringResource(R.string.kb_correction_field_title), fontSize = tanweerTextSize(11f)) }
                     )
                     FilterChip(
                         selected = fieldName == "DESCRIPTION",
                         onClick = { fieldName = "DESCRIPTION" },
-                        label = { Text("الوصف والشرح", fontSize = tanweerTextSize(11f)) }
+                        label = { Text(stringResource(R.string.kb_correction_field_desc), fontSize = tanweerTextSize(11f)) }
                     )
                     FilterChip(
                         selected = fieldName == "STUDY_DATE",
                         onClick = { fieldName = "STUDY_DATE" },
-                        label = { Text("التاريخ", fontSize = tanweerTextSize(11f)) }
+                        label = { Text(stringResource(R.string.kb_correction_field_date), fontSize = tanweerTextSize(11f)) }
                     )
                     FilterChip(
                         selected = fieldName == "PAGE_NUMBERS",
                         onClick = { fieldName = "PAGE_NUMBERS" },
-                        label = { Text("الصفحات", fontSize = tanweerTextSize(11f)) }
+                        label = { Text(stringResource(R.string.kb_correction_field_pages), fontSize = tanweerTextSize(11f)) }
                     )
                 }
 
                 OutlinedTextField(
                     value = proposedValue,
                     onValueChange = { proposedValue = it },
-                    label = { Text("القيمة الصحيحة المقترحة") },
+                    label = { Text(stringResource(R.string.kb_correction_value_label)) },
                     placeholder = {
                         Text(
                             when (fieldName) {
-                                "TITLE" -> "مثال: مراجعة الوحدة الأولى"
-                                "DESCRIPTION" -> "اكتب الشرح والتفاصيل الصحيحة..."
+                                "TITLE" -> stringResource(R.string.kb_correction_placeholder_title)
+                                "DESCRIPTION" -> stringResource(R.string.kb_correction_placeholder_desc)
                                 "STUDY_DATE" -> "YYYY-MM-DD"
-                                else -> "مثال: ص 15-20"
+                                else -> stringResource(R.string.kb_correction_placeholder_pages)
                             }
                         )
                     },
@@ -809,7 +852,7 @@ fun CorrectionRequestModal(
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
-                    label = { Text("سبب ومبرر التصحيح (اختياري)") },
+                    label = { Text(stringResource(R.string.kb_correction_reason_label)) },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -829,11 +872,11 @@ fun CorrectionRequestModal(
                 },
                 enabled = proposedValue.isNotBlank()
             ) {
-                Text("إرسال الاقتراح ✨")
+                Text(stringResource(R.string.kb_correction_submit))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.academic_close_btn)) }
         }
     )
 }
@@ -854,13 +897,13 @@ private fun SubjectHubCatalog(
     ) {
         Column {
             Text(
-                text = "بنك معرفة المواد الدراسية 📚",
+                text = stringResource(R.string.kb_catalog_title),
                 fontSize = tanweerTextSize(18f),
                 fontWeight = FontWeight.Black,
                 color = CyanAccent
             )
             Text(
-                text = "$gradeName • اختر المادة لتصفح مستودعها",
+                text = stringResource(R.string.kb_catalog_subtitle, gradeName),
                 fontSize = tanweerTextSize(12f),
                 color = TextSecondary
             )
@@ -905,7 +948,7 @@ private fun SubjectHubCatalog(
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                         GlassPill(
-                            text = "استعراض المستودع 📂",
+                            text = stringResource(R.string.kb_browse_repo_pill),
                             color = subjColor,
                             bgColor = subjColor.copy(alpha = 0.2f)
                         )

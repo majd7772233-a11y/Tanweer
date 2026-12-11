@@ -192,25 +192,25 @@ fun AcademicHistoryScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "الأرشيف الأكاديمي 🏛️",
+                    text = stringResource(R.string.academic_history_title),
                     fontSize = tanweerTextSize(17f),
                     fontWeight = FontWeight.Bold,
                     color = TextPrimary
                 )
                 Text(
-                    text = "السجل التراكمي للإنجازات والدروس والمواد",
+                    text = stringResource(R.string.academic_history_subtitle),
                     fontSize = tanweerTextSize(12f),
                     color = TextSecondary
                 )
                 if (archiveSyncState.isBusy()) {
                     Text(
-                        text = "جارٍ تحديث أرشيفك من الخادم…",
+                        text = stringResource(R.string.academic_history_syncing),
                         fontSize = tanweerTextSize(10f),
                         color = CyanAccent
                     )
                 } else if (archiveSyncState is com.magd.tanweer.data.model.SyncState.OfflineCached) {
                     Text(
-                        text = "تعرض السجلات المحفوظة محلياً حتى عودة الاتصال.",
+                        text = stringResource(R.string.academic_history_offline_notice),
                         fontSize = tanweerTextSize(10f),
                         color = WarmAmber
                     )
@@ -232,7 +232,7 @@ fun AcademicHistoryScreen(
             ) {
                 Icon(
                     imageVector = Icons.Default.Refresh,
-                    contentDescription = "تحديث الأرشيف الأكاديمي",
+                    contentDescription = stringResource(R.string.academic_history_refresh_cd),
                     tint = CyanAccent
                 )
             }
@@ -274,9 +274,9 @@ fun AcademicHistoryScreen(
                             color = if (isSelected) CyanAccent else TextSecondary
                         )
                         if (isCurrent) {
-                            Text("📍 الحالي", fontSize = tanweerTextSize(11f), color = CyanAccent)
+                            Text(stringResource(R.string.academic_year_current_tag), fontSize = tanweerTextSize(11f), color = CyanAccent)
                         } else {
-                            Text("📦 مؤرشف", fontSize = tanweerTextSize(10f), color = TextMuted)
+                            Text(stringResource(R.string.academic_year_archived_tag), fontSize = tanweerTextSize(10f), color = TextMuted)
                         }
                     }
                 }
@@ -301,7 +301,7 @@ fun AcademicHistoryScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "👤 إنجازاتي ومشاركاتي",
+                    text = stringResource(R.string.academic_mode_personal),
                     fontSize = tanweerTextSize(12f),
                     fontWeight = if (viewMode == 0) FontWeight.Bold else FontWeight.Normal,
                     color = if (viewMode == 0) PurpleAccent else TextSecondary
@@ -319,7 +319,7 @@ fun AcademicHistoryScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "🏫 أرشيف الشعبة للعام",
+                    text = stringResource(R.string.academic_mode_section),
                     fontSize = tanweerTextSize(12f),
                     fontWeight = if (viewMode == 1) FontWeight.Bold else FontWeight.Normal,
                     color = if (viewMode == 1) EmeraldGreen else TextSecondary
@@ -352,19 +352,19 @@ fun AcademicHistoryScreen(
                     ) {
                         Column {
                             Text(
-                                text = "أرشيف العام: $selectedYear",
+                                text = stringResource(R.string.academic_year_card_title, selectedYear),
                                 fontSize = tanweerTextSize(15f),
                                 fontWeight = FontWeight.Bold,
                                 color = CyanAccent
                             )
                             Text(
-                                text = if (selectedYear == currentAcademicYear) "العام الدراسي النشط حالياً" else "سجل مؤرشف ومحفوظ للرجوع إليه",
+                                text = if (selectedYear == currentAcademicYear) stringResource(R.string.academic_year_card_active_sub) else stringResource(R.string.academic_year_card_archived_sub),
                                 fontSize = tanweerTextSize(12f),
                                 color = TextSecondary
                             )
                         }
                         GlassPill(
-                            text = if (!hasArchiveSnapshot && totalYearItemsCount == 0) "جارٍ التحقق من الأرشيف"
+                            text = if (!hasArchiveSnapshot && totalYearItemsCount == 0) stringResource(R.string.academic_checking_pill)
                                    else if (viewMode == 0) stringResource(R.string.academic_archive_personal_summary, myCompletedHomeworks.size, myPersonalLessons.size)
                                    else stringResource(R.string.academic_archive_group_summary, totalYearItemsCount),
                             color = if (viewMode == 0) PurpleAccent else EmeraldGreen,
@@ -390,14 +390,14 @@ fun AcademicHistoryScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "📊 النطاق الأكاديمي: ${archiveReport.startDate} إلى ${archiveReport.endDate}",
+                                text = stringResource(R.string.academic_range_label, archiveReport.startDate, archiveReport.endDate),
                                 fontSize = tanweerTextSize(12f),
                                 color = TextSecondary
                             )
                             if (archiveReport.isArchivedPastYear) {
-                                GlassPill(text = "سنة مؤرشفة 🔒", color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.15f))
+                                GlassPill(text = stringResource(R.string.academic_status_archived_year), color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.15f))
                             } else {
-                                GlassPill(text = "سنة دراسية جارية 🟢", color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.15f))
+                                GlassPill(text = stringResource(R.string.academic_status_active_year), color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.15f))
                             }
                         }
                         Row(
@@ -413,8 +413,8 @@ fun AcademicHistoryScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("الفصل الدراسي الأول", fontSize = tanweerTextSize(11f), color = TextSecondary)
-                                    Text(if (!hasArchiveSnapshot && totalYearItemsCount == 0) "—" else "${archiveReport.semester1Lessons} درس • ${archiveReport.semester1Homeworks} واجب", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent)
+                                    Text(stringResource(R.string.academic_semester_1), fontSize = tanweerTextSize(11f), color = TextSecondary)
+                                    Text(if (!hasArchiveSnapshot && totalYearItemsCount == 0) "—" else stringResource(R.string.academic_semester_counts, archiveReport.semester1Lessons, archiveReport.semester1Homeworks), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent)
                                 }
                             }
                             Box(
@@ -426,8 +426,8 @@ fun AcademicHistoryScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("الفصل الدراسي الثاني", fontSize = tanweerTextSize(11f), color = TextSecondary)
-                                    Text(if (!hasArchiveSnapshot && totalYearItemsCount == 0) "—" else "${archiveReport.semester2Lessons} درس • ${archiveReport.semester2Homeworks} واجب", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = PurpleAccent)
+                                    Text(stringResource(R.string.academic_semester_2), fontSize = tanweerTextSize(11f), color = TextSecondary)
+                                    Text(if (!hasArchiveSnapshot && totalYearItemsCount == 0) "—" else stringResource(R.string.academic_semester_counts, archiveReport.semester2Lessons, archiveReport.semester2Homeworks), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = PurpleAccent)
                                 }
                             }
                         }
@@ -452,14 +452,14 @@ fun AcademicHistoryScreen(
                             ) {
                                 Text("📦", fontSize = tanweerTextSize(32f))
                                 Text(
-                                    text = "لا توجد سجلات محفوظة للشعبة في عام $selectedYear",
+                                    text = stringResource(R.string.academic_empty_year_title, selectedYear),
                                     fontSize = tanweerTextSize(14f),
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary,
                                     textAlign = TextAlign.Center
                                 )
                                 Text(
-                                    text = "تُعرض الأعوام التي تحتوي على سجلات فعلية، ويظل العام الحالي ${currentAcademicYear} متاحاً حتى قبل تسجيل أول نشاط.",
+                                    text = stringResource(R.string.academic_empty_year_subtitle, currentAcademicYear),
                                     fontSize = tanweerTextSize(12f),
                                     color = TextSecondary,
                                     textAlign = TextAlign.Center
@@ -467,7 +467,7 @@ fun AcademicHistoryScreen(
                             }
                         }
                     } else {
-                        PendingSyncEmptyState(dataLabel = "الأرشيف الأكاديمي", syncState = archiveSyncState)
+                        PendingSyncEmptyState(dataLabel = stringResource(R.string.academic_pending_label), syncState = archiveSyncState)
                     }
                 }
             } else if (viewMode == 0) {
@@ -485,13 +485,13 @@ fun AcademicHistoryScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "📊 ملخص أدائي الشخصي في $selectedYear",
+                                    text = stringResource(R.string.academic_personal_summary_title, selectedYear),
                                     fontSize = tanweerTextSize(14f),
                                     fontWeight = FontWeight.Bold,
                                     color = PurpleAccent
                                 )
                                 GlassPill(
-                                    text = currentUser?.fullName ?: "طالب",
+                                    text = currentUser?.fullName ?: stringResource(R.string.academic_student_fallback),
                                     color = CyanAccent,
                                     bgColor = CyanAccent.copy(alpha = 0.15f)
                                 )
@@ -502,11 +502,11 @@ fun AcademicHistoryScreen(
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text("${myCompletedHomeworks.size}", fontSize = tanweerTextSize(18f), fontWeight = FontWeight.Bold, color = EmeraldGreen)
-                                    Text("واجبات منجزة", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                                    Text(stringResource(R.string.academic_stat_completed_hw), fontSize = tanweerTextSize(11f), color = TextSecondary)
                                 }
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text("${myPersonalLessons.size}", fontSize = tanweerTextSize(18f), fontWeight = FontWeight.Bold, color = CyanAccent)
-                                    Text("دروس وثقتها", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                                    Text(stringResource(R.string.academic_stat_documented_lessons), fontSize = tanweerTextSize(11f), color = TextSecondary)
                                 }
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text("${yearHomeworks.size}", fontSize = tanweerTextSize(18f), fontWeight = FontWeight.Bold, color = WarmAmber)
@@ -520,7 +520,7 @@ fun AcademicHistoryScreen(
                 // Personal Lessons
                 item {
                     Text(
-                        text = "📖 الدروس التي وثقتها شخصياً (${myPersonalLessons.size})",
+                        text = stringResource(R.string.academic_personal_lessons_heading, myPersonalLessons.size),
                         fontSize = tanweerTextSize(13f),
                         fontWeight = FontWeight.Bold,
                         color = CyanAccent,
@@ -532,7 +532,7 @@ fun AcademicHistoryScreen(
                     item {
                         GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface.copy(alpha = 0.3f)) {
                             Text(
-                                text = "لم تقم بتوثيق دروس للشعبة تحت هذا العام بعد. يمكنك استخدام زر الإضافة لتوثيق حصصك.",
+                                text = stringResource(R.string.academic_personal_lessons_empty),
                                 fontSize = tanweerTextSize(12f),
                                 color = TextMuted,
                                 modifier = Modifier.padding(8.dp)
@@ -559,15 +559,14 @@ fun AcademicHistoryScreen(
                                 GlassMetadataBlock(
                                     badges = {
                                         GlassPill(
-                                            text = "موثق بواسطةك",
+                                            text = stringResource(R.string.academic_documented_by_you),
                                             color = EmeraldGreen,
                                             bgColor = EmeraldGreen.copy(alpha = 0.12f)
                                         )
                                     },
                                     supportingContent = {
                                         Text(
-                                            text = "تاريخ الحصة: " + lesson.studyDate + " • " +
-                                                lesson.viewsCount + " مشاهدة (انقر للمعاينة 👁️)",
+                                            text = stringResource(R.string.academic_lesson_meta_preview, lesson.studyDate, lesson.viewsCount),
                                             fontSize = tanweerTextSize(11f),
                                             color = TextSecondary,
                                             modifier = Modifier.fillMaxWidth()
@@ -582,7 +581,7 @@ fun AcademicHistoryScreen(
                 // Personal Completed Homeworks
                 item {
                     Text(
-                        text = "✅ الواجبات التي أنجزتها (${myCompletedHomeworks.size})",
+                        text = stringResource(R.string.academic_personal_hw_heading, myCompletedHomeworks.size),
                         fontSize = tanweerTextSize(13f),
                         fontWeight = FontWeight.Bold,
                         color = EmeraldGreen,
@@ -594,7 +593,7 @@ fun AcademicHistoryScreen(
                     item {
                         GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface.copy(alpha = 0.3f)) {
                             Text(
-                                text = "لا توجد واجبات مكتملة مسجلة في هذا العام الدراسي حتى الآن.",
+                                text = stringResource(R.string.academic_personal_hw_empty),
                                 fontSize = tanweerTextSize(12f),
                                 color = TextMuted,
                                 modifier = Modifier.padding(8.dp)
@@ -613,7 +612,7 @@ fun AcademicHistoryScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "📝 واجب " + hw.subjectName + ": " + hw.title,
+                                    text = stringResource(R.string.academic_hw_item_title, hw.subjectName, hw.title),
                                     fontSize = tanweerTextSize(13f),
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary
@@ -621,14 +620,14 @@ fun AcademicHistoryScreen(
                                 GlassMetadataBlock(
                                     badges = {
                                         GlassPill(
-                                            text = "مكتمل ✓",
+                                            text = stringResource(R.string.academic_hw_completed_badge),
                                             color = EmeraldGreen,
                                             bgColor = EmeraldGreen.copy(alpha = 0.15f)
                                         )
                                     },
                                     supportingContent = {
                                         Text(
-                                            text = "تاريخ التسليم: " + hw.dueDate + " (انقر للتفاصيل 👁️)",
+                                            text = stringResource(R.string.academic_hw_due_preview, hw.dueDate),
                                             fontSize = tanweerTextSize(11f),
                                             color = TextSecondary,
                                             modifier = Modifier.fillMaxWidth()
@@ -682,7 +681,7 @@ fun AcademicHistoryScreen(
                                     Column {
                                         Text(subject.name, fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = TextPrimary)
                                         Text(
-                                            text = "${subjContents.size} دروس • ${subjHomeworks.size} واجبات • ${subjExams.size} اختبارات",
+                                            text = stringResource(R.string.academic_subject_counts, subjContents.size, subjHomeworks.size, subjExams.size),
                                             fontSize = tanweerTextSize(11f),
                                             color = TextMuted
                                         )
@@ -692,7 +691,7 @@ fun AcademicHistoryScreen(
                                 IconButton(onClick = { expanded = !expanded }) {
                                     Icon(
                                         imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ChevronRight,
-                                        contentDescription = "عرض التفاصيل",
+                                        contentDescription = stringResource(R.string.academic_view_details_cd),
                                         tint = subjColor
                                     )
                                 }
@@ -712,9 +711,9 @@ fun AcademicHistoryScreen(
                                             .background(GlassBorderSubtle)
                                     )
 
-                                    Text("📚 الدروس الموثقة (${subjContents.size}):", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent)
+                                    Text(stringResource(R.string.academic_subject_lessons_heading, subjContents.size), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent)
                                     if (subjContents.isEmpty() && hasArchiveSnapshot) {
-                                        Text("لا توجد دروس مسجلة تحت هذا العام", fontSize = tanweerTextSize(11f), color = TextMuted)
+                                        Text(stringResource(R.string.academic_subject_lessons_empty), fontSize = tanweerTextSize(11f), color = TextMuted)
                                     } else {
                                         subjContents.take(5).forEach { c ->
                                             Row(
@@ -733,9 +732,9 @@ fun AcademicHistoryScreen(
                                         }
                                     }
 
-                                    Text("📝 الواجبات والمشاريع (${subjHomeworks.size}):", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = WarmAmber)
+                                    Text(stringResource(R.string.academic_subject_hw_heading, subjHomeworks.size), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = WarmAmber)
                                     if (subjHomeworks.isEmpty() && hasArchiveSnapshot) {
-                                        Text("لا توجد واجبات مسجلة", fontSize = tanweerTextSize(11f), color = TextMuted)
+                                        Text(stringResource(R.string.academic_subject_hw_empty), fontSize = tanweerTextSize(11f), color = TextMuted)
                                     } else {
                                         subjHomeworks.take(5).forEach { hw ->
                                             Row(
@@ -748,15 +747,15 @@ fun AcademicHistoryScreen(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text("  • ${hw.title} (التسليم: ${hw.dueDate})", fontSize = tanweerTextSize(12f), color = TextSecondary, modifier = Modifier.weight(1f))
+                                                Text(stringResource(R.string.academic_subject_hw_due_item, hw.title, hw.dueDate), fontSize = tanweerTextSize(12f), color = TextSecondary, modifier = Modifier.weight(1f))
                                                 Text("👁️", fontSize = tanweerTextSize(12f))
                                             }
                                         }
                                     }
 
-                                    Text("🔴 الاختبارات والتقييمات (${subjExams.size}):", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = RubyRed)
+                                    Text(stringResource(R.string.academic_subject_exams_heading, subjExams.size), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = RubyRed)
                                     if (subjExams.isEmpty() && hasArchiveSnapshot) {
-                                        Text("لا توجد اختبارات مسجلة", fontSize = tanweerTextSize(11f), color = TextMuted)
+                                        Text(stringResource(R.string.academic_subject_exams_empty), fontSize = tanweerTextSize(11f), color = TextMuted)
                                     } else {
                                         subjExams.take(5).forEach { ex ->
                                             Row(
@@ -783,7 +782,7 @@ fun AcademicHistoryScreen(
                                         colors = ButtonDefaults.buttonColors(containerColor = subjColor.copy(alpha = 0.2f)),
                                         shape = RoundedCornerShape(10.dp)
                                     ) {
-                                        Text("فتح مساحة المادة الكاملة 🚀", fontSize = tanweerTextSize(12f), color = subjColor, fontWeight = FontWeight.Bold)
+                                        Text(stringResource(R.string.academic_open_kb_btn), fontSize = tanweerTextSize(12f), color = subjColor, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -798,7 +797,17 @@ fun AcademicHistoryScreen(
     previewContent?.let { content ->
         AcademicContentPreviewDialog(
             content = content,
-            onDismiss = { previewContent = null }
+            onDismiss = { previewContent = null },
+            onAttachmentOpened = { attachment ->
+                if (currentUser?.role.equals("STUDENT", ignoreCase = true)) {
+                    viewModel.recordLessonPageView(
+                        contentId = content.id,
+                        pageId = attachment.id,
+                        groupId = content.groupId.ifBlank { activeGroupId },
+                        totalPagesCountHint = content.media.size
+                    )
+                }
+            }
         )
     }
 
@@ -818,9 +827,10 @@ fun AcademicHistoryScreen(
 }
 
 @Composable
-fun AcademicContentPreviewDialog(
+internal fun AcademicContentPreviewDialog(
     content: com.magd.tanweer.data.model.ContentItem,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onAttachmentOpened: ((com.magd.tanweer.util.AcademicAttachmentItem) -> Unit)? = null
 ) {
     val attachments = remember(content.media) {
         AcademicAttachmentPolicy.fromMedia(content.media, NetworkModule.apiBaseUrl)
@@ -833,7 +843,7 @@ fun AcademicContentPreviewDialog(
                 onClick = onDismiss,
                 colors = ButtonDefaults.buttonColors(containerColor = CyanAccent)
             ) {
-                Text("إغلاق المعاينة", color = TextOnAccent)
+                Text(stringResource(R.string.academic_close_preview), color = TextOnAccent)
             }
         },
         title = {
@@ -872,12 +882,12 @@ fun AcademicContentPreviewDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("📅 تاريخ الدرس: ${content.studyDate}", fontSize = tanweerTextSize(12f), color = TextSecondary)
-                    Text("👤 الموثق: ${content.authorName}", fontSize = tanweerTextSize(12f), color = TextSecondary)
+                    Text(stringResource(R.string.academic_preview_lesson_date, content.studyDate), fontSize = tanweerTextSize(12f), color = TextSecondary)
+                    Text(stringResource(R.string.academic_preview_author, content.authorName), fontSize = tanweerTextSize(12f), color = TextSecondary)
                 }
 
                 if (content.authorGradeSection.isNotBlank()) {
-                    Text("🏫 الشعبة: ${content.authorGradeSection}", fontSize = tanweerTextSize(11f), color = TextMuted)
+                    Text(stringResource(R.string.academic_preview_section, content.authorGradeSection), fontSize = tanweerTextSize(11f), color = TextMuted)
                 }
 
                 Box(
@@ -888,9 +898,9 @@ fun AcademicContentPreviewDialog(
                         .padding(12.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("محتوى الدرس والشرح:", fontSize = tanweerTextSize(11f), color = TextMuted)
+                        Text(stringResource(R.string.academic_preview_lesson_body_label), fontSize = tanweerTextSize(11f), color = TextMuted)
                         Text(
-                            text = (content.description ?: "").ifBlank { "لا يوجد وصف إضافي مكتوب لهذا الدرس." },
+                            text = (content.description ?: "").ifBlank { stringResource(R.string.academic_preview_lesson_no_desc) },
                             fontSize = tanweerTextSize(13f),
                             color = TextPrimary
                         )
@@ -898,15 +908,18 @@ fun AcademicContentPreviewDialog(
                 }
 
                 if (attachments.isNotEmpty()) {
-                    AcademicAttachmentStrip(attachments = attachments)
+                    AcademicAttachmentStrip(
+                        attachments = attachments,
+                        onAttachmentOpened = onAttachmentOpened
+                    )
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("👁️ المشاهدات: ${content.viewsCount}", fontSize = tanweerTextSize(11f), color = TextMuted)
-                    Text("👍 المفيدة: ${content.usefulCount}", fontSize = tanweerTextSize(11f), color = TextMuted)
+                    Text(stringResource(R.string.academic_preview_views, content.viewsCount), fontSize = tanweerTextSize(11f), color = TextMuted)
+                    Text(stringResource(R.string.academic_preview_useful, content.usefulCount), fontSize = tanweerTextSize(11f), color = TextMuted)
                 }
             }
         },
@@ -927,14 +940,14 @@ fun AcademicHomeworkPreviewDialog(
                 onClick = onDismiss,
                 colors = ButtonDefaults.buttonColors(containerColor = WarmAmber)
             ) {
-                Text("إغلاق", color = TextOnAccent)
+                Text(stringResource(R.string.academic_close_btn), color = TextOnAccent)
             }
         },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("📝", fontSize = tanweerTextSize(22f))
                 Column {
-                    Text(text = "واجب مادة ${homework.subjectName}", fontSize = tanweerTextSize(13f), color = WarmAmber, fontWeight = FontWeight.Bold)
+                    Text(text = stringResource(R.string.academic_preview_hw_subject, homework.subjectName), fontSize = tanweerTextSize(13f), color = WarmAmber, fontWeight = FontWeight.Bold)
                     Text(text = homework.title, fontSize = tanweerTextSize(15f), color = TextPrimary, fontWeight = FontWeight.Bold)
                 }
             }
@@ -945,14 +958,14 @@ fun AcademicHomeworkPreviewDialog(
                     badges = {
                         val isOfficialHw = homework.taskType == "OFFICIAL" || homework.taskType == "HOMEWORK"
                         GlassPill(
-                            text = if (isOfficialHw) "واجب رسمي معتمد ⭐" else "واجب تشاركي",
+                            text = if (isOfficialHw) stringResource(R.string.academic_preview_hw_official) else stringResource(R.string.academic_preview_hw_shared),
                             color = if (isOfficialHw) WarmAmber else CyanAccent,
                             bgColor = (if (isOfficialHw) WarmAmber else CyanAccent).copy(alpha = 0.15f)
                         )
                     },
                     supportingContent = {
                         Text(
-                            text = "📅 تاريخ التسليم: " + homework.dueDate,
+                            text = stringResource(R.string.academic_preview_hw_due, homework.dueDate),
                             fontSize = tanweerTextSize(12f),
                             color = TextSecondary,
                             modifier = Modifier.fillMaxWidth()
@@ -968,10 +981,10 @@ fun AcademicHomeworkPreviewDialog(
                         .padding(12.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("الأسئلة والصفحات المطلوبة:", fontSize = tanweerTextSize(11f), color = TextMuted)
+                        Text(stringResource(R.string.academic_preview_hw_questions_label), fontSize = tanweerTextSize(11f), color = TextMuted)
                         val hwDesc = homework.details ?: homework.questionNumbers ?: homework.pageNumbers ?: ""
                         Text(
-                            text = hwDesc.ifBlank { "لا توجد تفاصيل إضافية مسجلة للواجب." },
+                            text = hwDesc.ifBlank { stringResource(R.string.academic_preview_hw_no_details) },
                             fontSize = tanweerTextSize(13f),
                             color = TextPrimary
                         )
@@ -1003,14 +1016,14 @@ fun AcademicExamPreviewDialog(
                 onClick = onDismiss,
                 colors = ButtonDefaults.buttonColors(containerColor = RubyRed)
             ) {
-                Text("إغلاق", color = TextOnAccent)
+                Text(stringResource(R.string.academic_close_btn), color = TextOnAccent)
             }
         },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("📑", fontSize = tanweerTextSize(22f))
                 Column {
-                    Text(text = "اختبار مادة ${exam.subjectName}", fontSize = tanweerTextSize(13f), color = RubyRed, fontWeight = FontWeight.Bold)
+                    Text(text = stringResource(R.string.academic_preview_exam_subject, exam.subjectName), fontSize = tanweerTextSize(13f), color = RubyRed, fontWeight = FontWeight.Bold)
                     Text(text = exam.title, fontSize = tanweerTextSize(15f), color = TextPrimary, fontWeight = FontWeight.Bold)
                 }
             }
@@ -1027,7 +1040,7 @@ fun AcademicExamPreviewDialog(
                     },
                     supportingContent = {
                         Text(
-                            text = "📅 موعد الاختبار: " + exam.examDate,
+                            text = stringResource(R.string.academic_preview_exam_date, exam.examDate),
                             fontSize = tanweerTextSize(12f),
                             color = TextSecondary,
                             modifier = Modifier.fillMaxWidth()
@@ -1043,9 +1056,9 @@ fun AcademicExamPreviewDialog(
                         .padding(12.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("المنهج والملاحظات المشمولة في الاختبار:", fontSize = tanweerTextSize(11f), color = TextMuted)
+                        Text(stringResource(R.string.academic_preview_exam_syllabus_label), fontSize = tanweerTextSize(11f), color = TextMuted)
                         Text(
-                            text = (exam.notes ?: "").ifBlank { "كافة الدروس السابقة مشمولة ضمن الاختبار." },
+                            text = (exam.notes ?: "").ifBlank { stringResource(R.string.academic_preview_exam_default_notes) },
                             fontSize = tanweerTextSize(13f),
                             color = TextPrimary
                         )

@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magd.tanweer.R
 import com.magd.tanweer.data.model.ProfileChangeRequestItem
+import com.magd.tanweer.data.model.SchoolHierarchy
 import com.magd.tanweer.ui.TanweerViewModel
 import com.magd.tanweer.ui.components.GlassButton
 import com.magd.tanweer.ui.components.GlassCard
@@ -188,8 +189,13 @@ private fun ProfileChangeInboxCard(
             Text(
                 listOfNotNull(
                     currentName.takeIf { it.isNotBlank() },
-                    currentGrade.takeIf { it.isNotBlank() }?.let { "الصف $it" },
-                    currentSection.takeIf { it.isNotBlank() }?.let { "الشعبة $it" }
+                    currentGrade.takeIf { it.isNotBlank() }?.let { grade ->
+                        grade.toIntOrNull()?.let(SchoolHierarchy::getGradeName)
+                            ?: stringResource(R.string.profile_change_grade_numbered, grade)
+                    },
+                    currentSection.takeIf { it.isNotBlank() }?.let { sec ->
+                        stringResource(R.string.profile_change_section_numbered, SchoolHierarchy.getSectionArabicName(sec))
+                    }
                 ).joinToString(" • "),
                 color = TextMuted
             )
@@ -197,8 +203,13 @@ private fun ProfileChangeInboxCard(
             Text(
                 listOfNotNull(
                     requestedName,
-                    requestedGrade?.let { "الصف $it" },
-                    requestedSection?.let { "الشعبة $it" }
+                    requestedGrade?.let { grade ->
+                        grade.toIntOrNull()?.let(SchoolHierarchy::getGradeName)
+                            ?: stringResource(R.string.profile_change_grade_numbered, grade)
+                    },
+                    requestedSection?.let { sec ->
+                        stringResource(R.string.profile_change_section_numbered, SchoolHierarchy.getSectionArabicName(sec))
+                    }
                 ).joinToString(" • "),
                 color = TextPrimary
             )

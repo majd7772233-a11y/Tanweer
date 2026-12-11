@@ -244,7 +244,7 @@ fun PdfReaderScreen(
                     })
                     isTtsReady = languageReady
                     if (!languageReady) {
-                        Toast.makeText(context, "لا تتوفر لغة قراءة مدعومة في محرك تحويل النص إلى كلام على هذا الجهاز.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(context, context.getString(R.string.pdf_tts_no_lang), Toast.LENGTH_LONG).show()
                     }
                 }
             }
@@ -504,7 +504,7 @@ fun PdfReaderScreen(
                 activeSpeechFinalUtteranceId = null
             }
             isAudioPlaying = false
-            Toast.makeText(context, "تعذر على محرك الصوت بدء القراءة. تحقق من تثبيت الصوت العربي في إعدادات تحويل النص إلى كلام.", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, context.getString(R.string.pdf_tts_speak_error), Toast.LENGTH_LONG).show()
             return false
         }
 
@@ -517,7 +517,7 @@ fun PdfReaderScreen(
         if (!isTtsReady || ttsEngine == null) {
             Toast.makeText(
                 context,
-                if (ttsEngine == null) "محرك القراءة الصوتية ما زال قيد التهيئة." else "لا توجد لغة صوتية مدعومة على هذا الجهاز.",
+                if (ttsEngine == null) context.getString(R.string.pdf_tts_initializing) else context.getString(R.string.pdf_tts_no_supported_voice),
                 Toast.LENGTH_LONG
             ).show()
             return
@@ -552,12 +552,12 @@ fun PdfReaderScreen(
                     if (pageNotes.isBlank() && pageVocab.isBlank()) {
                         Toast.makeText(
                             context,
-                            "لم يعثر القارئ على طبقة نصية في هذه الصفحة. قد تكون الصفحة صورة ممسوحة ضوئياً؛ لا يتوفر OCR في القارئ حالياً.",
+                            context.getString(R.string.pdf_tts_no_text_layer),
                             Toast.LENGTH_LONG
                         ).show()
                         return@launch
                     }
-                    Toast.makeText(context, "لا يوجد نص رقمي قابل للاستخراج؛ ستتم قراءة ملاحظاتك ومفرداتك فقط.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, context.getString(R.string.pdf_tts_notes_only_fallback), Toast.LENGTH_LONG).show()
                     val notesRead = listOf(pageNotes, pageVocab)
                         .filter { it.isNotBlank() }
                         .joinToString(". ")
@@ -598,16 +598,16 @@ fun PdfReaderScreen(
             // MY_NOTES mode
             val pageNotes = notesList.filter { it.pageIndex == currentPageIndex }.joinToString(". ") { it.noteText }
             val pageVocab = vocabList.filter { it.pageIndex == currentPageIndex }.joinToString(". ") { "${it.word}: ${it.meaning}" }
-            val baseNarration = "كتاب ${book.title}، ملاحظات ومفردات الصفحة ${currentPageIndex + 1} من $totalPages."
+            val baseNarration = context.getString(R.string.pdf_tts_notes_header, book.title, currentPageIndex + 1, totalPages)
             val parts = mutableListOf(baseNarration)
             if (pageNotes.isNotBlank()) {
-                parts.add("ملاحظاتك الدراسية: $pageNotes")
+                parts.add(context.getString(R.string.pdf_tts_notes_prefix, pageNotes))
             }
             if (pageVocab.isNotBlank()) {
-                parts.add("المفردات والمصطلحات: $pageVocab")
+                parts.add(context.getString(R.string.pdf_tts_vocab_prefix, pageVocab))
             }
             if (pageNotes.isBlank() && pageVocab.isBlank()) {
-                parts.add("لم تقم بإضافة ملاحظات أو مصطلحات لهذه الصفحة بعد.")
+                parts.add(context.getString(R.string.pdf_tts_no_notes_or_vocab))
             }
             val textToRead = parts.joinToString(". ")
             val requestId = "reader-${java.util.UUID.randomUUID()}"
@@ -667,43 +667,43 @@ fun PdfReaderScreen(
     // Export all notes & vocabulary as formatted Markdown
     fun exportNotesAsMarkdown() {
         val sb = StringBuilder()
-        sb.append("# ملاحظات ومفردات كتاب: ${book.title}\n")
-        sb.append("المادة: ${book.subjectName}\n")
+        sb.append(context.getString(R.string.pdf_export_title, book.title))
+        sb.append(context.getString(R.string.pdf_export_subject, book.subjectName))
         val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        sb.append("تاريخ التصدير: $todayStr\n\n")
-        sb.append("## الملاحظات والمسودات (${notesList.size}):\n")
+        sb.append(context.getString(R.string.pdf_export_date, todayStr))
+        sb.append(context.getString(R.string.pdf_export_notes_heading, notesList.size))
         if (notesList.isEmpty()) {
-            sb.append("لا توجد ملاحظات مسجلة بعد.\n")
+            sb.append(context.getString(R.string.pdf_export_no_notes))
         } else {
             notesList.sortedBy { it.pageIndex }.forEach { note ->
-                sb.append("- **صفحة ${note.pageIndex + 1}**: ${note.noteText}\n")
+                sb.append(context.getString(R.string.pdf_export_note_item, note.pageIndex + 1, note.noteText))
             }
         }
-        sb.append("\n## المعجم والمفردات (${vocabList.size}):\n")
+        sb.append(context.getString(R.string.pdf_export_vocab_heading, vocabList.size))
         if (vocabList.isEmpty()) {
-            sb.append("لا توجد مفردات مسجلة بعد.\n")
+            sb.append(context.getString(R.string.pdf_export_no_vocab))
         } else {
             vocabList.sortedBy { it.pageIndex }.forEach { v ->
-                sb.append("- **${v.word}** (صفحة ${v.pageIndex + 1}): ${v.meaning}\n")
+                sb.append(context.getString(R.string.pdf_export_vocab_item, v.word, v.pageIndex + 1, v.meaning))
             }
         }
         val markdownText = sb.toString()
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("ملاحظات كتاب ${book.title}", markdownText))
+        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(context.getString(R.string.pdf_export_clip_label, book.title), markdownText))
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "ملاحظات دراسية - ${book.title}")
+            putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.pdf_export_share_subject, book.title))
             putExtra(Intent.EXTRA_TEXT, markdownText)
         }
         persistReadingStateBeforeLeaving {
-            context.startActivity(Intent.createChooser(shareIntent, "مشاركة الملاحظات الدراسية"))
-            Toast.makeText(context, "تم نسخ الملاحظات كـ Markdown ومشاركتها بنجاح 📋", Toast.LENGTH_SHORT).show()
+            context.startActivity(Intent.createChooser(shareIntent, context.getString(R.string.pdf_export_share_chooser)))
+            Toast.makeText(context, context.getString(R.string.pdf_export_success_toast), Toast.LENGTH_SHORT).show()
         }
     }
 
     fun tagExamQuestion(tag: String) {
         val pageIndexToTag = currentPageIndex
-        val noteText = "[$tag] صفحة ${pageIndexToTag + 1}"
+        val noteText = context.getString(R.string.pdf_tag_note_format, tag, pageIndexToTag + 1)
         coroutineScope.launch {
             try {
                 val noteId = "note_${java.util.UUID.randomUUID()}"
@@ -711,10 +711,10 @@ fun PdfReaderScreen(
                 withTimeout(5_000L) {
                     snapshotFlow { notesList.any { it.id == savedNote.id } }.first { it }
                 }
-                Toast.makeText(context, "تم وسم الصفحة كـ $tag وحفظها في الملاحظات 📌", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.getString(R.string.pdf_tag_saved_toast, tag), Toast.LENGTH_SHORT).show()
             } catch (error: Exception) {
                 if (error is CancellationException && error !is TimeoutCancellationException) throw error
-                Toast.makeText(context, "تعذر تأكيد حفظ الملاحظة؛ حاول مجدداً.", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, context.getString(R.string.pdf_note_save_failed_toast), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -772,7 +772,7 @@ fun PdfReaderScreen(
                 pomodoroSecondsLeft = if (isPomodoroBreak) 5 * 60 else 25 * 60
                 Toast.makeText(
                     context,
-                    if (isPomodoroBreak) "🔔 حان وقت استراحة البومودورو (5 دقائق)! خذ قسطاً من الراحة" else "📚 انتهت الاستراحة، لنكمل المذاكرة والتركيز!",
+                    context.getString(if (isPomodoroBreak) R.string.pdf_pomodoro_break_toast else R.string.pdf_pomodoro_study_toast),
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -799,7 +799,7 @@ fun PdfReaderScreen(
                 if (isEyeBreakActive) {
                     Toast.makeText(
                         context,
-                        "👁️ تذكير راحة العين (قاعدة 20-20-20): انظر لشيء يبعد 20 قدماً لمدة 20 ثانية",
+                        context.getString(R.string.pdf_eye_break_toast),
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -1015,7 +1015,7 @@ fun PdfReaderScreen(
                         Spacer(modifier = Modifier.height(18.dp))
 
                         Text(
-                            text = "جاري تحميل وتجهيز الكتاب للمطالعة بدون إنترنت...",
+                            text = stringResource(R.string.pdf_downloading_title),
                             fontSize = tanweerTextSize(15f),
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary,
@@ -1023,7 +1023,7 @@ fun PdfReaderScreen(
                         )
 
                         Text(
-                            text = "$downloadedMb MB من أصل $totalMb MB (${(progress * 100).toInt()}%)",
+                            text = stringResource(R.string.pdf_downloading_progress, downloadedMb.toString(), totalMb.toString(), (progress * 100).toInt()),
                             fontSize = tanweerTextSize(13f),
                             color = CyanAccent,
                             fontWeight = FontWeight.Medium,
@@ -1033,7 +1033,7 @@ fun PdfReaderScreen(
                         Spacer(modifier = Modifier.height(20.dp))
 
                         GlassOutlinedButton(
-                            text = "إلغاء والعودة للمكتبة",
+                            text = stringResource(R.string.pdf_cancel_back_library),
                             onClick = {
                                 pdfManager.closeRenderer()
                                 onBack()
@@ -1062,7 +1062,7 @@ fun PdfReaderScreen(
                             Text(text = "⚠️", fontSize = tanweerTextSize(42f))
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = "تعذر فتح ملف الكتاب",
+                                text = stringResource(R.string.pdf_open_error_title),
                                 fontSize = tanweerTextSize(18f),
                                 fontWeight = FontWeight.Bold,
                                 color = RubyRed
@@ -1077,7 +1077,7 @@ fun PdfReaderScreen(
                             Spacer(modifier = Modifier.height(16.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 GlassButton(
-                                    text = "إعادة المحاولة 🔄",
+                                    text = stringResource(R.string.pdf_retry_btn),
                                     onClick = {
                                         coroutineScope.launch {
                                             pdfManager.downloadAndOpenBook(book.id, book.fileUrl).collect { downloadState = it }
@@ -1085,7 +1085,7 @@ fun PdfReaderScreen(
                                     }
                                 )
                                 GlassOutlinedButton(
-                                    text = "رجوع",
+                                    text = stringResource(R.string.pdf_back_btn),
                                     onClick = onBack
                                 )
                             }
@@ -1172,7 +1172,7 @@ fun PdfReaderScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "اسحب الشريط لتحريك المسطرة",
+                            text = stringResource(R.string.pdf_focus_ruler_drag_hint),
                             fontSize = tanweerTextSize(10f),
                             color = TextPrimary
                         )
@@ -1185,7 +1185,7 @@ fun PdfReaderScreen(
                         ) {
                             Icon(
                                 Icons.Default.Close,
-                                contentDescription = "إخفاء مسطرة التركيز",
+                                contentDescription = stringResource(R.string.pdf_focus_ruler_hide_cd),
                                 tint = WarmAmber,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -1231,23 +1231,23 @@ fun PdfReaderScreen(
                                 if (existing != null) {
                                     coroutineScope.launch { repository.deleteBookmark(existing.id) }
                                 }
-                                Toast.makeText(context, "تمت إزالة الإشارة المرجعية", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.pdf_bookmark_removed_toast), Toast.LENGTH_SHORT).show()
                             } else {
                                 coroutineScope.launch {
                                     repository.addBookmark(
                                         bookId = book.id,
                                         pageIndex = currentPageIndex,
-                                        title = "صفحة ${currentPageIndex + 1} - ${book.subjectName}"
+                                        title = context.getString(R.string.pdf_bookmark_title_format, currentPageIndex + 1, book.subjectName)
                                     )
                                 }
-                                Toast.makeText(context, "تم حفظ الصفحة في الإشارات المرجعية 🔖", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, context.getString(R.string.pdf_bookmark_added_toast), Toast.LENGTH_SHORT).show()
                             }
                         },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (isCurrentPageBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                        contentDescription = "إشارة مرجعية",
+                        contentDescription = stringResource(R.string.pdf_bookmark_cd),
                         tint = if (isCurrentPageBookmarked) TextOnAccent else CyanAccent,
                         modifier = Modifier.size(19.dp)
                     )
@@ -1270,7 +1270,11 @@ fun PdfReaderScreen(
                         ) {
                             Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(20.dp))
                             Text(
-                                text = if (isExtractingAudioText) "جاري استخراج النص..." else if (audioReadMode == AudioReadMode.BOOK_TEXT) "📖 نص الكتاب (${currentPageIndex + 1})" else "📝 ملاحظاتي (${currentPageIndex + 1})",
+                                text = when {
+                                    isExtractingAudioText -> stringResource(R.string.pdf_audio_extracting)
+                                    audioReadMode == AudioReadMode.BOOK_TEXT -> stringResource(R.string.pdf_audio_book_page, currentPageIndex + 1)
+                                    else -> stringResource(R.string.pdf_audio_notes_page, currentPageIndex + 1)
+                                },
                                 fontSize = tanweerTextSize(12f),
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
@@ -1289,7 +1293,7 @@ fun PdfReaderScreen(
                                     .padding(horizontal = 6.dp, vertical = 3.dp)
                             ) {
                                 Text(
-                                    text = if (audioReadMode == AudioReadMode.BOOK_TEXT) "نص الكتاب" else "ملاحظاتي",
+                                    text = stringResource(if (audioReadMode == AudioReadMode.BOOK_TEXT) R.string.pdf_audio_mode_book else R.string.pdf_audio_mode_notes),
                                     fontSize = tanweerTextSize(10f),
                                     fontWeight = FontWeight.Bold,
                                     color = if (audioReadMode == AudioReadMode.BOOK_TEXT) CyanAccent else WarmAmber
@@ -1315,7 +1319,7 @@ fun PdfReaderScreen(
                                 onClick = { stopAudioPlayback() },
                                 modifier = Modifier.size(28.dp)
                             ) {
-                                Icon(Icons.Default.Close, contentDescription = "إيقاف", tint = RubyRed, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.pdf_audio_stop_cd), tint = RubyRed, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -1341,7 +1345,7 @@ fun PdfReaderScreen(
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(text = if (isPomodoroBreak) "☕ استراحة" else "🍅 تركيز", fontSize = tanweerTextSize(11f), color = TextOnAccent, fontWeight = FontWeight.Bold)
+                            Text(text = stringResource(if (isPomodoroBreak) R.string.pdf_pomodoro_break_pill else R.string.pdf_pomodoro_focus_pill), fontSize = tanweerTextSize(11f), color = TextOnAccent, fontWeight = FontWeight.Bold)
                             Text(text = timeStr, fontSize = tanweerTextSize(11f), color = TextOnAccent, fontWeight = FontWeight.Black)
                         }
                     }
@@ -1407,7 +1411,7 @@ fun PdfReaderScreen(
                             toggleAutoScroll()
                             Toast.makeText(
                                 context,
-                                if (isAutoScrollActive) "تم تفعيل التمرير التلقائي ⏩" else "تم إيقاف التمرير التلقائي",
+                                context.getString(if (isAutoScrollActive) R.string.pdf_autoscroll_enabled_toast else R.string.pdf_autoscroll_disabled_toast),
                                 Toast.LENGTH_SHORT
                             ).show()
                         },
@@ -1451,7 +1455,7 @@ fun PdfReaderScreen(
                                     repository.clearBookDrawing(book.id, pageToClear)
                                 }
                             }
-                            Toast.makeText(context, "تم مسح رسومات الصفحة الحالية", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, context.getString(R.string.pdf_clear_drawings_toast), Toast.LENGTH_SHORT).show()
                         },
                         onCloseDrawing = { isDrawingMode = false }
                     )
@@ -1550,7 +1554,7 @@ fun PdfReaderScreen(
                                         sharePageSnapshot(context, bitmapToShare, pageToShare, book.title)
                                     }
                                 } else {
-                                    Toast.makeText(context, "جاري تجهيز الصورة للمشاركة...", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.pdf_share_preparing_toast), Toast.LENGTH_SHORT).show()
                                 }
                             },
                             onOpenVocab = {
@@ -1587,14 +1591,14 @@ fun PdfReaderScreen(
                                 if (isWhiteNoiseActive) {
                                     focusNoisePlayer.stop()
                                     isWhiteNoiseActive = false
-                                    Toast.makeText(context, "تم إيقاف صوت التركيز.", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.pdf_focus_sound_stopped_toast), Toast.LENGTH_SHORT).show()
                                 } else {
                                     val started = focusNoisePlayer.start()
                                     if (started) {
                                         isWhiteNoiseActive = true
-                                        Toast.makeText(context, "تم تشغيل صوت التركيز الهادئ. استخدم زر الإيقاف عند الانتهاء.", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, context.getString(R.string.pdf_focus_sound_started_toast), Toast.LENGTH_SHORT).show()
                                     } else {
-                                        Toast.makeText(context, "تعذر تشغيل الصوت على هذا الجهاز.", Toast.LENGTH_LONG).show()
+                                        Toast.makeText(context, context.getString(R.string.pdf_focus_sound_error_toast), Toast.LENGTH_LONG).show()
                                     }
                                 }
                             },
@@ -1602,7 +1606,7 @@ fun PdfReaderScreen(
                                 isEyeBreakActive = !isEyeBreakActive
                                 Toast.makeText(
                                     context,
-                                    if (isEyeBreakActive) "👁️ تم تفعيل تذكير راحة العين (كل 20 دقيقة)" else "تم إيقاف تذكير راحة العين",
+                                    context.getString(if (isEyeBreakActive) R.string.pdf_eye_break_enabled_toast else R.string.pdf_eye_break_disabled_toast),
                                     Toast.LENGTH_SHORT
                                 ).show()
                             },
@@ -2214,13 +2218,13 @@ fun StudyToolsHubSheet(
             // Compact header that remains readable on narrow phones.
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    text = "أدوات المذاكرة",
+                    text = stringResource(R.string.pdf_hub_header),
                     fontSize = tanweerTextSize(14f),
                     fontWeight = FontWeight.Bold,
                     color = CyanAccent
                 )
                 Text(
-                    text = "الصفحة ${currentPageIndex + 1} من $totalPages • اختر ما تحتاجه الآن",
+                    text = stringResource(R.string.pdf_hub_subtitle, currentPageIndex + 1, totalPages),
                     fontSize = tanweerTextSize(11f),
                     color = TextSecondary,
                     fontWeight = FontWeight.Medium
@@ -2236,7 +2240,7 @@ fun StudyToolsHubSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text(text = "🎯 هدف القراءة اليومي وسرعة التحصيل", fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                        Text(text = stringResource(R.string.pdf_hub_goal_title), fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = TextPrimary)
                         Text(text = stringResource(R.string.pdf_stats_daily_progress, pagesRead, targetGoal), fontSize = tanweerTextSize(11f), color = TextSecondary)
                     }
                     Text(
@@ -2264,7 +2268,7 @@ fun StudyToolsHubSheet(
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        text = "⏱️ جلسة اليوم: ${sessionSeconds / 60} دقيقة (إجمالي: ${totalStudySeconds / 3600}س)",
+                        text = stringResource(R.string.pdf_hub_session_time, (sessionSeconds / 60).toInt(), (totalStudySeconds / 3600).toInt()),
                         fontSize = tanweerTextSize(10f),
                         color = WarmAmber,
                         fontWeight = FontWeight.Medium
@@ -2291,7 +2295,7 @@ fun StudyToolsHubSheet(
 
 
         // SECTION 1: Focus & Flow (Tools 3, 4, 5, 6)
-        Text(text = "⏳ التركيز والانسيابية الذهنية", fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = WarmAmber)
+        Text(text = stringResource(R.string.pdf_hub_focus_section), fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = WarmAmber)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             // TOOL 3: Pomodoro Timer
             GlassCard(
@@ -2308,7 +2312,14 @@ fun StudyToolsHubSheet(
                     Text(text = "🍅", fontSize = tanweerTextSize(22f))
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (isPomodoroActive) "بومودورو: ${String.format(Locale.US, "%02d:%02d", pomodoroSecondsLeft / 60, pomodoroSecondsLeft % 60)}" else "مؤقت بومودورو (25د)",
+                        text = if (isPomodoroActive) {
+                            stringResource(
+                                R.string.pdf_hub_pomodoro_active,
+                                String.format(Locale.US, "%02d:%02d", pomodoroSecondsLeft / 60, pomodoroSecondsLeft % 60)
+                            )
+                        } else {
+                            stringResource(R.string.pdf_hub_pomodoro_start)
+                        },
                         fontSize = tanweerTextSize(11f),
                         fontWeight = FontWeight.Bold,
                         color = if (isPomodoroActive) RubyRed else TextPrimary,
@@ -2332,7 +2343,7 @@ fun StudyToolsHubSheet(
                     Text(text = "🎙️", fontSize = tanweerTextSize(22f))
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (isAudioPlaying) "إيقاف القارئ الصوتي ⏹️" else "قارئ نص الكتاب والملاحظات 🎙️",
+                        text = stringResource(if (isAudioPlaying) R.string.pdf_hub_tts_stop else R.string.pdf_hub_tts_start),
                         fontSize = tanweerTextSize(11f),
                         fontWeight = FontWeight.Bold,
                         color = if (isAudioPlaying) CyanAccent else TextPrimary,
@@ -2358,7 +2369,7 @@ fun StudyToolsHubSheet(
                     Text(text = "📏", fontSize = tanweerTextSize(22f))
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (isFocusRulerActive) "إخفاء مسطرة السطور" else "مسطرة التركيز القرائي",
+                        text = stringResource(if (isFocusRulerActive) R.string.pdf_hub_ruler_hide else R.string.pdf_hub_ruler_show),
                         fontSize = tanweerTextSize(11f),
                         fontWeight = FontWeight.Bold,
                         color = if (isFocusRulerActive) EmeraldGreen else TextPrimary,
@@ -2382,7 +2393,7 @@ fun StudyToolsHubSheet(
                     Text(text = "⏱️", fontSize = tanweerTextSize(22f))
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (isAutoScrollActive) "إيقاف التمرير التلقائي" else "التقليب التلقائي الذاتي",
+                        text = stringResource(if (isAutoScrollActive) R.string.pdf_hub_autoscroll_stop else R.string.pdf_hub_autoscroll_start),
                         fontSize = tanweerTextSize(11f),
                         fontWeight = FontWeight.Bold,
                         color = if (isAutoScrollActive) WarmAmber else TextPrimary,
@@ -2393,7 +2404,7 @@ fun StudyToolsHubSheet(
         }
 
         // SECTION 2: Memory & Knowledge Mastery (Tools 7, 8, 9, 10)
-        Text(text = "🧠 استذكار وتثبيت المعلومات", fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = CyanAccent)
+        Text(text = stringResource(R.string.pdf_hub_memory_section), fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = CyanAccent)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             // TOOL 7: Vocabulary & Lexicon
             GlassCard(
@@ -2408,7 +2419,7 @@ fun StudyToolsHubSheet(
                 ) {
                     Text(text = "📖", fontSize = tanweerTextSize(22f))
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(text = "معجم المفردات والمصطلحات", fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary, textAlign = TextAlign.Center)
+                    Text(text = stringResource(R.string.pdf_hub_vocab_tool), fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary, textAlign = TextAlign.Center)
                 }
             }
 
@@ -2425,7 +2436,7 @@ fun StudyToolsHubSheet(
                 ) {
                     Text(text = "📝", fontSize = tanweerTextSize(22f))
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(text = "مسودة القوانين والملاحظات", fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary, textAlign = TextAlign.Center)
+                    Text(text = stringResource(R.string.pdf_hub_notes_tool), fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -2444,7 +2455,7 @@ fun StudyToolsHubSheet(
                 ) {
                     Text(text = "🔖", fontSize = tanweerTextSize(22f))
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(text = "فهرس الفواصل المرجعية", fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary, textAlign = TextAlign.Center)
+                    Text(text = stringResource(R.string.pdf_hub_bookmarks_tool), fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary, textAlign = TextAlign.Center)
                 }
             }
 
@@ -2461,21 +2472,22 @@ fun StudyToolsHubSheet(
                 ) {
                     Text(text = "✏️", fontSize = tanweerTextSize(22f))
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(text = "أقلام التظليل والتدوين الحر", fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary, textAlign = TextAlign.Center)
+                    Text(text = stringResource(R.string.pdf_hub_drawing_tool), fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary, textAlign = TextAlign.Center)
                 }
             }
         }
 
         // TOOL 11: Quick Exam & Ministerial Question Tagger
         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(text = "🏷️ وسم الصفحة السريع للامتحانات:", fontSize = tanweerTextSize(12f), color = TextSecondary, fontWeight = FontWeight.Medium)
+            Text(text = stringResource(R.string.pdf_hub_tag_heading), fontSize = tanweerTextSize(12f), color = TextSecondary, fontWeight = FontWeight.Medium)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(
-                    "مهم للاختبار 📌" to RubyRed,
-                    "سؤال وزاري ❓" to WarmAmber,
-                    "مراجعة ليلة الامتحان ⚡" to CyanAccent,
-                    "تعريف رئيسي 📑" to EmeraldGreen
-                ).forEach { (tag, tagColor) ->
+                    R.string.pdf_tag_exam_important to RubyRed,
+                    R.string.pdf_tag_ministerial to WarmAmber,
+                    R.string.pdf_tag_night_review to CyanAccent,
+                    R.string.pdf_tag_key_def to EmeraldGreen
+                ).forEach { (tagRes, tagColor) ->
+                    val tag = stringResource(tagRes)
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -2500,7 +2512,7 @@ fun StudyToolsHubSheet(
         }
 
         // SECTION 3: Export & Sharing (Tools 12, 13, 14, 15)
-        Text(text = "📤 التصدير والمشاركة السريعة", fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = EmeraldGreen)
+        Text(text = stringResource(R.string.pdf_hub_export_section), fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = EmeraldGreen)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             // TOOL 12: Snapshot Share
             GlassCard(
@@ -2516,7 +2528,7 @@ fun StudyToolsHubSheet(
                 ) {
                     Text(text = "📸", fontSize = tanweerTextSize(18f))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = "مشاركة لقطة الصفحة", fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text(text = stringResource(R.string.pdf_hub_share_snapshot), fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary)
                 }
             }
 
@@ -2534,13 +2546,13 @@ fun StudyToolsHubSheet(
                 ) {
                     Text(text = "📋", fontSize = tanweerTextSize(18f))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = "تصدير الملاحظات Markdown", fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text(text = stringResource(R.string.pdf_hub_export_markdown), fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary)
                 }
             }
         }
 
         // SECTION 4: Reading Themes & Eye Health (Tools 14, 15, 16, 17, 18)
-        Text(text = "🌙 أنماط القراءة وصحة العين والبيئة", fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = Color(0xFFFFB74D))
+        Text(text = stringResource(R.string.pdf_hub_themes_section), fontSize = tanweerTextSize(13f), fontWeight = FontWeight.Bold, color = Color(0xFFFFB74D))
 
         // TOOL 14: Six Reading Paper Themes
         Row(
@@ -2560,7 +2572,7 @@ fun StudyToolsHubSheet(
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        text = theme.title.substringBefore(" "),
+                        text = stringResource(theme.shortTitleRes),
                         fontSize = tanweerTextSize(11f),
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                         color = theme.textColor
@@ -2571,9 +2583,9 @@ fun StudyToolsHubSheet(
 
         // TOOL 15: Fast Lighting Warmth Presets
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassButton(text = "طبيعي ☀️", onClick = { onNightPreset(0f, 0f) }, size = GlassButtonSize.COMPACT, modifier = Modifier.weight(1f))
-            GlassButton(text = "شمعة دافئة 🕯️", onClick = { onNightPreset(0.25f, -0.1f) }, size = GlassButtonSize.COMPACT, modifier = Modifier.weight(1f))
-            GlassButton(text = "غرفة مظلمة 🌌", onClick = { onNightPreset(0.4f, -0.3f) }, size = GlassButtonSize.COMPACT, modifier = Modifier.weight(1f))
+            GlassButton(text = stringResource(R.string.pdf_preset_natural), onClick = { onNightPreset(0f, 0f) }, size = GlassButtonSize.COMPACT, modifier = Modifier.weight(1f))
+            GlassButton(text = stringResource(R.string.pdf_preset_candle), onClick = { onNightPreset(0.25f, -0.1f) }, size = GlassButtonSize.COMPACT, modifier = Modifier.weight(1f))
+            GlassButton(text = stringResource(R.string.pdf_preset_dark_room), onClick = { onNightPreset(0.4f, -0.3f) }, size = GlassButtonSize.COMPACT, modifier = Modifier.weight(1f))
         }
 
         // TOOL 16 & 17: Eye Break Reminder & Soundscapes White Noise
@@ -2593,7 +2605,7 @@ fun StudyToolsHubSheet(
                     Text(text = "👁️", fontSize = tanweerTextSize(18f))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isEyeBreakActive) "تنبيه العين (مفعّل)" else "قاعدة 20-20-20 لراحة العين",
+                        text = stringResource(if (isEyeBreakActive) R.string.pdf_hub_eye_active else R.string.pdf_hub_eye_start),
                         fontSize = tanweerTextSize(10f),
                         fontWeight = FontWeight.Bold,
                         color = if (isEyeBreakActive) EmeraldGreen else TextPrimary
@@ -2616,7 +2628,7 @@ fun StudyToolsHubSheet(
                     Text(text = "🎧", fontSize = tanweerTextSize(18f))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isWhiteNoiseActive) "أصوات التركيز (شغالة)" else "أصوات خلفية وبيئة هادئة",
+                        text = stringResource(if (isWhiteNoiseActive) R.string.pdf_hub_noise_active else R.string.pdf_hub_noise_start),
                         fontSize = tanweerTextSize(10f),
                         fontWeight = FontWeight.Bold,
                         color = if (isWhiteNoiseActive) CyanAccent else TextPrimary
@@ -2641,7 +2653,7 @@ fun StudyToolsHubSheet(
                 ) {
                     Text(text = "🚀", fontSize = tanweerTextSize(18f))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = "انتقال مباشر لرقم الصفحة", fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text(text = stringResource(R.string.pdf_hub_jump_card), fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary)
                 }
             }
 
@@ -2659,7 +2671,7 @@ fun StudyToolsHubSheet(
                 ) {
                     Text(text = "ℹ️", fontSize = tanweerTextSize(18f))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = "تفاصيل ومعلومات الكتاب", fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text(text = stringResource(R.string.pdf_hub_info_card), fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary)
                 }
             }
         }
@@ -2850,12 +2862,12 @@ fun ThumbnailsGridSheet(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "📑 معاينة وفهرس الصفحات المصغرة",
+                text = stringResource(R.string.pdf_thumbs_title),
                 fontSize = tanweerTextSize(16f),
                 fontWeight = FontWeight.Bold,
                 color = CyanAccent
             )
-            GlassPill(text = "$totalPages صفحة", color = WarmAmber, bgColor = AmberGlow)
+            GlassPill(text = stringResource(R.string.pdf_thumbs_count_pill, totalPages), color = WarmAmber, bgColor = AmberGlow)
         }
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -2900,7 +2912,7 @@ fun ThumbnailsGridSheet(
                         if (thumbBitmap != null) {
                             androidx.compose.foundation.Image(
                                 bitmap = thumbBitmap!!.asImageBitmap(),
-                                contentDescription = "صفحة ${pageIdx + 1}",
+                                contentDescription = stringResource(R.string.pdf_page_number_label, pageIdx + 1),
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -2915,7 +2927,7 @@ fun ThumbnailsGridSheet(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = "صفحة ${pageIdx + 1}",
+                        text = stringResource(R.string.pdf_page_number_label, pageIdx + 1),
                         fontSize = tanweerTextSize(12f),
                         fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                         color = if (isCurrent) CyanAccent else TextPrimary
@@ -2954,7 +2966,7 @@ fun ReaderSettingsSheet(
     ) {
         item {
             Text(
-                text = "🎨 ثيمات وإعدادات القراءة والمطالعة",
+                text = stringResource(R.string.pdf_settings_sheet_title),
                 fontSize = tanweerTextSize(17f),
                 fontWeight = FontWeight.Bold,
                 color = CyanAccent
@@ -2963,7 +2975,7 @@ fun ReaderSettingsSheet(
 
         // Themes
         item {
-            Text(text = "وضع القراءة واللون المريح للعين:", fontSize = tanweerTextSize(13f), color = TextSecondary)
+            Text(text = stringResource(R.string.pdf_settings_theme_label), fontSize = tanweerTextSize(13f), color = TextSecondary)
             Spacer(modifier = Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(ReadingTheme.values()) { theme ->
@@ -2977,7 +2989,7 @@ fun ReaderSettingsSheet(
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = theme.title,
+                            text = stringResource(theme.titleRes),
                             fontSize = tanweerTextSize(12f),
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             color = if (isSelected) CyanAccent else TextPrimary
@@ -2989,7 +3001,7 @@ fun ReaderSettingsSheet(
 
         // Page Turn Transition Mode
         item {
-            Text(text = "نمط تقليب الصفحات والانتقال:", fontSize = tanweerTextSize(13f), color = TextSecondary)
+            Text(text = stringResource(R.string.pdf_settings_turn_mode_label), fontSize = tanweerTextSize(13f), color = TextSecondary)
             Spacer(modifier = Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
@@ -3002,7 +3014,7 @@ fun ReaderSettingsSheet(
                         .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = "✨ 3D تقليب واقعي", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text(text = stringResource(R.string.pdf_settings_mode_3d), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = TextPrimary)
                 }
                 Box(
                     modifier = Modifier
@@ -3014,7 +3026,7 @@ fun ReaderSettingsSheet(
                         .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = "↔️ تمرير أفقي", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text(text = stringResource(R.string.pdf_settings_mode_slide), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = TextPrimary)
                 }
             }
         }
@@ -3023,7 +3035,7 @@ fun ReaderSettingsSheet(
         item {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(text = "🛡️ فلتر الضوء الأزرق (حماية العين):", fontSize = tanweerTextSize(13f), color = TextSecondary)
+                    Text(text = stringResource(R.string.pdf_settings_blue_light), fontSize = tanweerTextSize(13f), color = TextSecondary)
                     Text(text = "${(blueLightFilter * 200).toInt()}%", fontSize = tanweerTextSize(13f), color = WarmAmber, fontWeight = FontWeight.Bold)
                 }
                 Slider(
@@ -3039,7 +3051,7 @@ fun ReaderSettingsSheet(
         item {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(text = "💡 التحكم بالسطوع الداخلي:", fontSize = tanweerTextSize(13f), color = TextSecondary)
+                    Text(text = stringResource(R.string.pdf_settings_brightness), fontSize = tanweerTextSize(13f), color = TextSecondary)
                     Text(text = "${(brightnessOverlay * 100).toInt()}%", fontSize = tanweerTextSize(13f), color = CyanAccent, fontWeight = FontWeight.Bold)
                 }
                 Slider(
@@ -3054,7 +3066,7 @@ fun ReaderSettingsSheet(
         // Keep Screen Awake & Watermark Toggles
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(text = "📱 تثبيت تشغيل الشاشة (منع القفل):", fontSize = tanweerTextSize(13f), color = TextPrimary)
+                Text(text = stringResource(R.string.pdf_settings_keep_awake), fontSize = tanweerTextSize(13f), color = TextPrimary)
                 Switch(
                     checked = isKeepScreenAwake,
                     onCheckedChange = onKeepScreenAwakeChange,
@@ -3065,7 +3077,7 @@ fun ReaderSettingsSheet(
 
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(text = "🔖 إظهار الختم والعلامة المائية:", fontSize = tanweerTextSize(13f), color = TextPrimary)
+                Text(text = stringResource(R.string.pdf_settings_watermark), fontSize = tanweerTextSize(13f), color = TextPrimary)
                 Switch(
                     checked = isWatermarkEnabled,
                     onCheckedChange = onWatermarkChange,
@@ -3095,16 +3107,16 @@ fun BookmarksSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = "🔖 الإشارات المرجعية المحفوظة", fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold, color = WarmAmber)
-            GlassPill(text = "${bookmarks.size} إشارة", color = WarmAmber, bgColor = AmberGlow)
+            Text(text = stringResource(R.string.pdf_bookmarks_sheet_title), fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold, color = WarmAmber)
+            GlassPill(text = stringResource(R.string.pdf_bookmarks_count_pill, bookmarks.size), color = WarmAmber, bgColor = AmberGlow)
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
         if (bookmarks.isEmpty()) {
             EmptyStateGlass(
-                title = "لا توجد إشارات مرجعية",
-                subtitle = "انقر على أيقونة الإشارة المرجعية أعلى يمين الصفحة لحفظ الصفحات المهمة والرجوع إليها لاحقاً.",
+                title = stringResource(R.string.pdf_bookmarks_empty_title),
+                subtitle = stringResource(R.string.pdf_bookmarks_empty_sub),
                 icon = "🔖"
             )
         } else {
@@ -3128,11 +3140,11 @@ fun BookmarksSheet(
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column {
                                     Text(text = bm.title, fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                                    Text(text = "الانتقال المباشر لصفحة ${bm.pageIndex + 1}", fontSize = tanweerTextSize(11f), color = CyanAccent)
+                                    Text(text = stringResource(R.string.pdf_bookmarks_jump_sub, bm.pageIndex + 1), fontSize = tanweerTextSize(11f), color = CyanAccent)
                                 }
                             }
                             IconButton(onClick = { onDeleteBookmark(bm.id) }) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = "حذف الإشارة", tint = RubyRed)
+                                Icon(Icons.Default.DeleteOutline, contentDescription = stringResource(R.string.pdf_bookmarks_delete_cd), tint = RubyRed)
                             }
                         }
                     }
@@ -3152,6 +3164,7 @@ fun StudyNotesSheet(
     onAddNote: suspend (String, String) -> Unit,
     onDeleteNote: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var newNoteText by remember { mutableStateOf("") }
     var pendingNoteId by remember { mutableStateOf<String?>(null) }
     var isSavingNote by remember { mutableStateOf(false) }
@@ -3170,8 +3183,8 @@ fun StudyNotesSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = "📝 ملاحظات صفحة ${currentPage + 1}", fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold, color = CyanAccent)
-            GlassPill(text = "${currentPageNotes.size} ملاحظات", color = CyanAccent, bgColor = CyanGlow)
+            Text(text = stringResource(R.string.pdf_notes_sheet_title, currentPage + 1), fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold, color = CyanAccent)
+            GlassPill(text = stringResource(R.string.pdf_notes_count_pill, currentPageNotes.size), color = CyanAccent, bgColor = CyanGlow)
         }
 
         // Add Note Input
@@ -3186,14 +3199,14 @@ fun StudyNotesSheet(
                     }
                 },
                 label = "",
-                placeholder = "اكتب ملاحظتك أو تلخيصك لهذه الصفحة...",
+                placeholder = stringResource(R.string.pdf_notes_placeholder),
                 isError = saveError != null,
                 errorMessage = saveError,
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(8.dp))
             GlassButton(
-                text = if (isSavingNote) "جارٍ الحفظ..." else "حفظ 💾",
+                text = stringResource(if (isSavingNote) R.string.pdf_notes_saving_btn else R.string.pdf_notes_save_btn),
                 enabled = newNoteText.isNotBlank() && !isSavingNote,
                 onClick = {
                     val noteToSave = newNoteText.trim()
@@ -3210,7 +3223,7 @@ fun StudyNotesSheet(
                                 pendingNoteId = null
                             } catch (error: Exception) {
                                 if (error is CancellationException && error !is TimeoutCancellationException) throw error
-                                saveError = "تعذر تأكيد حفظ الملاحظة؛ بقي النص في الحقل. أعد المحاولة دون تغيير النص."
+                                saveError = context.getString(R.string.pdf_notes_save_error)
                             } finally {
                                 isSavingNote = false
                             }
@@ -3223,8 +3236,8 @@ fun StudyNotesSheet(
 
         if (currentPageNotes.isEmpty()) {
             EmptyStateGlass(
-                title = "لا توجد ملاحظات لهذه الصفحة",
-                subtitle = "اكتب ملخصاً أو نقاطاً مهمة لتثبيت فهمك ومراجعتها قبل الاختبارات.",
+                title = stringResource(R.string.pdf_notes_empty_title),
+                subtitle = stringResource(R.string.pdf_notes_empty_sub),
                 icon = "💡"
             )
         } else {
@@ -3240,7 +3253,7 @@ fun StudyNotesSheet(
                         ) {
                             Text(text = note.noteText, fontSize = tanweerTextSize(13f), color = TextPrimary, modifier = Modifier.weight(1f))
                             IconButton(onClick = { onDeleteNote(note.id) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = "حذف", tint = RubyRed, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.DeleteOutline, contentDescription = stringResource(R.string.pdf_delete_cd), tint = RubyRed, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -3270,15 +3283,15 @@ fun VocabularySheet(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(text = "📖 معجم المفردات والمصطلحات", fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold, color = CyanAccent)
-            GlassPill(text = "${vocabList.size} كلمة", color = WarmAmber, bgColor = AmberGlow)
+            Text(text = stringResource(R.string.pdf_vocab_sheet_title), fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold, color = CyanAccent)
+            GlassPill(text = stringResource(R.string.pdf_vocab_count_pill, vocabList.size), color = WarmAmber, bgColor = AmberGlow)
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassTextField(value = word, onValueChange = { word = it }, label = "المصطلح / الكلمة", placeholder = "مثال: التمثيل الضوئي...")
-            GlassTextField(value = meaning, onValueChange = { meaning = it }, label = "التعريف / المعنى", placeholder = "مثال: عملية حيوية في النباتات...")
+            GlassTextField(value = word, onValueChange = { word = it }, label = stringResource(R.string.pdf_vocab_word_label), placeholder = stringResource(R.string.pdf_vocab_word_placeholder))
+            GlassTextField(value = meaning, onValueChange = { meaning = it }, label = stringResource(R.string.pdf_vocab_meaning_label), placeholder = stringResource(R.string.pdf_vocab_meaning_placeholder))
             GlassButton(
-                text = "إضافة للمعجم ➕",
+                text = stringResource(R.string.pdf_vocab_add_btn),
                 enabled = word.isNotBlank() && meaning.isNotBlank(),
                 onClick = {
                     onAddVocab(word.trim(), meaning.trim())
@@ -3304,7 +3317,7 @@ fun VocabularySheet(
                             Text(text = item.meaning, fontSize = tanweerTextSize(12f), color = TextPrimary)
                         }
                         IconButton(onClick = { onDeleteVocab(item.id) }) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "حذف", tint = RubyRed)
+                            Icon(Icons.Default.DeleteOutline, contentDescription = stringResource(R.string.pdf_delete_cd), tint = RubyRed)
                         }
                     }
                 }
@@ -3328,22 +3341,22 @@ fun JumpToPageDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(text = "🚀 الانتقال السريع إلى صفحة", fontSize = tanweerTextSize(17f), fontWeight = FontWeight.Bold, color = CyanAccent)
+            Text(text = stringResource(R.string.pdf_jump_dialog_title), fontSize = tanweerTextSize(17f), fontWeight = FontWeight.Bold, color = CyanAccent)
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(text = "أدخل رقم الصفحة من 1 إلى $totalPages:", fontSize = tanweerTextSize(13f), color = TextSecondary)
+                Text(text = stringResource(R.string.pdf_jump_dialog_prompt, totalPages), fontSize = tanweerTextSize(13f), color = TextSecondary)
                 GlassTextField(
                     value = targetPageText,
                     onValueChange = { targetPageText = it.filter { char -> char.isDigit() } },
                     label = "",
-                    placeholder = "مثال: 45"
+                    placeholder = stringResource(R.string.pdf_jump_dialog_placeholder)
                 )
             }
         },
         confirmButton = {
             GlassButton(
-                text = "انتقال ⏩",
+                text = stringResource(R.string.pdf_jump_dialog_btn),
                 onClick = {
                     val page = targetPageText.toIntOrNull() ?: currentPage
                     onJump(page)
@@ -3351,7 +3364,7 @@ fun JumpToPageDialog(
             )
         },
         dismissButton = {
-            GlassOutlinedButton(text = "إلغاء", onClick = onDismiss)
+            GlassOutlinedButton(text = stringResource(R.string.pdf_jump_dialog_cancel), onClick = onDismiss)
         },
         containerColor = MidnightSurface
     )
@@ -3369,26 +3382,26 @@ fun BookInfoDialog(
 ) {
     val minutes = readingTimeSeconds / 60
     val secs = readingTimeSeconds % 60
-    val timeFormatted = String.format("%02d:%02d", minutes, secs)
+    val timeFormatted = String.format(Locale.US, "%02d:%02d", minutes, secs)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(text = "ℹ️ تفاصيل الكتاب وبيانات المنهج", fontSize = tanweerTextSize(17f), fontWeight = FontWeight.Bold, color = CyanAccent)
+            Text(text = stringResource(R.string.pdf_info_dialog_title), fontSize = tanweerTextSize(17f), fontWeight = FontWeight.Bold, color = CyanAccent)
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(text = "العنوان: ${book.title}", fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                Text(text = "المادة: ${book.subjectName}", fontSize = tanweerTextSize(13f), color = CyanAccent)
-                Text(text = "الصف الدراسي: ${SchoolHierarchy.getGradeName(book.gradeId)}", fontSize = tanweerTextSize(13f), color = TextSecondary)
-                Text(text = "الإصدار: ${book.edition ?: "إصدار رسمي معتمد"}", fontSize = tanweerTextSize(13f), color = TextSecondary)
-                Text(text = "عدد الصفحات الكلي: $totalPages صفحة", fontSize = tanweerTextSize(13f), color = TextSecondary)
-                Text(text = "حجم الملف: ${book.fileSizeMb} MB", fontSize = tanweerTextSize(13f), color = TextSecondary)
-                Text(text = "الوقت المستغرق في المذاكرة: $timeFormatted", fontSize = tanweerTextSize(13f), color = WarmAmber, fontWeight = FontWeight.Bold)
+                Text(text = stringResource(R.string.pdf_info_title, book.title), fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                Text(text = stringResource(R.string.pdf_info_subject, book.subjectName), fontSize = tanweerTextSize(13f), color = CyanAccent)
+                Text(text = stringResource(R.string.pdf_info_grade, SchoolHierarchy.getGradeName(book.gradeId)), fontSize = tanweerTextSize(13f), color = TextSecondary)
+                Text(text = stringResource(R.string.pdf_info_edition, book.edition ?: stringResource(R.string.pdf_info_edition_default)), fontSize = tanweerTextSize(13f), color = TextSecondary)
+                Text(text = stringResource(R.string.pdf_info_total_pages, totalPages), fontSize = tanweerTextSize(13f), color = TextSecondary)
+                Text(text = stringResource(R.string.pdf_info_file_size, book.fileSizeMb.toString()), fontSize = tanweerTextSize(13f), color = TextSecondary)
+                Text(text = stringResource(R.string.pdf_info_study_time, timeFormatted), fontSize = tanweerTextSize(13f), color = WarmAmber, fontWeight = FontWeight.Bold)
             }
         },
         confirmButton = {
-            GlassButton(text = "إغلاق", onClick = onDismiss)
+            GlassButton(text = stringResource(R.string.pdf_info_close), onClick = onDismiss)
         },
         containerColor = MidnightSurface
     )
@@ -3408,11 +3421,15 @@ private fun sharePageSnapshot(context: Context, bitmap: Bitmap, pageIndex: Int, 
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, contentUri)
-            putExtra(Intent.EXTRA_TEXT, "مقتطف دراسي من كتاب $bookTitle (صفحة ${pageIndex + 1}) - تنوير 📚")
+            putExtra(Intent.EXTRA_TEXT, context.getString(R.string.pdf_share_page_text, bookTitle, pageIndex + 1))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "مشاركة صفحة من الكتاب"))
+        context.startActivity(Intent.createChooser(shareIntent, context.getString(R.string.pdf_share_page_chooser)))
     } catch (e: Exception) {
-        Toast.makeText(context, "تعذر مشاركة لقطة الصفحة: ${e.localizedMessage ?: "حدث خطأ غير متوقع"}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            context,
+            context.getString(R.string.pdf_share_page_error, e.localizedMessage ?: context.getString(R.string.pdf_share_unexpected_error)),
+            Toast.LENGTH_SHORT
+        ).show()
     }
 }

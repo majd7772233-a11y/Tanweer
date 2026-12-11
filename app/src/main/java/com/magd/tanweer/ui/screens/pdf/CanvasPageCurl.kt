@@ -22,7 +22,11 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.magd.tanweer.R
+import com.magd.tanweer.util.AppLocaleManager
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -34,16 +38,21 @@ enum class PageTurnMode {
 }
 
 enum class ReadingTheme(
-    val title: String,
+    @StringRes val titleRes: Int,
+    @StringRes val shortTitleRes: Int,
+    private val fallbackTitle: String,
     val backgroundColor: Color,
     val textColor: Color
 ) {
-    DAY("الوضع الافتراضي (نهاري)", Color(0xFFFFFFFF), Color(0xFF1E293B)),
-    SEPIA("ورق قديم (سيبيا مريح)", Color(0xFFFBF0D9), Color(0xFF5F4B32)),
-    DARK("الوضع الليلي (كحلي هادئ)", Color(0xFF0F172A), Color(0xFFF1F5F9)),
-    OLED_BLACK("أسود مطلق (توفير بطارية)", Color(0xFF000000), Color(0xFFE2E8F0)),
-    WARM_YELLOW("أصفر دافئ (حماية العين)", Color(0xFFFFFBEB), Color(0xFF451A03)),
-    FOREST_GREEN("أخضر هادئ (تركيز عميق)", Color(0xFFF0FDF4), Color(0xFF14532D))
+    DAY(R.string.pdf_theme_day, R.string.pdf_theme_short_day, "الوضع الافتراضي (نهاري)", Color(0xFFFFFFFF), Color(0xFF1E293B)),
+    SEPIA(R.string.pdf_theme_sepia, R.string.pdf_theme_short_sepia, "ورق قديم (سيبيا مريح)", Color(0xFFFBF0D9), Color(0xFF5F4B32)),
+    DARK(R.string.pdf_theme_dark, R.string.pdf_theme_short_dark, "الوضع الليلي (كحلي هادئ)", Color(0xFF0F172A), Color(0xFFF1F5F9)),
+    OLED_BLACK(R.string.pdf_theme_oled, R.string.pdf_theme_short_oled, "أسود مطلق (توفير بطارية)", Color(0xFF000000), Color(0xFFE2E8F0)),
+    WARM_YELLOW(R.string.pdf_theme_warm, R.string.pdf_theme_short_warm, "أصفر دافئ (حماية العين)", Color(0xFFFFFBEB), Color(0xFF451A03)),
+    FOREST_GREEN(R.string.pdf_theme_forest, R.string.pdf_theme_short_forest, "أخضر هادئ (تركيز عميق)", Color(0xFFF0FDF4), Color(0xFF14532D));
+
+    val title: String
+        get() = AppLocaleManager.str(titleRes, fallbackTitle)
 }
 
 enum class DrawingToolType { PEN, PENCIL, MARKER, HIGHLIGHTER, ERASER }
@@ -90,6 +99,7 @@ fun CanvasPageCurlViewer(
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
+    val watermarkText = stringResource(R.string.pdf_watermark_text)
 
     // 3D Curl State (-1f = prev page curled, 0f = neutral, 1f = next page curled)
     val curlProgress = remember { Animatable(0f) }
@@ -426,7 +436,7 @@ fun CanvasPageCurlViewer(
 
             // Draw Watermark (if enabled)
             if (isWatermarkEnabled) {
-                drawWatermark("تنوير - نسخة دراسية رسمية", size = size)
+                drawWatermark(watermarkText, size = size)
             }
 
             drawContext.canvas.restore()

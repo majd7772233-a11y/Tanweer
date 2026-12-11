@@ -306,8 +306,8 @@ fun SearchScreen(
                     GlassTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        label = "محرك البحث الشامل الذكي",
-                        placeholder = "ابحث عن درس، واجب، اختبار، فعالية، استفسار...",
+                        label = stringResource(R.string.search_input_label),
+                        placeholder = stringResource(R.string.search_input_placeholder),
                         modifier = Modifier.weight(1f),
                         leadingIcon = Icons.Default.Search,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -320,7 +320,7 @@ fun SearchScreen(
                             onClick = { searchQuery = "" },
                             modifier = Modifier.padding(top = 22.dp)
                         ) {
-                            Icon(Icons.Default.Clear, contentDescription = "مسح", tint = TextMuted)
+                            Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.search_clear_cd), tint = TextMuted)
                         }
                     }
                 }
@@ -336,9 +336,9 @@ fun SearchScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("🕒 عمليات البحث الأخيرة:", fontSize = tanweerTextSize(11f), color = TextMuted, fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.search_recent_title), fontSize = tanweerTextSize(11f), color = TextMuted, fontWeight = FontWeight.Bold)
                                 Text(
-                                    text = "مسح السجل",
+                                    text = stringResource(R.string.search_clear_history_btn),
                                     fontSize = tanweerTextSize(11f),
                                     color = RubyRed,
                                     modifier = Modifier.clickable {
@@ -364,7 +364,7 @@ fun SearchScreen(
                         }
 
                         // Keyword Suggestions
-                        Text("💡 مقترحات بحث سريعة:", fontSize = tanweerTextSize(11f), color = TextMuted, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.search_suggestions_title), fontSize = tanweerTextSize(11f), color = TextMuted, fontWeight = FontWeight.Bold)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(ArabicSearchEngine.suggestedKeywords) { keyword ->
                                 Box(
@@ -390,16 +390,16 @@ fun SearchScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val filterOptions = listOf(
-                        "ALL" to "الكل 🌐",
-                        "CONTENTS" to "الدروس 📚",
-                        "HOMEWORK" to "واجبات 📋",
-                        "EXAMS" to "اختبارات 🎯",
-                        "EVENTS" to "فعاليات 🎪",
-                        "ISSUES" to "استفسارات ❓",
-                        "CHAT" to "محادثات 💬",
-                        "BOOKS" to "كتب 📕"
+                        "ALL" to R.string.search_filter_all,
+                        "CONTENTS" to R.string.search_filter_contents,
+                        "HOMEWORK" to R.string.search_filter_homework,
+                        "EXAMS" to R.string.search_filter_exams,
+                        "EVENTS" to R.string.search_filter_events,
+                        "ISSUES" to R.string.search_filter_issues,
+                        "CHAT" to R.string.search_filter_chat,
+                        "BOOKS" to R.string.search_filter_books
                     )
-                    items(filterOptions) { (key, label) ->
+                    items(filterOptions) { (key, labelRes) ->
                         val isSelected = selectedFilter == key
                         Box(
                             modifier = Modifier
@@ -409,7 +409,7 @@ fun SearchScreen(
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = label,
+                                text = stringResource(labelRes),
                                 fontSize = tanweerTextSize(12f),
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isSelected) TextOnAccent else TextSecondary
@@ -443,7 +443,7 @@ fun SearchScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (query.isBlank()) "استعراض أحدث محتويات المنظومة" else "نتائج البحث عن \"$query\"",
+                        text = if (query.isBlank()) stringResource(R.string.search_summary_browse) else stringResource(R.string.search_summary_query, query),
                         fontSize = tanweerTextSize(13f),
                         color = TextSecondary
                     )
@@ -458,7 +458,7 @@ fun SearchScreen(
             // 1. Lessons Results (Exact Click -> Lesson Details)
             if (rankedContents.isNotEmpty()) {
                 item {
-                    Text(text = "📚 الدروس وتوثيق السبورة (${rankedContents.size})", fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = CyanAccent)
+                    Text(text = stringResource(R.string.search_section_lessons, rankedContents.size), fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = CyanAccent)
                 }
                 items(rankedContents) { (content, _) ->
                     GlassCard(
@@ -478,7 +478,7 @@ fun SearchScreen(
                                 },
                                 supportingContent = {
                                     Text(
-                                        text = "التاريخ: " + content.studyDate,
+                                        text = stringResource(R.string.search_lesson_date_prefix, content.studyDate),
                                         fontSize = tanweerTextSize(11f),
                                         color = TextMuted,
                                         modifier = Modifier.fillMaxWidth()
@@ -492,7 +492,7 @@ fun SearchScreen(
                             }
                             if (content.media.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(text = "📷 يحتوي ${content.media.size} صور سبورة موثقة", fontSize = tanweerTextSize(11f), color = EmeraldGreen)
+                                Text(text = stringResource(R.string.search_lesson_photos_count, content.media.size), fontSize = tanweerTextSize(11f), color = EmeraldGreen)
                             }
                         }
                     }
@@ -502,7 +502,7 @@ fun SearchScreen(
             // 2. Homework Results (Exact Click -> Homework Details & Checkbox)
             if (rankedHomeworks.isNotEmpty()) {
                 item {
-                    Text(text = "📋 الواجبات والمهام (${rankedHomeworks.size})", fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = WarmAmber)
+                    Text(text = stringResource(R.string.search_section_homeworks, rankedHomeworks.size), fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = WarmAmber)
                 }
                 items(rankedHomeworks) { (hw, _) ->
                     GlassCard(
@@ -520,14 +520,14 @@ fun SearchScreen(
                                         bgColor = WarmAmber.copy(alpha = 0.15f)
                                     )
                                     GlassPill(
-                                        text = if (hw.isCompleted) "مكتمل ✓" else "قيد الإنجاز ⏳",
+                                        text = stringResource(if (hw.isCompleted) R.string.search_hw_status_completed else R.string.search_hw_status_pending),
                                         color = if (hw.isCompleted) EmeraldGreen else WarmAmber,
                                         bgColor = if (hw.isCompleted) EmeraldGreen.copy(alpha = 0.15f) else WarmAmber.copy(alpha = 0.15f)
                                     )
                                 },
                                 supportingContent = {
                                     Text(
-                                        text = "تاريخ الاستحقاق: " + hw.dueDate,
+                                        text = stringResource(R.string.search_hw_due_prefix, hw.dueDate),
                                         fontSize = tanweerTextSize(11f),
                                         color = TextMuted,
                                         modifier = Modifier.fillMaxWidth()
@@ -547,7 +547,7 @@ fun SearchScreen(
             // 3. Exam Results (Exact Click -> Exam Details & Checklist)
             if (rankedExams.isNotEmpty()) {
                 item {
-                    Text(text = "🎯 جدول الاختبارات (${rankedExams.size})", fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = RubyRed)
+                    Text(text = stringResource(R.string.search_section_exams, rankedExams.size), fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = RubyRed)
                 }
                 items(rankedExams) { (exam, _) ->
                     GlassCard(
@@ -567,7 +567,7 @@ fun SearchScreen(
                                 },
                                 supportingContent = {
                                     Text(
-                                        text = "موعد: " + exam.examDate,
+                                        text = stringResource(R.string.search_exam_date_prefix, exam.examDate),
                                         fontSize = tanweerTextSize(11f),
                                         color = WarmAmber,
                                         fontWeight = FontWeight.Bold,
@@ -578,7 +578,7 @@ fun SearchScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(text = exam.title, fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = TextPrimary)
                             if (!exam.requiredChapters.isNullOrBlank()) {
-                                Text(text = "المقرر: ${localizedChapterListLabel(exam.requiredChapters)}", fontSize = tanweerTextSize(12f), color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(text = stringResource(R.string.search_exam_chapters_prefix, localizedChapterListLabel(exam.requiredChapters)), fontSize = tanweerTextSize(12f), color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -588,7 +588,7 @@ fun SearchScreen(
             // 4. Events Results (Exact Click -> Event Details)
             if (rankedEvents.isNotEmpty()) {
                 item {
-                    Text(text = "🎪 الفعاليات والأنشطة (${rankedEvents.size})", fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = EmeraldGreen)
+                    Text(text = stringResource(R.string.search_section_events, rankedEvents.size), fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = EmeraldGreen)
                 }
                 items(rankedEvents) { (event, _) ->
                     GlassCard(
@@ -618,7 +618,7 @@ fun SearchScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(text = event.title, fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = TextPrimary)
                             if (!event.location.isNullOrBlank()) {
-                                Text(text = "📍 المكان: ${event.location}", fontSize = tanweerTextSize(12f), color = CyanAccent)
+                                Text(text = stringResource(R.string.search_event_location, event.location), fontSize = tanweerTextSize(12f), color = CyanAccent)
                             }
                             if (!event.description.isNullOrBlank()) {
                                 Text(text = event.description, fontSize = tanweerTextSize(12f), color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -631,7 +631,7 @@ fun SearchScreen(
             // 5. Inquiries / Issues Results (Exact Click -> Full Issue Thread)
             if (rankedIssues.isNotEmpty()) {
                 item {
-                    Text(text = "❓ الاستفسارات والنقاشات الدراسية (${rankedIssues.size})", fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = PurpleAccent)
+                    Text(text = stringResource(R.string.search_section_issues, rankedIssues.size), fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = PurpleAccent)
                 }
                 items(rankedIssues) { (issue, _) ->
                     GlassCard(
@@ -659,7 +659,7 @@ fun SearchScreen(
                                     color = issueStatusColor,
                                     bgColor = issueStatusColor.copy(alpha = 0.15f)
                                 )
-                                Text(text = "${issue.commentsCount} ردود", fontSize = tanweerTextSize(11f), color = TextMuted)
+                                Text(text = stringResource(R.string.search_issue_replies_count, issue.commentsCount), fontSize = tanweerTextSize(11f), color = TextMuted)
                             }
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(text = issue.title, fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = TextPrimary)
@@ -674,7 +674,7 @@ fun SearchScreen(
             // 6. Chat Messages Results (Exact Click -> View Message & Open Chat)
             if (rankedChatMessages.isNotEmpty()) {
                 item {
-                    Text(text = "💬 رسائل ونقاشات المجموعة (${rankedChatMessages.size})", fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = ElectricBlue)
+                    Text(text = stringResource(R.string.search_section_chat, rankedChatMessages.size), fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = ElectricBlue)
                 }
                 items(rankedChatMessages) { (msg, _) ->
                     GlassCard(
@@ -702,7 +702,7 @@ fun SearchScreen(
             // 7. Books Results (Exact Click -> Instant Reader)
             if (rankedBooks.isNotEmpty()) {
                 item {
-                    Text(text = "📕 الكتب والمناهج الدراسية (${rankedBooks.size})", fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                    Text(text = stringResource(R.string.search_section_books, rankedBooks.size), fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = TextPrimary)
                 }
                 items(rankedBooks) { (book, _) ->
                     GlassCard(
@@ -719,7 +719,7 @@ fun SearchScreen(
                                 Text(text = "${book.subjectName} • ${book.edition}", fontSize = tanweerTextSize(12f), color = TextSecondary)
                             }
                             GlassOutlinedButton(
-                                text = "مطالعة 📖",
+                                text = stringResource(R.string.search_book_read_btn),
                                 onClick = { viewModel.openBookInPdfReader(book) }
                             )
                         }
@@ -793,12 +793,12 @@ fun SearchScreen(
                         ) {
                             GlassPill(text = content.subjectName, color = CyanAccent, bgColor = CyanGlow)
                             IconButton(onClick = { selectedContentForDetail = null }) {
-                                Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = TextSecondary)
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.calendar_detail_close_cd), tint = TextSecondary)
                             }
                         }
 
                         Text(text = content.title, fontSize = tanweerTextSize(18f), fontWeight = FontWeight.Black, color = TextPrimary)
-                        Text(text = "📅 تاريخ الدرس: ${content.studyDate} • الكاتب: ${content.authorName}", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                        Text(text = stringResource(R.string.search_modal_lesson_meta, content.studyDate, content.authorName), fontSize = tanweerTextSize(11f), color = TextSecondary)
 
                         if (!content.description.isNullOrBlank()) {
                             Text(text = content.description, fontSize = tanweerTextSize(13f), color = TextPrimary, lineHeight = tanweerLineHeight(18f))
@@ -810,7 +810,7 @@ fun SearchScreen(
                             }
                             AcademicAttachmentStrip(attachments = attachments)
                             Text(
-                                "????? ????? ????? ????? ???? ?????? ??????? ????????? ???????.",
+                                stringResource(R.string.search_modal_attachments_hint),
                                 fontSize = tanweerTextSize(11f),
                                 color = TextSecondary
                             )
@@ -820,7 +820,7 @@ fun SearchScreen(
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GlassButton(
-                                text = "✍️ نقل الدرس للدفتر",
+                                text = stringResource(R.string.search_modal_transcribe_btn),
                                 onClick = {
                                     activeTranscriptionContent = content
                                     selectedContentForDetail = null
@@ -828,7 +828,7 @@ fun SearchScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             GlassOutlinedButton(
-                                text = "مساحة المادة 📚",
+                                text = stringResource(R.string.search_modal_subject_space_btn),
                                 onClick = {
                                     val subjId = content.subjectId
                                     selectedContentForDetail = null
@@ -863,19 +863,19 @@ fun SearchScreen(
                         ) {
                             GlassPill(text = hw.subjectName, color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.15f))
                             IconButton(onClick = { selectedHomeworkForDetail = null }) {
-                                Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = TextSecondary)
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.calendar_detail_close_cd), tint = TextSecondary)
                             }
                         }
 
                         Text(text = hw.title, fontSize = tanweerTextSize(18f), fontWeight = FontWeight.Black, color = TextPrimary)
-                        Text(text = "📅 تاريخ الطرح: ${hw.studyDate} • الاستحقاق: ${hw.dueDate}", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                        Text(text = stringResource(R.string.calendar_detail_hw_dates, hw.studyDate, hw.dueDate), fontSize = tanweerTextSize(11f), color = TextSecondary)
 
                         if (!hw.details.isNullOrBlank()) {
                             Text(text = hw.details, fontSize = tanweerTextSize(13f), color = TextPrimary, lineHeight = tanweerLineHeight(18f))
                         }
 
                         if (!hw.pageNumbers.isNullOrBlank() || !hw.questionNumbers.isNullOrBlank()) {
-                            Text(text = "📖 الصفحات: ${hw.pageNumbers ?: "—"} • الأسئلة: ${hw.questionNumbers ?: "—"}", fontSize = tanweerTextSize(12f), color = CyanAccent)
+                            Text(text = stringResource(R.string.calendar_detail_hw_pages, hw.pageNumbers ?: "—", hw.questionNumbers ?: "—"), fontSize = tanweerTextSize(12f), color = CyanAccent)
                         }
 
                         Spacer(modifier = Modifier.height(6.dp))
@@ -886,13 +886,13 @@ fun SearchScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (hw.isCompleted) "تم إنجاز هذا الواجب ✓" else "الواجب غير منجز بعد",
+                                text = stringResource(if (hw.isCompleted) R.string.search_modal_hw_completed_msg else R.string.search_modal_hw_pending_msg),
                                 fontSize = tanweerTextSize(12f),
                                 color = if (hw.isCompleted) EmeraldGreen else WarmAmber,
                                 fontWeight = FontWeight.Bold
                             )
                             GlassButton(
-                                text = if (hw.isCompleted) "إلغاء الإنجاز" else "تحديد كمنجز ✓",
+                                text = stringResource(if (hw.isCompleted) R.string.calendar_detail_hw_uncomplete else R.string.calendar_detail_hw_complete),
                                 color = if (hw.isCompleted) TextMuted else EmeraldGreen,
                                 onClick = {
                                     viewModel.toggleHomework(hw.id, hw.isCompleted)
@@ -926,18 +926,18 @@ fun SearchScreen(
                         ) {
                             GlassPill(text = exam.subjectName, color = RubyRed, bgColor = RubyRed.copy(alpha = 0.15f))
                             IconButton(onClick = { selectedExamForDetail = null }) {
-                                Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = TextSecondary)
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.calendar_detail_close_cd), tint = TextSecondary)
                             }
                         }
 
                         Text(text = exam.title, fontSize = tanweerTextSize(18f), fontWeight = FontWeight.Black, color = TextPrimary)
-                        Text(text = "📅 موعد الاختبار: ${exam.examDate}", fontSize = tanweerTextSize(12f), color = WarmAmber, fontWeight = FontWeight.Bold)
+                        Text(text = stringResource(R.string.calendar_detail_exam_date, exam.examDate), fontSize = tanweerTextSize(12f), color = WarmAmber, fontWeight = FontWeight.Bold)
 
                         if (!exam.requiredChapters.isNullOrBlank()) {
-                            Text(text = "المقرر والفصول: ${localizedChapterListLabel(exam.requiredChapters)}", fontSize = tanweerTextSize(13f), color = CyanAccent)
+                            Text(text = stringResource(R.string.calendar_detail_exam_chapters, localizedChapterListLabel(exam.requiredChapters)), fontSize = tanweerTextSize(13f), color = CyanAccent)
                         }
                         if (!exam.notes.isNullOrBlank()) {
-                            Text(text = "ملاحظات: ${exam.notes}", fontSize = tanweerTextSize(12f), color = TextSecondary)
+                            Text(text = stringResource(R.string.calendar_detail_exam_notes, exam.notes), fontSize = tanweerTextSize(12f), color = TextSecondary)
                         }
 
                         Spacer(modifier = Modifier.height(6.dp))
@@ -948,13 +948,13 @@ fun SearchScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (exam.isCompleted) "تمت المذاكرة بالكامل ✓" else "مطلوب المذاكرة",
+                                text = stringResource(if (exam.isCompleted) R.string.calendar_detail_exam_studied else R.string.calendar_detail_exam_pending),
                                 fontSize = tanweerTextSize(12f),
                                 color = if (exam.isCompleted) EmeraldGreen else RubyRed,
                                 fontWeight = FontWeight.Bold
                             )
                             GlassButton(
-                                text = if (exam.isCompleted) "إلغاء الإنجاز" else "تمت المذاكرة ✓",
+                                text = stringResource(if (exam.isCompleted) R.string.calendar_detail_hw_uncomplete else R.string.calendar_detail_exam_mark_studied),
                                 color = if (exam.isCompleted) TextMuted else EmeraldGreen,
                                 onClick = {
                                     viewModel.toggleExamCompletion(exam.id, !exam.isCompleted)
@@ -988,15 +988,15 @@ fun SearchScreen(
                         ) {
                             GlassPill(text = localizedEventCategoryLabel(event.category), color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.15f))
                             IconButton(onClick = { selectedEventForDetail = null }) {
-                                Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = TextSecondary)
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.calendar_detail_close_cd), tint = TextSecondary)
                             }
                         }
 
                         Text(text = event.title, fontSize = tanweerTextSize(18f), fontWeight = FontWeight.Black, color = TextPrimary)
-                        Text(text = "📅 التاريخ: ${event.eventDate} ${event.timeStr?.let { "• $it" } ?: ""}", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                        Text(text = stringResource(R.string.calendar_detail_event_date, "${event.eventDate}${event.timeStr?.let { " • $it" } ?: ""}"), fontSize = tanweerTextSize(11f), color = TextSecondary)
 
                         if (!event.location.isNullOrBlank()) {
-                            Text(text = "📍 المكان: ${event.location}", fontSize = tanweerTextSize(13f), color = CyanAccent, fontWeight = FontWeight.Bold)
+                            Text(text = stringResource(R.string.calendar_detail_event_location, event.location), fontSize = tanweerTextSize(13f), color = CyanAccent, fontWeight = FontWeight.Bold)
                         }
                         if (!event.description.isNullOrBlank()) {
                             Text(text = event.description, fontSize = tanweerTextSize(13f), color = TextPrimary, lineHeight = tanweerLineHeight(18f))
@@ -1027,7 +1027,7 @@ fun SearchScreen(
                         ) {
                             Text(text = "👤 ${msg.senderName}", fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = ElectricBlue)
                             IconButton(onClick = { selectedChatMessageForDetail = null }) {
-                                Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = TextSecondary)
+                                Icon(Icons.Default.Close, contentDescription = stringResource(R.string.calendar_detail_close_cd), tint = TextSecondary)
                             }
                         }
 
@@ -1042,7 +1042,7 @@ fun SearchScreen(
                         Spacer(modifier = Modifier.height(6.dp))
 
                         GlassButton(
-                            text = "فتح الرسالة في محادثة الشعبة 💬",
+                            text = stringResource(R.string.search_modal_chat_open_btn),
                             onClick = {
                                 val targetMsg = selectedChatMessageForDetail
                                 selectedChatMessageForDetail = null

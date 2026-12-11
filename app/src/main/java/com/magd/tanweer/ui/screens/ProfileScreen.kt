@@ -85,7 +85,7 @@ fun ProfileScreen(
     var profileStatsSyncState by remember(currentUserId) { mutableStateOf<SyncState>(SyncState.Idle) }
     var profileStatsRetryCount by remember(currentUserId) { mutableIntStateOf(0) }
 
-    val gradeName = currentUser?.gradeId?.let { SchoolHierarchy.getGradeName(it) } ?: "المرحلة الدراسية"
+    val gradeName = currentUser?.gradeId?.let { SchoolHierarchy.getGradeName(it) } ?: stringResource(R.string.home_grade_fallback)
     val sectionAr = currentUser?.sectionId?.let { SchoolHierarchy.getSectionArabicName(it) } ?: ""
 
     // Edit Profile States
@@ -140,7 +140,7 @@ fun ProfileScreen(
                     verifiedProfileStats = confirmedStats
                     profileStatsSyncState = SyncState.Success()
                 } else {
-                    profileStatsSyncState = SyncState.Error("تعذر قراءة إحصاءات الحساب المؤكدة بعد المزامنة")
+                    profileStatsSyncState = SyncState.Error(context.getString(R.string.profile_stats_sync_read_error))
                 }
             }
             is SyncResult.Offline -> profileStatsSyncState = SyncState.OfflineCached()
@@ -230,13 +230,13 @@ fun ProfileScreen(
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = currentUser?.fullName ?: "طالب تنوير",
+                                        text = currentUser?.fullName ?: stringResource(R.string.profile_student_fallback),
                                         fontSize = tanweerTextSize(17f),
                                         fontWeight = FontWeight.Bold,
                                         color = TextPrimary
                                     )
                                     GlassPill(
-                                        text = "${roleEnum.badgeIcon} ${roleEnum.displayNameAr}",
+                                        text = "${roleEnum.badgeIcon} ${stringResource(roleEnum.displayNameRes)}",
                                         color = when (roleEnum) {
                                             Role.ADMIN -> WarmAmber
                                             Role.TEACHER -> EmeraldGreen
@@ -248,13 +248,13 @@ fun ProfileScreen(
                                 }
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = if (roleEnum == Role.ADMIN) "الإدارة المدرسية العامة 🏫" else "$gradeName — شعبة $sectionAr",
+                                    text = if (roleEnum == Role.ADMIN) stringResource(R.string.profile_admin_scope_label) else stringResource(R.string.profile_grade_section_format, gradeName, sectionAr),
                                     fontSize = tanweerTextSize(13f),
                                     color = if (roleEnum == Role.ADMIN) WarmAmber else CyanAccent,
                                     fontWeight = FontWeight.Medium
                                 )
                                 Text(
-                                    text = "📱 رقم الهاتف: ${currentUser?.phoneNumber?.let(::formatYemeniPhoneForDisplay) ?: ""}",
+                                    text = stringResource(R.string.profile_phone_label, currentUser?.phoneNumber?.let(::formatYemeniPhoneForDisplay) ?: ""),
                                     fontSize = tanweerTextSize(11f),
                                     color = TextMuted
                                 )
@@ -262,7 +262,7 @@ fun ProfileScreen(
                         }
 
                         GlassOutlinedButton(
-                            text = "تعديل",
+                            text = stringResource(R.string.profile_edit_btn),
                             icon = Icons.Default.Edit,
                             onClick = {
                                 editFullName = currentUser?.fullName ?: ""
@@ -298,13 +298,13 @@ fun ProfileScreen(
                             Text(userRole.badgeIcon, fontSize = tanweerTextSize(22f))
                             Column {
                                 Text(
-                                    text = "الرتبة في المنظومة: ${userRole.displayNameAr}",
+                                    text = stringResource(R.string.profile_role_title, stringResource(userRole.displayNameRes)),
                                     fontSize = tanweerTextSize(15f),
                                     fontWeight = FontWeight.Bold,
                                     color = TextPrimary
                                 )
                                 Text(
-                                    text = "المستوى ${userRole.level} من 4 في الهيكل المدرسي",
+                                    text = stringResource(R.string.profile_role_level, userRole.level),
                                     fontSize = tanweerTextSize(11f),
                                     color = CyanAccent
                                 )
@@ -313,13 +313,13 @@ fun ProfileScreen(
 
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             GlassOutlinedButton(
-                                text = "تفعيل رمز 🔑",
+                                text = stringResource(R.string.profile_redeem_code_btn),
                                 onClick = { isRedeemCodeDialogOpen = true },
                                 modifier = Modifier.height(34.dp)
                             )
                             if (userRole == Role.STUDENT || userRole == Role.MODERATOR) {
                                 GlassButton(
-                                    text = "طلب ترقية 🎓",
+                                    text = stringResource(R.string.profile_upgrade_btn),
                                     onClick = { isRoleUpgradeDialogOpen = true },
                                     modifier = Modifier.height(34.dp)
                                 )
@@ -329,7 +329,7 @@ fun ProfileScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = userRole.descriptionAr,
+                        text = stringResource(userRole.descriptionRes),
                         fontSize = tanweerTextSize(12f),
                         color = TextSecondary,
                         lineHeight = tanweerLineHeight(16f)
@@ -345,7 +345,7 @@ fun ProfileScreen(
                             .padding(8.dp)
                     ) {
                         Text(
-                            text = "💡 فلسفة تنوير: المساهمة في إضافة الدروس والصور والواجبات مفتوحة للجميع بالتساوي، بينما تمنح الرتبة سلطات الاعتماد والمراجعة والإشراف.",
+                            text = stringResource(R.string.profile_philosophy_note),
                             fontSize = tanweerTextSize(10f),
                             color = TextMuted,
                             lineHeight = tanweerLineHeight(14f)
@@ -355,14 +355,16 @@ fun ProfileScreen(
                     // Display pending/recent role request status if any
                     if (myRoleRequests.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(10.dp))
-                        Text("حالة طلبات الترقية السابقة:", fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                        Text(stringResource(R.string.profile_role_requests_heading), fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = TextPrimary)
                         Spacer(modifier = Modifier.height(4.dp))
                         myRoleRequests.take(2).forEach { req ->
-                            val statusLabel = when (req.status) {
-                                "APPROVED" -> "تمت الموافقة والاعتماد ✅"
-                                "REJECTED" -> "مرفوض ❌"
-                                else -> "قيد المراجعة والتدقيق ⏳"
-                            }
+                            val statusLabel = stringResource(
+                                when (req.status) {
+                                    "APPROVED" -> R.string.profile_role_status_approved
+                                    "REJECTED" -> R.string.profile_role_status_rejected
+                                    else -> R.string.profile_role_status_pending
+                                }
+                            )
                             val statusColor = when (req.status) {
                                 "APPROVED" -> EmeraldGreen
                                 "REJECTED" -> RubyRed
@@ -376,7 +378,7 @@ fun ProfileScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "طلب رتبة: ${Role.fromString(req.requestedRole).displayNameAr}",
+                                    text = stringResource(R.string.profile_role_request_item, stringResource(Role.fromString(req.requestedRole).displayNameRes)),
                                     fontSize = tanweerTextSize(11f),
                                     color = TextSecondary
                                 )
@@ -388,12 +390,14 @@ fun ProfileScreen(
                     // Quick access to Role Dashboard if eligible
                     if (userRole == Role.TEACHER || userRole == Role.MODERATOR || userRole == Role.ADMIN) {
                         Spacer(modifier = Modifier.height(12.dp))
-                        val dashboardTitle = when (userRole) {
-                            Role.TEACHER -> "🎓 فتح مركز التعليم للأستاذ المعتمد"
-                            Role.MODERATOR -> "🛡️ فتح مركز إشراف الشعبة والتدقيق"
-                            Role.ADMIN -> "👑 فتح لوحة مدير المدرسة"
-                            else -> "مركز الإدارة"
-                        }
+                        val dashboardTitle = stringResource(
+                            when (userRole) {
+                                Role.TEACHER -> R.string.profile_dashboard_teacher
+                                Role.MODERATOR -> R.string.profile_dashboard_moderator
+                                Role.ADMIN -> R.string.profile_dashboard_admin
+                                else -> R.string.profile_dashboard_default
+                            }
+                        )
                         val targetSubScreen = when (userRole) {
                             Role.TEACHER -> com.magd.tanweer.ui.SubScreen.TEACHER_DASHBOARD
                             Role.MODERATOR -> com.magd.tanweer.ui.SubScreen.MODERATOR_DASHBOARD
@@ -491,9 +495,9 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("🔐 رمز استرداد الحساب", fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = CyanAccent)
+                            Text(stringResource(R.string.profile_recovery_title), fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold, color = CyanAccent)
                             Text(
-                                "رمز دائم لا تنتهي صلاحيته إلا عند تغييره أو إلغائه من الإدارة",
+                                stringResource(R.string.profile_recovery_subtitle),
                                 fontSize = tanweerTextSize(11f),
                                 color = TextSecondary
                             )
@@ -504,12 +508,12 @@ fun ProfileScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
-                                contentDescription = "تحديث رسالة رمز الاسترداد",
+                                contentDescription = stringResource(R.string.profile_recovery_refresh_cd),
                                 tint = CyanAccent,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        GlassPill(text = "دائم", color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.14f))
+                        GlassPill(text = stringResource(R.string.profile_recovery_permanent_badge), color = EmeraldGreen, bgColor = EmeraldGreen.copy(alpha = 0.14f))
                     }
 
                     if (recoveryNotification != null) {
@@ -517,7 +521,7 @@ fun ProfileScreen(
                         Text(recoveryNotification.body, fontSize = tanweerTextSize(11f), color = TextSecondary, lineHeight = tanweerLineHeight(16f))
                     } else {
                         Text(
-                            "لا توجد رسالة رمز استرداد محفوظة لهذا الحساب بعد. أنشئ رمزاً جديداً ليُحفظ مشفراً ويمكنك استعادته من ملفك الشخصي.",
+                            stringResource(R.string.profile_recovery_empty),
                             fontSize = tanweerTextSize(11f),
                             color = TextSecondary,
                             lineHeight = tanweerLineHeight(16f)
@@ -548,7 +552,7 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         GlassOutlinedButton(
-                            text = if (isRecoveryCodeVisible) "إخفاء الرمز" else "عرض الرمز",
+                            text = stringResource(if (isRecoveryCodeVisible) R.string.profile_recovery_hide_btn else R.string.profile_recovery_show_btn),
                             onClick = {
                                 isRecoveryCodeVisible = !isRecoveryCodeVisible
                                 if (myNotifications.isEmpty()) viewModel.loadMyNotifications()
@@ -557,7 +561,7 @@ fun ProfileScreen(
                             enabled = !activeRecoveryCode.isNullOrBlank()
                         )
                         GlassButton(
-                            text = if (isGeneratingRecoveryCode) "جارٍ التغيير..." else "تغيير الرمز",
+                            text = stringResource(if (isGeneratingRecoveryCode) R.string.profile_recovery_rotating_btn else R.string.profile_recovery_rotate_btn),
                             onClick = {
                                 if (!isGeneratingRecoveryCode) {
                                     isGeneratingRecoveryCode = true
@@ -566,7 +570,7 @@ fun ProfileScreen(
                                         if (success) {
                                             generatedRecoveryCode = value
                                             isRecoveryCodeVisible = true
-                                            Toast.makeText(context, "تم تغيير رمز الاسترداد وحفظ نسخة آمنة في إشعارات الحساب", Toast.LENGTH_LONG).show()
+                                            Toast.makeText(context, context.getString(R.string.profile_recovery_rotated_toast), Toast.LENGTH_LONG).show()
                                         } else {
                                             Toast.makeText(context, value, Toast.LENGTH_LONG).show()
                                         }
@@ -589,7 +593,7 @@ fun ProfileScreen(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "📚 سجل مساهماتي الدراسية في الشعبة",
+                        text = stringResource(R.string.profile_stats_title),
                         fontSize = tanweerTextSize(16f),
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
@@ -611,10 +615,10 @@ fun ProfileScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceAround
                     ) {
-                        StatItem(label = "دروس موثقة", count = formatVerifiedCount(stats?.lessonsCount, hasProfileStatsSnapshot), icon = "📚")
-                        StatItem(label = "صور سبورة", count = formatVerifiedCount(stats?.photosCount, hasProfileStatsSnapshot), icon = "📷")
-                        StatItem(label = "واجبات مسجلة", count = formatVerifiedCount(stats?.homeworksCount, hasProfileStatsSnapshot), icon = "📝")
-                        StatItem(label = "استفسارات", count = formatVerifiedCount(stats?.issuesCount, hasProfileStatsSnapshot), icon = "❓")
+                        StatItem(label = stringResource(R.string.profile_stat_lessons), count = formatVerifiedCount(stats?.lessonsCount, hasProfileStatsSnapshot), icon = "📚")
+                        StatItem(label = stringResource(R.string.profile_stat_photos), count = formatVerifiedCount(stats?.photosCount, hasProfileStatsSnapshot), icon = "📷")
+                        StatItem(label = stringResource(R.string.profile_stat_homeworks), count = formatVerifiedCount(stats?.homeworksCount, hasProfileStatsSnapshot), icon = "📝")
+                        StatItem(label = stringResource(R.string.profile_stat_issues), count = formatVerifiedCount(stats?.issuesCount, hasProfileStatsSnapshot), icon = "❓")
                     }
                 }
             }
@@ -645,13 +649,13 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "🎖️ شارات الإنجاز والنشاط الموثقة",
+                            text = stringResource(R.string.profile_badges_title),
                             fontSize = tanweerTextSize(15f),
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary
                         )
                         Text(
-                            text = "تُحسب تلقائياً من مساهماتك",
+                            text = stringResource(R.string.profile_badges_subtitle),
                             fontSize = tanweerTextSize(11f),
                             color = TextSecondary
                         )
@@ -662,61 +666,61 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         BadgeItem(
-                            name = "موثق الدروس",
+                            name = stringResource(R.string.profile_badge_lesson_doc_name),
                             icon = "📚",
                             active = hasProfileStatsSnapshot && isLessonDoc,
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 selectedBadgeInfo = BadgeDetailInfo(
-                                    name = "موثق الدروس",
+                                    name = context.getString(R.string.profile_badge_lesson_doc_name),
                                     icon = "📚",
-                                    criteria = "توثيق درس دراسي واحد على الأقل أو رفع 3 صور للسبورة",
-                                    progressText = if (hasProfileStatsSnapshot) "إنجازك: $lessonsCount دروس و$photosCount صور سبورة" else context.getString(com.magd.tanweer.R.string.profile_stats_unverified),
+                                    criteria = context.getString(R.string.profile_badge_lesson_doc_criteria),
+                                    progressText = if (hasProfileStatsSnapshot) context.getString(R.string.profile_badge_lesson_doc_progress, lessonsCount, photosCount) else context.getString(R.string.profile_stats_unverified),
                                     isAchieved = isLessonDoc
                                 )
                             }
                         )
                         BadgeItem(
-                            name = "مساعد الشعبة",
+                            name = stringResource(R.string.profile_badge_helper_name),
                             icon = "🛡️",
                             active = hasProfileStatsSnapshot && isHelper,
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 selectedBadgeInfo = BadgeDetailInfo(
-                                    name = "مساعد الشعبة",
+                                    name = context.getString(R.string.profile_badge_helper_name),
                                     icon = "🛡️",
-                                    criteria = "مساعدة الزملاء بتقديم إجابتين على الأقل في استفسارات الشعبة أو توثيق واجبات دراسية للمجموعة",
-                                    progressText = if (hasProfileStatsSnapshot) "إنجازك: $userCommentsCount إجابات ومشاركات مفيدة و$homeworksCount واجبات موثقة" else context.getString(com.magd.tanweer.R.string.profile_stats_unverified),
+                                    criteria = context.getString(R.string.profile_badge_helper_criteria),
+                                    progressText = if (hasProfileStatsSnapshot) context.getString(R.string.profile_badge_helper_progress, userCommentsCount, homeworksCount) else context.getString(R.string.profile_stats_unverified),
                                     isAchieved = isHelper
                                 )
                             }
                         )
                         BadgeItem(
-                            name = "صاحب أفضل إجابة",
+                            name = stringResource(R.string.profile_badge_best_answer_name),
                             icon = "⭐",
                             active = hasProfileStatsSnapshot && isBestAnswerOwner,
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 selectedBadgeInfo = BadgeDetailInfo(
-                                    name = "صاحب أفضل إجابة",
+                                    name = context.getString(R.string.profile_badge_best_answer_name),
                                     icon = "⭐",
-                                    criteria = "اعتماد إجابتك كأفضل إجابة معتمدة على استفسارات الشعبة",
-                                    progressText = if (hasProfileStatsSnapshot) "إنجازك: $verifiedBestAnswersCount إجابات معتمدة كأفضل إجابة" else context.getString(com.magd.tanweer.R.string.profile_stats_unverified),
+                                    criteria = context.getString(R.string.profile_badge_best_answer_criteria),
+                                    progressText = if (hasProfileStatsSnapshot) context.getString(R.string.profile_badge_best_answer_progress, verifiedBestAnswersCount) else context.getString(R.string.profile_stats_unverified),
                                     isAchieved = isBestAnswerOwner
                                 )
                             }
                         )
                         BadgeItem(
-                            name = "موثق دروس الشهر",
+                            name = stringResource(R.string.profile_badge_month_name),
                             icon = "🌟",
                             active = hasProfileStatsSnapshot && isMonthContributor,
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 selectedBadgeInfo = BadgeDetailInfo(
-                                    name = "موثق دروس الشهر",
+                                    name = context.getString(R.string.profile_badge_month_name),
                                     icon = "🌟",
-                                    criteria = "توثيق 3 دروس دراسية أو أكثر باسمك خلال الشهر الجاري",
-                                    progressText = if (hasProfileStatsSnapshot) "إنجازك: $monthLessonsCount من 3 دروس مسجلة هذا الشهر" else context.getString(com.magd.tanweer.R.string.profile_stats_unverified),
+                                    criteria = context.getString(R.string.profile_badge_month_criteria),
+                                    progressText = if (hasProfileStatsSnapshot) context.getString(R.string.profile_badge_month_progress, monthLessonsCount) else context.getString(R.string.profile_stats_unverified),
                                     isAchieved = isMonthContributor
                                 )
                             }
@@ -743,8 +747,8 @@ fun ProfileScreen(
                             Text("🏛️", fontSize = tanweerTextSize(20f))
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
-                                Text("الأرشيف الأكاديمي الشخصي", fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                                Text("تصفح سجلاتك ودروسك للأعوام الدراسية السابقة", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                                Text(stringResource(R.string.profile_shortcut_history_title), fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                                Text(stringResource(R.string.profile_shortcut_history_subtitle), fontSize = tanweerTextSize(11f), color = TextSecondary)
                             }
                         }
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = CyanAccent)
@@ -765,8 +769,8 @@ fun ProfileScreen(
                             Text("📚", fontSize = tanweerTextSize(20f))
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
-                                Text("بنك معرفة المادة ومستودع الدروس 📚", fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                                Text("دروس، واجبات، اختبارات، وأسئلة كل مادة في مكان واحد", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                                Text(stringResource(R.string.profile_shortcut_kb_title), fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                                Text(stringResource(R.string.profile_shortcut_kb_subtitle), fontSize = tanweerTextSize(11f), color = TextSecondary)
                             }
                         }
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = CyanAccent)
@@ -791,8 +795,8 @@ fun ProfileScreen(
                         Text("🚀", fontSize = tanweerTextSize(20f))
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text("فحص التحديثات والإصدار (${com.magd.tanweer.BuildConfig.VERSION_NAME})", fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                            Text("التحقق من حالة النسخة، سجل الميزات وما الجديد", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                            Text(stringResource(R.string.profile_shortcut_version_title, com.magd.tanweer.BuildConfig.VERSION_NAME), fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                            Text(stringResource(R.string.profile_shortcut_version_subtitle), fontSize = tanweerTextSize(11f), color = TextSecondary)
                         }
                     }
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = EmeraldGreen)
@@ -824,8 +828,8 @@ fun ProfileScreen(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text(text = "إعدادات التطبيق وتخصيص الخط", fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                            Text(text = "الخط (12sp)، السمة، المزامنة والكاش", fontSize = tanweerTextSize(11f), color = TextSecondary)
+                            Text(text = stringResource(R.string.profile_shortcut_settings_title), fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                            Text(text = stringResource(R.string.profile_shortcut_settings_subtitle), fontSize = tanweerTextSize(11f), color = TextSecondary)
                         }
                     }
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = TextSecondary)
@@ -978,7 +982,7 @@ fun ProfileScreen(
         // Logout
         item {
             GlassOutlinedButton(
-                text = "تسجيل الخروج",
+                text = stringResource(R.string.profile_logout_btn),
                 icon = Icons.Default.ExitToApp,
                 borderColor = RubyRed.copy(alpha = 0.5f),
                 textColor = RubyRed,
@@ -1001,14 +1005,14 @@ fun ProfileScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(text = "📋 شرط الحصول على الوسام:", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent)
+                    Text(text = stringResource(R.string.profile_badge_criteria_heading), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = CyanAccent)
                     Text(text = badge.criteria, fontSize = tanweerTextSize(12f), color = TextPrimary)
                     HorizontalDivider(color = GlassBorderSubtle)
-                    Text(text = "📊 إنجازك الحالي الموثق:", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = WarmAmber)
+                    Text(text = stringResource(R.string.profile_badge_progress_heading), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = WarmAmber)
                     Text(text = badge.progressText, fontSize = tanweerTextSize(12f), color = TextSecondary)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = if (badge.isAchieved) "الحالة: حصلت على هذا الوسام بنجاح ✅" else "الحالة: قيد الإنجاز ⏳",
+                        text = stringResource(if (badge.isAchieved) R.string.profile_badge_status_achieved else R.string.profile_badge_status_pending),
                         fontSize = tanweerTextSize(12f),
                         fontWeight = FontWeight.Bold,
                         color = if (badge.isAchieved) EmeraldGreen else WarmAmber
@@ -1016,7 +1020,7 @@ fun ProfileScreen(
                 }
             },
             confirmButton = {
-                GlassButton(text = "إغلاق", onClick = { selectedBadgeInfo = null })
+                GlassButton(text = stringResource(R.string.homework_close_cd), onClick = { selectedBadgeInfo = null })
             },
             containerColor = MidnightSurface,
             shape = RoundedCornerShape(18.dp)
@@ -1029,7 +1033,7 @@ fun ProfileScreen(
             onDismissRequest = { if (!isSavingProfile) isEditProfileDialogOpen = false },
             title = {
                 Text(
-                    text = "✏️ تعديل البيانات الشخصية",
+                    text = stringResource(R.string.profile_edit_dialog_title),
                     fontSize = tanweerTextSize(18f),
                     fontWeight = FontWeight.Bold,
                     color = CyanAccent
@@ -1043,8 +1047,8 @@ fun ProfileScreen(
                     GlassTextField(
                         value = editFullName,
                         onValueChange = { editFullName = it },
-                        label = "الاسم الثلاثي (عربي أو إنجليزي)",
-                        placeholder = "مثال: مجد محمد أحمد أو Majd Mohammed Ahmed",
+                        label = stringResource(R.string.profile_edit_name_label),
+                        placeholder = stringResource(R.string.profile_edit_name_placeholder),
                         leadingIcon = Icons.Default.Person
                     )
 
@@ -1061,7 +1065,10 @@ fun ProfileScreen(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (editNameValidation.isValid) "الاسم الثلاثي صالح ومعتمد ✅ (${if (editNameValidation.detectedLanguage == "AR") "عربي" else "إنجليزي"})" else (editNameValidation.errorMessage ?: ""),
+                                text = if (editNameValidation.isValid) stringResource(
+                                    R.string.profile_edit_name_valid,
+                                    stringResource(if (editNameValidation.detectedLanguage == "AR") R.string.profile_edit_lang_ar else R.string.profile_edit_lang_en)
+                                ) else (editNameValidation.errorMessage ?: ""),
                                 fontSize = tanweerTextSize(11f),
                                 color = if (editNameValidation.isValid) EmeraldGreen else RubyRed
                             )
@@ -1171,7 +1178,7 @@ fun ProfileScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "الانتماء الأكاديمي المعتمد",
+                                    text = stringResource(R.string.profile_affiliation_title),
                                     fontSize = tanweerTextSize(12f),
                                     fontWeight = FontWeight.Bold,
                                     color = WarmAmber
@@ -1179,26 +1186,26 @@ fun ProfileScreen(
                             }
                             if (currentUser?.getRoleEnum() == Role.ADMIN) {
                                 Text(
-                                    text = "الإدارة المدرسية العامة 🏫",
+                                    text = stringResource(R.string.profile_admin_scope_label),
                                     fontSize = tanweerTextSize(13f),
                                     fontWeight = FontWeight.SemiBold,
                                     color = WarmAmber
                                 )
                                 Text(
-                                    text = "حساب إدارة المدرسة يملك صلاحيات شاملة على مستوى المدرسة دون الارتباط بصف أو شعبة محددة.",
+                                    text = stringResource(R.string.profile_affiliation_admin_desc),
                                     fontSize = tanweerTextSize(11f),
                                     color = TextMuted,
                                     lineHeight = tanweerLineHeight(16f)
                                 )
                             } else {
                                 Text(
-                                    text = "$gradeName — شعبة ($sectionAr)",
+                                    text = stringResource(R.string.profile_grade_section_format, gradeName, sectionAr),
                                     fontSize = tanweerTextSize(13f),
                                     fontWeight = FontWeight.SemiBold,
                                     color = TextPrimary
                                 )
                                 Text(
-                                    text = "الانتقال إلى صف أو شعبة أخرى يتطلب مراجعة إدارة المدرسة أو المشرف المخول لضمان سلامة العزل الدراسي وسجلات الطلاب.",
+                                    text = stringResource(R.string.profile_affiliation_locked_desc),
                                     fontSize = tanweerTextSize(11f),
                                     color = TextMuted,
                                     lineHeight = tanweerLineHeight(16f)
@@ -1221,8 +1228,8 @@ fun ProfileScreen(
             },
             confirmButton = {
                 GlassButton(
-                    text = if (isSavingProfile) "جاري الحفظ..." else if (isProfileRequestRole)
-                        stringResource(R.string.profile_change_submit) else "حفظ الاسم",
+                    text = if (isSavingProfile) stringResource(R.string.profile_saving_btn) else if (isProfileRequestRole)
+                        stringResource(R.string.profile_change_submit) else stringResource(R.string.profile_save_name_btn),
                     enabled = !isSavingProfile && (!isProfileRequestRole || editRequestReason.trim().length >= 10),
                     onClick = {
                         val currentName = currentUser?.fullName.orEmpty()
@@ -1278,7 +1285,7 @@ fun ProfileScreen(
                                 onSuccess = {
                                     isSavingProfile = false
                                     isEditProfileDialogOpen = false
-                                    Toast.makeText(context, "تم حفظ وتحديث الاسم بنجاح ✨", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, context.getString(R.string.profile_save_name_success), Toast.LENGTH_SHORT).show()
                                 },
                                 onError = { err ->
                                     isSavingProfile = false
@@ -1291,7 +1298,7 @@ fun ProfileScreen(
             },
             dismissButton = {
                 GlassOutlinedButton(
-                    text = "إلغاء",
+                    text = stringResource(R.string.common_cancel),
                     enabled = !isSavingProfile,
                     onClick = { isEditProfileDialogOpen = false }
                 )
@@ -1364,8 +1371,8 @@ fun RoleRequestSuccessDialog(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("📋", fontSize = tanweerTextSize(22f))
                 Column {
-                    Text("تم إرسال الطلب بنجاح", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(16f))
-                    Text("الرتبة المطلوبة: ${info.targetRoleNameAr ?: "أستاذ / مسؤول"}", color = TextSecondary, fontSize = tanweerTextSize(11f))
+                    Text(stringResource(R.string.profile_upgrade_success_title), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(16f))
+                    Text(stringResource(R.string.profile_upgrade_requested_role, info.targetRoleNameAr ?: stringResource(R.string.profile_upgrade_default_role)), color = TextSecondary, fontSize = tanweerTextSize(11f))
                 }
             }
         },
@@ -1381,7 +1388,7 @@ fun RoleRequestSuccessDialog(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("رقم الطلب الخاص بك", fontSize = tanweerTextSize(11f), color = TextMuted)
+                        Text(stringResource(R.string.profile_upgrade_request_id_label), fontSize = tanweerTextSize(11f), color = TextMuted)
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = info.requestId ?: "TNV-8F294",
@@ -1390,12 +1397,12 @@ fun RoleRequestSuccessDialog(
                             color = CyanAccent
                         )
                         Spacer(modifier = Modifier.height(4.dp))
-                        GlassPill(text = "قيد المراجعة ⏳", color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.15f))
+                        GlassPill(text = stringResource(R.string.profile_upgrade_pending_pill), color = WarmAmber, bgColor = WarmAmber.copy(alpha = 0.15f))
                     }
                 }
 
                 Text(
-                    text = "يرجى التواصل مع إدارة المنظومة عبر WhatsApp لتأكيد هويتك واعتماد الرتبة واستلام رمز التفعيل السري.",
+                    text = stringResource(R.string.profile_upgrade_whatsapp_hint),
                     fontSize = tanweerTextSize(11f),
                     color = TextSecondary,
                     lineHeight = tanweerLineHeight(16f)
@@ -1409,19 +1416,19 @@ fun RoleRequestSuccessDialog(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("💬", fontSize = tanweerTextSize(16f))
-                        Text("التواصل على WhatsApp (+967 735465673)", fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f), color = MidnightBackground)
+                        Text(stringResource(R.string.profile_upgrade_whatsapp_btn, "+967 735465673"), fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(12f), color = MidnightBackground)
                     }
                 }
 
                 GlassOutlinedButton(
-                    text = "وصلني الرمز؟ إدخال رمز التفعيل 🔑",
+                    text = stringResource(R.string.profile_upgrade_have_code_btn),
                     onClick = onOpenRedeemDialog,
                     modifier = Modifier.fillMaxWidth().height(38.dp)
                 )
             }
         },
         confirmButton = {
-            GlassButton(text = "حسناً", onClick = onDismiss)
+            GlassButton(text = stringResource(R.string.profile_confirm_ok), onClick = onDismiss)
         },
         containerColor = MidnightSurface,
         shape = RoundedCornerShape(18.dp)
@@ -1442,21 +1449,21 @@ fun RedeemRoleCodeDialog(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("🔑", fontSize = tanweerTextSize(22f))
                 Column {
-                    Text("تفعيل الرتبة بالرمز السري", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(16f))
-                    Text("رمز معتمد من إدارة المنظومة (صالح 24 ساعة)", color = TextSecondary, fontSize = tanweerTextSize(11f))
+                    Text(stringResource(R.string.profile_redeem_title), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(16f))
+                    Text(stringResource(R.string.profile_redeem_subtitle), color = TextSecondary, fontSize = tanweerTextSize(11f))
                 }
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("أدخل رمز التفعيل المكون من 8 أرقام:", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                Text(stringResource(R.string.profile_redeem_prompt), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = TextPrimary)
 
                 OutlinedTextField(
                     value = code,
                     onValueChange = { 
                         if (it.length <= 10) code = it 
                     },
-                    placeholder = { Text("مثال: 7391-8426", fontSize = tanweerTextSize(14f), color = TextMuted) },
+                    placeholder = { Text(stringResource(R.string.profile_redeem_placeholder), fontSize = tanweerTextSize(14f), color = TextMuted) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     singleLine = true,
@@ -1469,7 +1476,7 @@ fun RedeemRoleCodeDialog(
                 )
 
                 Text(
-                    text = "🔒 الرمز صالح للاستخدام لمرة واحدة فقط ومقيد بحسابك ومحمي بحد أقصى 5 محاولات.",
+                    text = stringResource(R.string.profile_redeem_security_note),
                     fontSize = tanweerTextSize(10f),
                     color = TextMuted,
                     lineHeight = tanweerLineHeight(14f)
@@ -1478,7 +1485,7 @@ fun RedeemRoleCodeDialog(
         },
         confirmButton = {
             GlassButton(
-                text = if (isSubmitting) "جاري التحقق..." else "تفعيل الرتبة ✨",
+                text = stringResource(if (isSubmitting) R.string.profile_redeem_verifying else R.string.profile_redeem_submit),
                 enabled = code.trim().replace("-", "").length == 8 && !isSubmitting,
                 onClick = {
                     isSubmitting = true
@@ -1487,7 +1494,7 @@ fun RedeemRoleCodeDialog(
             )
         },
         dismissButton = {
-            GlassOutlinedButton(text = "إلغاء", enabled = !isSubmitting, onClick = onDismiss)
+            GlassOutlinedButton(text = stringResource(R.string.common_cancel), enabled = !isSubmitting, onClick = onDismiss)
         },
         containerColor = MidnightSurface,
         shape = RoundedCornerShape(18.dp)
@@ -1509,14 +1516,14 @@ fun RoleUpgradeRequestDialog(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("🎓", fontSize = tanweerTextSize(22f))
                 Column {
-                    Text("طلب ترقية رتبة", color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(17f))
-                    Text("إدارة الشعبة والمحتوى الدراسي", color = TextSecondary, fontSize = tanweerTextSize(11f))
+                    Text(stringResource(R.string.profile_upgrade_dialog_title), color = CyanAccent, fontWeight = FontWeight.Bold, fontSize = tanweerTextSize(17f))
+                    Text(stringResource(R.string.profile_upgrade_dialog_subtitle), color = TextSecondary, fontSize = tanweerTextSize(11f))
                 }
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("اختر الرتبة المطلوبة:", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                Text(stringResource(R.string.profile_upgrade_choose_role), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = TextPrimary)
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val isMod = targetRole == Role.MODERATOR
@@ -1532,8 +1539,8 @@ fun RoleUpgradeRequestDialog(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("🛡️", fontSize = tanweerTextSize(20f))
-                            Text("مسؤول شعبة", fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = if (isMod) CyanAccent else TextPrimary)
-                            Text("مراجعة وإشراف", fontSize = tanweerTextSize(9f), color = TextSecondary)
+                            Text(stringResource(R.string.profile_upgrade_mod_title), fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = if (isMod) CyanAccent else TextPrimary)
+                            Text(stringResource(R.string.profile_upgrade_mod_sub), fontSize = tanweerTextSize(9f), color = TextSecondary)
                         }
                     }
 
@@ -1550,17 +1557,17 @@ fun RoleUpgradeRequestDialog(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("🎓", fontSize = tanweerTextSize(20f))
-                            Text("أستاذ معتمد", fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = if (isTeacher) CyanAccent else TextPrimary)
-                            Text("اعتماد وتثبيت", fontSize = tanweerTextSize(9f), color = TextSecondary)
+                            Text(stringResource(R.string.profile_upgrade_teacher_title), fontSize = tanweerTextSize(11f), fontWeight = FontWeight.Bold, color = if (isTeacher) CyanAccent else TextPrimary)
+                            Text(stringResource(R.string.profile_upgrade_teacher_sub), fontSize = tanweerTextSize(9f), color = TextSecondary)
                         }
                     }
                 }
 
-                Text("سبب التقديم ومسؤولياتك:", fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = TextPrimary)
+                Text(stringResource(R.string.profile_upgrade_reason_label), fontSize = tanweerTextSize(12f), fontWeight = FontWeight.Bold, color = TextPrimary)
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
-                    placeholder = { Text("وضح سبب طلب الترقية (مثلاً: رائد الفصل، ممثل الشعبة، أو معلم المادة)...", fontSize = tanweerTextSize(11f), color = TextMuted) },
+                    placeholder = { Text(stringResource(R.string.profile_upgrade_reason_placeholder), fontSize = tanweerTextSize(11f), color = TextMuted) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -1573,7 +1580,7 @@ fun RoleUpgradeRequestDialog(
                 )
 
                 Text(
-                    text = "ℹ️ في تنوير، المساهمة مفتوحة لجميع الطلاب بالتساوي. الترقية تضيف صلاحيات المراجعة والاعتماد والإشراف.",
+                    text = stringResource(R.string.profile_upgrade_equality_note),
                     fontSize = tanweerTextSize(10f),
                     color = TextSecondary,
                     lineHeight = tanweerLineHeight(14f)
@@ -1582,13 +1589,13 @@ fun RoleUpgradeRequestDialog(
         },
         confirmButton = {
             GlassButton(
-                text = "إرسال الطلب",
+                text = stringResource(R.string.profile_upgrade_send_btn),
                 enabled = reason.isNotBlank(),
                 onClick = { onSubmit(targetRole, reason.trim()) }
             )
         },
         dismissButton = {
-            GlassOutlinedButton(text = "إلغاء", onClick = onDismiss)
+            GlassOutlinedButton(text = stringResource(R.string.common_cancel), onClick = onDismiss)
         },
         containerColor = MidnightSurface,
         shape = RoundedCornerShape(18.dp)
