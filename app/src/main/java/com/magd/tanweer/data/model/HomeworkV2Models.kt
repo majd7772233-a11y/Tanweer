@@ -109,9 +109,16 @@ object SubjectAllowedQuestionTypesPolicy {
     }
 }
 
+class HomeworkV2ApiException(
+    val errorCode: String?,
+    override val message: String,
+    val expiredAt: Long? = null
+) : Exception(message)
+
 object HomeworkV2StatusLabels {
     fun teacherHwStatusLabel(status: String): String = when (status.uppercase()) {
         "DRAFT" -> AppLocaleManager.str(R.string.hw_status_draft, "مسودة")
+        "SCHEDULED" -> AppLocaleManager.str(R.string.hw_status_scheduled, "مجدول للإرسال")
         "PUBLISHED" -> AppLocaleManager.str(R.string.hw_status_published, "منشور")
         "CLOSED" -> AppLocaleManager.str(R.string.hw_status_closed, "مغلق")
         "ARCHIVED" -> AppLocaleManager.str(R.string.hw_status_archived, "مؤرشف")
@@ -220,6 +227,8 @@ data class TeacherHomeworkSummary(
     val showCorrectAnswersAfterClose: Boolean = false,
     val allowResubmission: Boolean = true,
     val allowMultipleFiles: Boolean = true,
+    val scheduledPublishAt: Long? = null,
+    val scheduledBy: String? = null,
     val publishedAt: Long? = null,
     val publishedVersionId: String? = null,
     val versionNumber: Int? = null,
@@ -702,6 +711,7 @@ data class HomeworkCreateV2Request(
     val availableFrom: Long? = null,
     val kind: String = "NOTEBOOK",
     val status: String = "DRAFT",
+    val scheduledPublishAt: Long? = null,
     val durationMinutes: Int? = null,
     val maxAttempts: Int = 1,
     val allowRetry: Boolean = false,
@@ -730,6 +740,7 @@ data class HomeworkCreateV2WireRequest(
     val availableFrom: Long? = null,
     val kind: String = "NOTEBOOK",
     val status: String = "DRAFT",
+    val scheduledPublishAt: Long? = null,
     val durationMinutes: Int? = null,
     val maxAttempts: Int = 1,
     val allowRetry: Boolean = false,
@@ -753,6 +764,8 @@ data class HomeworkUpdateV2Request(
     val dueDate: String? = null,
     val dueAt: Long? = null,
     val availableFrom: Long? = null,
+    val scheduledPublishAt: Long? = null,
+    val status: String? = null,
     val kind: String? = null,
     val durationMinutes: Int? = null,
     val maxAttempts: Int? = null,
@@ -777,6 +790,8 @@ data class HomeworkUpdateV2WireRequest(
     val dueDate: String? = null,
     val dueAt: Long? = null,
     val availableFrom: Long? = null,
+    val scheduledPublishAt: Long? = null,
+    val status: String? = null,
     val kind: String? = null,
     val durationMinutes: Int? = null,
     val maxAttempts: Int? = null,
@@ -797,7 +812,13 @@ data class HomeworkUpdateV2WireRequest(
 @JsonClass(generateAdapter = true)
 data class PublishHomeworkV2Request(
     val publishReason: String? = null,
-    val idempotencyKey: String? = null
+    val idempotencyKey: String? = null,
+    val previewToken: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ScheduleHomeworkRequest(
+    val scheduledPublishAt: Long
 )
 
 @JsonClass(generateAdapter = true)
@@ -805,6 +826,7 @@ data class HomeworkV2MutationResponse(
     val success: Boolean = false,
     val homeworkId: String? = null,
     val status: String? = null,
+    val scheduledPublishAt: Long? = null,
     val totalPoints: Double? = null,
     val publishedVersionId: String? = null,
     val draftVersionId: String? = null,
@@ -897,17 +919,44 @@ data class DraftVersionPreviewMeta(
     val dueDate: String = "",
     val kind: String = "NOTEBOOK",
     val totalPoints: Double = 0.0,
+    val durationMinutes: Int? = null,
+    val maxAttempts: Int = 1,
+    val allowRetry: Boolean = false,
     val questionsCount: Int = 0,
     val publishReason: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class DraftVersionQuestionDiff(
+    val addedQuestionIds: List<String> = emptyList(),
+    val removedQuestionIds: List<String> = emptyList(),
+    val modifiedQuestionIds: List<String> = emptyList(),
+    val previousCount: Int = 0,
+    val draftCount: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class StudentImpactWarning(
+    val hasImpact: Boolean = false,
+    val attemptsCount: Int = 0,
+    val inProgressAttemptsCount: Int = 0,
+    val submissionsCount: Int = 0,
+    val activeStudentsCount: Int = 0,
+    val message: String? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class DraftVersionPreviewResponse(
     val success: Boolean = true,
     val homeworkId: String = "",
+    val previewToken: String? = null,
+    val previewExpiresAt: Long? = null,
+    val draftHash: String? = null,
     val activeVersion: DraftVersionPreviewMeta? = null,
     val draftVersion: DraftVersionPreviewMeta? = null,
     val changedFields: List<String> = emptyList(),
+    val questionDiff: DraftVersionQuestionDiff? = null,
+    val studentImpactWarning: StudentImpactWarning? = null,
     val studentPreviewQuestions: List<SanitizedStudentQuestionV2> = emptyList(),
     val error: ApiError? = null
 )
@@ -1849,9 +1898,24 @@ data class MyContentProgressResponse(
 )
 
 @JsonClass(generateAdapter = true)
+data class LessonPageOpenResponse(
+    val success: Boolean = true,
+    val verifiedPageId: String = "",
+    val receiptId: String = "",
+    val viewReceipt: String = "",
+    val expiresAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class LessonPageViewRequest(
+    val viewReceipt: String
+)
+
+@JsonClass(generateAdapter = true)
 data class RegisterPushTokenRequest(
     val pushToken: String? = null,
-    val appVersion: String? = null
+    val appVersion: String? = null,
+    val language: String? = null
 )
 
 @JsonClass(generateAdapter = true)

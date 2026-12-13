@@ -32,15 +32,37 @@ class HomeworkV2Repository(
     private val createRequestAdapter = NetworkModule.moshi.adapter(HomeworkCreateV2Request::class.java)
 
     private fun extractApiErrorMessage(errorBody: String?, fallback: String): String {
-        if (errorBody.isNullOrBlank()) return fallback
+        return parseApiException(errorBody, fallback).message
+    }
+
+    private fun parseApiException(
+        errorBody: String?,
+        fallback: String,
+        bodyError: ApiError? = null
+    ): HomeworkV2ApiException {
+        if (bodyError != null) {
+            return HomeworkV2ApiException(
+                errorCode = bodyError.code,
+                message = bodyError.message?.takeIf { it.isNotBlank() } ?: fallback
+            )
+        }
+        if (errorBody.isNullOrBlank()) return HomeworkV2ApiException(null, fallback)
         return try {
             val obj = JSONObject(errorBody)
             val err = obj.optJSONObject("error")
-            err?.optString("message")?.takeIf { it.isNotBlank() }
+            val code = err?.optString("code")?.takeIf { it.isNotBlank() }
+                ?: obj.optString("code").takeIf { it.isNotBlank() }
+            val msg = err?.optString("message")?.takeIf { it.isNotBlank() }
                 ?: obj.optString("message").takeIf { it.isNotBlank() }
                 ?: fallback
+            val expiredAt = when {
+                err?.has("expiredAt") == true -> err.optLong("expiredAt").takeIf { it > 0L }
+                obj.has("expiredAt") -> obj.optLong("expiredAt").takeIf { it > 0L }
+                else -> null
+            }
+            HomeworkV2ApiException(errorCode = code, message = msg, expiredAt = expiredAt)
         } catch (_: Exception) {
-            fallback
+            HomeworkV2ApiException(null, fallback)
         }
     }
 
@@ -167,11 +189,15 @@ class HomeworkV2Repository(
                 }
                 return@withContext Result.success(body.copy(savedDraftAnswers = mergedServer))
             }
-            val errMsg = body?.error?.message
-                ?: extractApiErrorMessage(res.errorBody()?.string(), AppLocaleManager.str(R.string.hwv2_repo_start_attempt_err, "تعذر بدء محاولة الواجب"))
-            Result.failure(Exception(errMsg))
+            val errBodyStr = res.errorBody()?.string()
+            val apiErr = parseApiException(
+                errBodyStr,
+                AppLocaleManager.str(R.string.hwv2_repo_start_attempt_err, "تعذر بدء محاولة الواجب"),
+                body?.error
+            )
+            Result.failure(apiErr)
         } catch (e: Exception) {
-            Result.failure(Exception(e.message ?: AppLocaleManager.str(R.string.hwv2_repo_start_attempt_err, "تعذر بدء محاولة الواجب")))
+            Result.failure(e as? HomeworkV2ApiException ?: Exception(e.message ?: AppLocaleManager.str(R.string.hwv2_repo_start_attempt_err, "تعذر بدء محاولة الواجب")))
         }
     }
 
@@ -222,6 +248,15 @@ class HomeworkV2Repository(
                     )
                 )
                 return@withContext Result.success(true)
+            }
+            val errBody = res.errorBody()?.string()
+            val apiErr = parseApiException(
+                errBody,
+                AppLocaleManager.str(R.string.hwv2_repo_attempt_expired_default, "انتهت مدة هذه المحاولة ولا يمكن حفظ تعديلات جديدة."),
+                res.body()?.error
+            )
+            if (res.code() == 409 || apiErr.errorCode == "ATTEMPT_EXPIRED" || apiErr.errorCode == "ATTEMPT_NOT_OPEN") {
+                return@withContext Result.failure(apiErr)
             }
             Result.success(false)
         } catch (_: Exception) {
@@ -276,9 +311,15 @@ class HomeworkV2Repository(
                 dao.deleteAttemptDraft(attemptId, homeworkId)
                 return@withContext Result.success(body)
             }
-            val msg = body?.error?.message
-                ?: extractApiErrorMessage(res.errorBody()?.string(), AppLocaleManager.str(R.string.hwv2_repo_submit_attempt_err, "تعذر تأكيد تسليم الواجب من الخادم"))
-            Result.failure(Exception(msg))
+            val apiErr = parseApiException(
+                res.errorBody()?.string(),
+                AppLocaleManager.str(R.string.hwv2_repo_submit_attempt_err, "تعذر تأكيد تسليم الواجب من الخادم"),
+                body?.error
+            )
+            if (apiErr.errorCode == "ATTEMPT_EXPIRED" || apiErr.errorCode == "ATTEMPT_NOT_OPEN") {
+                dao.deleteAttemptDraft(attemptId, homeworkId)
+            }
+            Result.failure(apiErr)
         } catch (e: Exception) {
             Result.failure(Exception(AppLocaleManager.str(R.string.hwv2_repo_draft_saved_retry_err, "حُفظت مسودتك محلياً ولم يُرسل التسليم بعد؛ تأكد من الاتصال ثم أعد المحاولة. (%1\$s)", e.message ?: "")))
         }
@@ -452,6 +493,11 @@ class HomeworkV2Repository(
                 if (res.isSuccessful && res.body()?.success == true) {
                     dao.deleteAttemptDraft(draft.attemptId, draft.homeworkId)
                     syncedCount++
+                } else if (res.code() in listOf(400, 403, 404, 409)) {
+                    val apiErr = parseApiException(res.errorBody()?.string(), "", res.body()?.error)
+                    if (apiErr.errorCode in listOf("ATTEMPT_EXPIRED", "ATTEMPT_NOT_OPEN", "HOMEWORK_CLOSED")) {
+                        dao.deleteAttemptDraft(draft.attemptId, draft.homeworkId)
+                    }
                 }
             }
         }
@@ -510,6 +556,7 @@ class HomeworkV2Repository(
                 availableFrom = req.availableFrom,
                 kind = req.kind,
                 status = req.status,
+                scheduledPublishAt = req.scheduledPublishAt,
                 durationMinutes = req.durationMinutes,
                 maxAttempts = req.maxAttempts,
                 allowRetry = req.allowRetry,
@@ -530,10 +577,14 @@ class HomeworkV2Repository(
             val res = api.createHomeworkV2(wireReq)
             val body = res.body()
             if (res.isSuccessful && body?.success == true) return@withContext Result.success(body)
-            val msg = body?.error?.message ?: extractApiErrorMessage(res.errorBody()?.string(), AppLocaleManager.str(R.string.hwv2_repo_create_hw_err, "تعذر إنشاء الواجب"))
-            Result.failure(Exception(msg))
+            val apiErr = parseApiException(
+                res.errorBody()?.string(),
+                AppLocaleManager.str(R.string.hwv2_repo_create_hw_err, "تعذر إنشاء الواجب"),
+                body?.error
+            )
+            Result.failure(apiErr)
         } catch (e: Exception) {
-            Result.failure(Exception(e.message ?: AppLocaleManager.str(R.string.hwv2_repo_create_hw_err, "تعذر إنشاء الواجب")))
+            Result.failure(e as? HomeworkV2ApiException ?: Exception(e.message ?: AppLocaleManager.str(R.string.hwv2_repo_create_hw_err, "تعذر إنشاء الواجب")))
         }
     }
 
@@ -544,6 +595,8 @@ class HomeworkV2Repository(
             dueDate = req.dueDate,
             dueAt = req.dueAt,
             availableFrom = req.availableFrom,
+            scheduledPublishAt = req.scheduledPublishAt,
+            status = req.status,
             kind = req.kind,
             durationMinutes = req.durationMinutes,
             maxAttempts = req.maxAttempts,
@@ -606,23 +659,29 @@ class HomeworkV2Repository(
     suspend fun publishDraftVersion(
         homeworkId: String,
         publishReason: String?,
-        idempotencyKey: String = UUID.randomUUID().toString()
+        idempotencyKey: String = UUID.randomUUID().toString(),
+        previewToken: String? = null
     ): Result<HomeworkV2MutationResponse> = withContext(Dispatchers.IO) {
         try {
             val res = api.publishDraftVersionV2(
                 homeworkId = homeworkId,
                 req = PublishHomeworkV2Request(
                     publishReason = publishReason?.trim()?.ifEmpty { null },
-                    idempotencyKey = idempotencyKey
+                    idempotencyKey = idempotencyKey,
+                    previewToken = previewToken?.trim()?.ifEmpty { null }
                 ),
                 idempotencyKey = idempotencyKey
             )
             val body = res.body()
             if (res.isSuccessful && body?.success == true) return@withContext Result.success(body)
-            val msg = body?.error?.message ?: extractApiErrorMessage(res.errorBody()?.string(), AppLocaleManager.str(R.string.hwv2_repo_publish_ver_err, "تعذر نشر الإصدار الجديد"))
-            Result.failure(Exception(msg))
+            val apiErr = parseApiException(
+                res.errorBody()?.string(),
+                AppLocaleManager.str(R.string.hwv2_repo_publish_ver_err, "تعذر نشر الإصدار الجديد"),
+                body?.error
+            )
+            Result.failure(apiErr)
         } catch (e: Exception) {
-            Result.failure(Exception(e.message ?: AppLocaleManager.str(R.string.hwv2_repo_publish_ver_err, "تعذر نشر الإصدار الجديد")))
+            Result.failure(e as? HomeworkV2ApiException ?: Exception(e.message ?: AppLocaleManager.str(R.string.hwv2_repo_publish_ver_err, "تعذر نشر الإصدار الجديد")))
         }
     }
 
@@ -650,11 +709,49 @@ class HomeworkV2Repository(
             )
             val body = res.body()
             if (res.isSuccessful && body?.success == true) return@withContext Result.success(body)
-            Result.failure(Exception(extractApiErrorMessage(res.errorBody()?.string(), AppLocaleManager.str(R.string.hwv2_repo_publish_hw_err, "تعذر نشر الواجب"))))
+            Result.failure(parseApiException(res.errorBody()?.string(), AppLocaleManager.str(R.string.hwv2_repo_publish_hw_err, "تعذر نشر الواجب"), body?.error))
         } catch (e: Exception) {
-            Result.failure(Exception(e.message ?: AppLocaleManager.str(R.string.hwv2_repo_publish_hw_err, "تعذر نشر الواجب")))
+            Result.failure(e as? HomeworkV2ApiException ?: Exception(e.message ?: AppLocaleManager.str(R.string.hwv2_repo_publish_hw_err, "تعذر نشر الواجب")))
         }
     }
+
+    suspend fun scheduleHomeworkV2(
+        homeworkId: String,
+        scheduledPublishAt: Long
+    ): Result<HomeworkV2MutationResponse> = withContext(Dispatchers.IO) {
+        try {
+            val res = api.scheduleHomeworkV2(homeworkId, ScheduleHomeworkRequest(scheduledPublishAt))
+            val body = res.body()
+            if (res.isSuccessful && body?.success == true) return@withContext Result.success(body)
+            Result.failure(
+                parseApiException(
+                    res.errorBody()?.string(),
+                    AppLocaleManager.str(R.string.hwv2_repo_schedule_hw_err, "تعذر جدولة إرسال الواجب"),
+                    body?.error
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e as? HomeworkV2ApiException ?: Exception(e.message ?: AppLocaleManager.str(R.string.hwv2_repo_schedule_hw_err, "تعذر جدولة إرسال الواجب")))
+        }
+    }
+
+    suspend fun cancelHomeworkScheduleV2(homeworkId: String): Result<HomeworkV2MutationResponse> =
+        withContext(Dispatchers.IO) {
+            try {
+                val res = api.cancelHomeworkScheduleV2(homeworkId)
+                val body = res.body()
+                if (res.isSuccessful && body?.success == true) return@withContext Result.success(body)
+                Result.failure(
+                    parseApiException(
+                        res.errorBody()?.string(),
+                        AppLocaleManager.str(R.string.hwv2_repo_cancel_schedule_err, "تعذر إلغاء جدولة الواجب"),
+                        body?.error
+                    )
+                )
+            } catch (e: Exception) {
+                Result.failure(e as? HomeworkV2ApiException ?: Exception(e.message ?: AppLocaleManager.str(R.string.hwv2_repo_cancel_schedule_err, "تعذر إلغاء جدولة الواجب")))
+            }
+        }
 
     suspend fun closeHomeworkV2(homeworkId: String): Result<HomeworkV2MutationResponse> = withContext(Dispatchers.IO) {
         try {
@@ -977,41 +1074,23 @@ class HomeworkV2Repository(
         groupId: String,
         totalPagesCountHint: Int = 0
     ): Result<ContentProgressItem> = withContext(Dispatchers.IO) {
-        val existing = dao.getContentProgressSync(contentId, studentId)
-        val existingIds = existing?.verifiedPageIdsJson
-            ?.let { runCatching { stringListAdapter.fromJson(it) }.getOrNull() }
-            .orEmpty()
-        val updatedIds = (existingIds + pageId).distinct()
-        val effectiveTotal = maxOf(existing?.totalPagesCount ?: 0, totalPagesCountHint)
-        val optimisticPct = if (effectiveTotal > 0) {
-            ((updatedIds.size.toDouble() / effectiveTotal) * 100.0).coerceIn(0.0, 100.0)
-        } else 0.0
-        val optimisticStage = when {
-            effectiveTotal <= 0 -> "OPENED"
-            updatedIds.size >= effectiveTotal -> "COMPLETED"
-            updatedIds.isNotEmpty() -> "IN_PROGRESS"
-            else -> "OPENED"
-        }
-
-        dao.upsertContentProgress(
-            StudentContentProgressEntity(
-                contentId = contentId,
-                studentId = studentId,
-                groupId = groupId,
-                progressPercent = optimisticPct,
-                viewedPagesCount = updatedIds.size,
-                totalPagesCount = effectiveTotal,
-                isCompleted = effectiveTotal > 0 && updatedIds.size >= effectiveTotal,
-                progressStage = optimisticStage,
-                completionPolicy = if (effectiveTotal <= 0) "READING_ONLY_NO_PAGES" else "SERVER_VERIFIED_PAGES",
-                lastVerifiedPageId = pageId,
-                verifiedPageIdsJson = stringListAdapter.toJson(updatedIds),
-                updatedAt = System.currentTimeMillis()
-            )
-        )
-
         try {
-            val res = api.recordLessonPageView(contentId, pageId)
+            val openRes = api.openLessonPage(contentId, pageId)
+            val openBody = openRes.body()
+            if (!openRes.isSuccessful || openBody?.success != true || openBody.viewReceipt.isBlank()) {
+                return@withContext Result.failure(
+                    parseApiException(
+                        openRes.errorBody()?.string(),
+                        AppLocaleManager.str(R.string.hwv2_repo_lesson_page_err, "تعذر توثيق مشاهدة صفحة الدرس على الخادم")
+                    )
+                )
+            }
+
+            val res = api.recordLessonPageView(
+                contentId = contentId,
+                pageId = pageId,
+                req = LessonPageViewRequest(viewReceipt = openBody.viewReceipt)
+            )
             val body = res.body()
             if (res.isSuccessful && body?.success == true && body.progress != null) {
                 val p = body.progress
@@ -1022,7 +1101,7 @@ class HomeworkV2Repository(
                         groupId = p.groupId.ifBlank { groupId },
                         progressPercent = p.progressPercent,
                         viewedPagesCount = p.viewedPagesCount,
-                        totalPagesCount = p.totalPagesCount,
+                        totalPagesCount = p.totalPagesCount.takeIf { it > 0 } ?: totalPagesCountHint,
                         isCompleted = p.isCompleted,
                         progressStage = p.progressStage,
                         completionPolicy = p.completionPolicy,
@@ -1033,7 +1112,12 @@ class HomeworkV2Repository(
                 )
                 return@withContext Result.success(p)
             }
-            Result.failure(Exception(AppLocaleManager.str(R.string.hwv2_repo_lesson_page_err, "تعذر توثيق مشاهدة صفحة الدرس على الخادم")))
+            Result.failure(
+                parseApiException(
+                    res.errorBody()?.string(),
+                    AppLocaleManager.str(R.string.hwv2_repo_lesson_page_err, "تعذر توثيق مشاهدة صفحة الدرس على الخادم")
+                )
+            )
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -1046,44 +1130,12 @@ class HomeworkV2Repository(
         viewedPageIds: List<String> = emptyList(),
         totalPagesCount: Int = 0
     ): Result<ContentProgressItem> = withContext(Dispatchers.IO) {
-        val existing = dao.getContentProgressSync(contentId, studentId)
-        val mergedIds = (existing?.verifiedPageIdsJson
-            ?.let { runCatching { stringListAdapter.fromJson(it) }.getOrNull() }
-            .orEmpty() + viewedPageIds).distinct()
-        val effectiveTotal = maxOf(existing?.totalPagesCount ?: 0, totalPagesCount)
-        val localPct = if (effectiveTotal > 0) {
-            ((mergedIds.size.toDouble() / effectiveTotal) * 100.0).coerceIn(0.0, 100.0)
-        } else 0.0
-        val localPolicy = if (effectiveTotal <= 0) "READING_ONLY_NO_PAGES" else "SERVER_VERIFIED_PAGES"
-        val localStage = when {
-            effectiveTotal <= 0 -> "OPENED"
-            mergedIds.size >= effectiveTotal -> "COMPLETED"
-            mergedIds.isNotEmpty() -> "IN_PROGRESS"
-            else -> "OPENED"
-        }
-
-        dao.upsertContentProgress(
-            StudentContentProgressEntity(
-                contentId = contentId,
-                studentId = studentId,
-                groupId = groupId,
-                progressPercent = localPct,
-                viewedPagesCount = mergedIds.size,
-                totalPagesCount = effectiveTotal,
-                isCompleted = effectiveTotal > 0 && mergedIds.size >= effectiveTotal,
-                progressStage = localStage,
-                completionPolicy = localPolicy,
-                lastVerifiedPageId = mergedIds.lastOrNull() ?: existing?.lastVerifiedPageId,
-                verifiedPageIdsJson = stringListAdapter.toJson(mergedIds),
-                updatedAt = System.currentTimeMillis()
-            )
-        )
         try {
             val res = api.recordStudentContentProgress(
                 contentId = contentId,
                 req = LessonProgressRequest(
                     pageId = viewedPageIds.lastOrNull(),
-                    viewedPageIds = mergedIds
+                    viewedPageIds = viewedPageIds
                 )
             )
             val body = res.body()
@@ -1096,7 +1148,7 @@ class HomeworkV2Repository(
                         groupId = p.groupId.ifBlank { groupId },
                         progressPercent = p.progressPercent,
                         viewedPagesCount = p.viewedPagesCount,
-                        totalPagesCount = p.totalPagesCount,
+                        totalPagesCount = p.totalPagesCount.takeIf { it > 0 } ?: totalPagesCount,
                         isCompleted = p.isCompleted,
                         progressStage = p.progressStage,
                         completionPolicy = p.completionPolicy,
@@ -1107,7 +1159,12 @@ class HomeworkV2Repository(
                 )
                 return@withContext Result.success(p)
             }
-            Result.failure(Exception(AppLocaleManager.str(R.string.hwv2_repo_lesson_progress_sync_err, "تعذر مزامنة تقدم الدرس مع الخادم")))
+            Result.failure(
+                parseApiException(
+                    res.errorBody()?.string(),
+                    AppLocaleManager.str(R.string.hwv2_repo_lesson_progress_sync_err, "تعذر مزامنة تقدم الدرس مع الخادم")
+                )
+            )
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -1146,10 +1203,25 @@ class HomeworkV2Repository(
             }
         }
 
-    suspend fun registerPushToken(pushToken: String?, appVersion: String): Result<RegisterPushTokenResponse> =
+    suspend fun registerPushToken(
+        pushToken: String?,
+        appVersion: String,
+        language: String? = null
+    ): Result<RegisterPushTokenResponse> =
         withContext(Dispatchers.IO) {
             try {
-                val res = api.registerDevicePushToken(RegisterPushTokenRequest(pushToken, appVersion))
+                val cleanToken = pushToken?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: return@withContext Result.failure(
+                        Exception(AppLocaleManager.str(R.string.hwv2_repo_push_token_err, "تعذر تسجيل رمز الإشعارات"))
+                    )
+                val normalizedLang = language?.let { AppLocaleManager.normalizeLanguage(it) }
+                val res = api.registerDevicePushToken(
+                    RegisterPushTokenRequest(
+                        pushToken = cleanToken,
+                        appVersion = appVersion,
+                        language = normalizedLang
+                    )
+                )
                 val body = res.body()
                 if (res.isSuccessful && body?.success == true) return@withContext Result.success(body)
                 Result.failure(Exception(AppLocaleManager.str(R.string.hwv2_repo_push_token_err, "تعذر تسجيل رمز الإشعارات")))

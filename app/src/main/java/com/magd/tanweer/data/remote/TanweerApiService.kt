@@ -58,6 +58,11 @@ data class UpdateProfileRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class UpdateLanguageRequest(
+    val language: String
+)
+
+@JsonClass(generateAdapter = true)
 data class ToggleCompletionRequest(
     val isCompleted: Boolean? = null
 )
@@ -524,6 +529,9 @@ interface TanweerApiService {
 
     @POST("api/v1/profile")
     suspend fun updateProfile(@Body req: UpdateProfileRequest): Response<ProfileResponse>
+
+    @PATCH("api/v1/me/language")
+    suspend fun updateMyLanguage(@Body req: UpdateLanguageRequest): Response<GenericResponse>
 
     @POST("api/v1/profile-change-requests")
     suspend fun submitProfileChangeRequest(
@@ -1108,6 +1116,17 @@ interface TanweerApiService {
         @Header("Idempotency-Key") idempotencyKey: String? = null
     ): Response<com.magd.tanweer.data.model.HomeworkV2MutationResponse>
 
+    @POST("api/v1/homeworks/v2/{id}/schedule")
+    suspend fun scheduleHomeworkV2(
+        @Path("id") homeworkId: String,
+        @Body req: com.magd.tanweer.data.model.ScheduleHomeworkRequest
+    ): Response<com.magd.tanweer.data.model.HomeworkV2MutationResponse>
+
+    @POST("api/v1/homeworks/v2/{id}/cancel-schedule")
+    suspend fun cancelHomeworkScheduleV2(
+        @Path("id") homeworkId: String
+    ): Response<com.magd.tanweer.data.model.HomeworkV2MutationResponse>
+
     @POST("api/v1/homeworks/v2/{id}/close")
     suspend fun closeHomeworkV2(
         @Path("id") homeworkId: String
@@ -1230,10 +1249,17 @@ interface TanweerApiService {
         @Query("pageSize") pageSize: Int = 10
     ): Response<com.magd.tanweer.data.model.TeacherStudentsTableResponse>
 
+    @POST("api/v1/contents/{id}/pages/{pageId}/open")
+    suspend fun openLessonPage(
+        @Path("id") contentId: String,
+        @Path("pageId") pageId: String
+    ): Response<com.magd.tanweer.data.model.LessonPageOpenResponse>
+
     @POST("api/v1/contents/{id}/pages/{pageId}/view")
     suspend fun recordLessonPageView(
         @Path("id") contentId: String,
-        @Path("pageId") pageId: String
+        @Path("pageId") pageId: String,
+        @Body req: com.magd.tanweer.data.model.LessonPageViewRequest
     ): Response<com.magd.tanweer.data.model.LessonProgressResponse>
 
     @POST("api/v1/contents/{id}/progress")

@@ -24,7 +24,7 @@ export const ALL_QUESTION_TYPES = new Set([
 ]);
 
 export const HOMEWORK_KINDS = new Set(['INTERACTIVE', 'IMAGE', 'NOTEBOOK', 'HYBRID']);
-export const HOMEWORK_STATUSES = new Set(['DRAFT', 'PUBLISHED', 'CLOSED', 'ARCHIVED']);
+export const HOMEWORK_STATUSES = new Set(['DRAFT', 'SCHEDULED', 'PUBLISHED', 'CLOSED', 'ARCHIVED']);
 export const RESULT_VISIBILITY_MODES = new Set(['IMMEDIATE', 'AFTER_REVIEW', 'AFTER_CLOSE']);
 
 export function canonicalSubjectId(subjectId: string): string {

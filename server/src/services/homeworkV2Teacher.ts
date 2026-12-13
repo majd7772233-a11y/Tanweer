@@ -62,6 +62,403 @@ function parseJsonSafe<T>(raw: unknown, fallback: T): T {
   }
 }
 
+interface HomeworkPolicyInputCandidate {
+  title?: unknown;
+  details?: unknown;
+  studyDate?: unknown;
+  dueDate?: unknown;
+  dueAt?: unknown;
+  availableFrom?: unknown;
+  kind?: unknown;
+  status?: unknown;
+  durationMinutes?: unknown;
+  maxAttempts?: unknown;
+  resultVisibility?: unknown;
+  pageNumbers?: unknown;
+  questionNumbers?: unknown;
+  publishReason?: unknown;
+  scheduledPublishAt?: unknown;
+}
+
+function parseDueDateEndOfDayUtc(dueDate: string): number | null {
+  if (!isValidIsoDate(dueDate)) return null;
+  const parsed = Date.parse(`${dueDate}T23:59:59.999Z`);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function validateHomeworkPolicyInput(
+  input: HomeworkPolicyInputCandidate,
+  defaults: {
+    requireCoreFields?: boolean;
+    title?: string;
+    dueDate?: string;
+    dueAt?: number | null;
+    availableFrom?: number | null;
+    kind?: string;
+    durationMinutes?: number | null;
+    maxAttempts?: number;
+    resultVisibility?: string;
+    status?: string;
+    scheduledPublishAt?: number | null;
+    now?: number;
+  }
+):
+  | {
+      ok: true;
+      title: string;
+      detailsPresent: boolean;
+      details: string | null;
+      dueDate: string;
+      dueAt: number | null;
+      availableFrom: number | null;
+      kind: string;
+      durationMinutes: number | null;
+      maxAttempts: number;
+      resultVisibility: string;
+      requestedStatus: string;
+      scheduledPublishAt: number | null;
+      publishReason: string | null;
+    }
+  | { ok: false; response: Response } {
+  const now = defaults.now ?? Date.now();
+  const strFields: Array<[string, unknown, boolean]> = [
+    ['title', input.title, false],
+    ['details', input.details, true],
+    ['dueDate', input.dueDate, false],
+    ['studyDate', input.studyDate, true],
+    ['kind', input.kind, false],
+    ['resultVisibility', input.resultVisibility, false],
+    ['pageNumbers', input.pageNumbers, true],
+    ['questionNumbers', input.questionNumbers, true],
+    ['publishReason', input.publishReason, true],
+    ['status', input.status, false],
+  ];
+  for (const [name, val, allowNull] of strFields) {
+    if (val === undefined) continue;
+    if (val === null && allowNull) continue;
+    if (typeof val !== 'string') {
+      return {
+        ok: false,
+        response: errorResponse('INVALID_INPUT', `الحقل (${name}) يجب أن يكون نصاً صالحاً.`, 422),
+      };
+    }
+  }
+
+  let title = defaults.title || '';
+  if (input.title !== undefined) {
+    title = String(input.title).trim();
+    if (!title) {
+      return { ok: false, response: errorResponse('INVALID_INPUT', 'عنوان الواجب لا يمكن أن يكون فارغاً.', 422) };
+    }
+  } else if (defaults.requireCoreFields && !title) {
+    return { ok: false, response: errorResponse('INVALID_INPUT', 'عنوان الواجب مطلوب.', 422) };
+  }
+
+  let dueDate = defaults.dueDate || '';
+  if (input.dueDate !== undefined) {
+    dueDate = String(input.dueDate).trim();
+  }
+  if (!dueDate || !isValidIsoDate(dueDate)) {
+    return { ok: false, response: errorResponse('INVALID_INPUT', 'صيغة تاريخ التسليم غير صحيحة (YYYY-MM-DD).', 422) };
+  }
+
+  const kind = (input.kind !== undefined ? String(input.kind) : defaults.kind || 'NOTEBOOK').trim().toUpperCase();
+  if (!HOMEWORK_KINDS.has(kind)) {
+    return { ok: false, response: errorResponse('INVALID_HOMEWORK_KIND', 'نوع الواجب غير مدعوم.', 422) };
+  }
+
+  const resultVisibility = (
+    input.resultVisibility !== undefined ? String(input.resultVisibility) : defaults.resultVisibility || 'AFTER_REVIEW'
+  )
+    .trim()
+    .toUpperCase();
+  if (!RESULT_VISIBILITY_MODES.has(resultVisibility)) {
+    return { ok: false, response: errorResponse('INVALID_RESULT_VISIBILITY', 'وضع إظهار الدرجة غير صالح.', 422) };
+  }
+
+  const requestedStatus = (
+    input.status !== undefined ? String(input.status) : defaults.status || 'DRAFT'
+  )
+    .trim()
+    .toUpperCase();
+  if (!['DRAFT', 'SCHEDULED', 'PUBLISHED'].includes(requestedStatus)) {
+    return { ok: false, response: errorResponse('INVALID_STATUS', 'حالة الواجب المطلوبة غير صالحة.', 422) };
+  }
+
+  let durationMinutes: number | null = defaults.durationMinutes ?? null;
+  if (input.durationMinutes !== undefined) {
+    if (input.durationMinutes === null) {
+      durationMinutes = null;
+    } else {
+      const n = Number(input.durationMinutes);
+      if (typeof input.durationMinutes === 'boolean' || !Number.isInteger(n) || n < 1 || n > 1440) {
+        return {
+          ok: false,
+          response: errorResponse('INVALID_DURATION', 'مدة الحل يجب أن تكون رقماً صحيحاً بين 1 و 1440 دقيقة.', 422),
+        };
+      }
+      durationMinutes = n;
+    }
+  }
+
+  let maxAttempts = defaults.maxAttempts ?? 1;
+  if (input.maxAttempts !== undefined) {
+    const n = Number(input.maxAttempts);
+    if (typeof input.maxAttempts === 'boolean' || input.maxAttempts === null || !Number.isInteger(n) || n < 1 || n > 20) {
+      return {
+        ok: false,
+        response: errorResponse('INVALID_MAX_ATTEMPTS', 'عدد المحاولات يجب أن يكون رقماً صحيحاً بين 1 و 20.', 422),
+      };
+    }
+    maxAttempts = n;
+  } else if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+    maxAttempts = 1;
+  }
+
+  let availableFrom: number | null = defaults.availableFrom ?? null;
+  if (input.availableFrom !== undefined) {
+    if (input.availableFrom === null) {
+      availableFrom = null;
+    } else {
+      const n = Number(input.availableFrom);
+      if (typeof input.availableFrom === 'boolean' || !Number.isFinite(n) || n < 0) {
+        return { ok: false, response: errorResponse('INVALID_INPUT', 'وقت بدء الإتاحة غير صالح.', 422) };
+      }
+      availableFrom = Math.trunc(n);
+    }
+  }
+
+  let dueAt: number | null = defaults.dueAt ?? null;
+  if (input.dueAt !== undefined) {
+    if (input.dueAt === null) {
+      dueAt = null;
+    } else {
+      const n = Number(input.dueAt);
+      if (typeof input.dueAt === 'boolean' || !Number.isFinite(n) || n <= 0) {
+        return { ok: false, response: errorResponse('INVALID_INPUT', 'طابع موعد التسليم الدقيق غير صالح.', 422) };
+      }
+      dueAt = Math.trunc(n);
+    }
+  }
+
+  const effectiveDueTs = dueAt ?? parseDueDateEndOfDayUtc(dueDate);
+  if (availableFrom !== null && effectiveDueTs !== null && availableFrom > effectiveDueTs) {
+    return {
+      ok: false,
+      response: errorResponse('INVALID_TIME_WINDOW', 'وقت بدء الإتاحة لا يمكن أن يكون بعد موعد التسليم.', 422),
+    };
+  }
+
+  let scheduledPublishAt: number | null = defaults.scheduledPublishAt ?? null;
+  if (input.scheduledPublishAt !== undefined) {
+    if (input.scheduledPublishAt === null) {
+      scheduledPublishAt = null;
+    } else {
+      const n = Number(input.scheduledPublishAt);
+      if (typeof input.scheduledPublishAt === 'boolean' || !Number.isFinite(n) || n <= 0) {
+        return {
+          ok: false,
+          response: errorResponse('INVALID_SCHEDULE_TIME', 'وقت الإرسال المجدول غير صالح.', 422),
+        };
+      }
+      scheduledPublishAt = Math.trunc(n);
+    }
+  }
+
+  if (requestedStatus === 'SCHEDULED') {
+    if (scheduledPublishAt === null || scheduledPublishAt <= now) {
+      return {
+        ok: false,
+        response: errorResponse('INVALID_SCHEDULE_TIME', 'يجب اختيار وقت مستقبلي صالح لإرسال الواجب المجدول.', 422),
+      };
+    }
+    if (effectiveDueTs !== null && scheduledPublishAt >= effectiveDueTs) {
+      return {
+        ok: false,
+        response: errorResponse('SCHEDULE_AFTER_DUE_DATE', 'وقت النشر المجدول يجب أن يكون قبل موعد انتهاء التسليم.', 422),
+      };
+    }
+  }
+
+  const detailsPresent = input.details !== undefined;
+  const details = typeof input.details === 'string' ? (input.details.trim() || null) : null;
+  const publishReason = typeof input.publishReason === 'string' ? (input.publishReason.trim() || null) : null;
+
+  return {
+    ok: true,
+    title,
+    detailsPresent,
+    details,
+    dueDate,
+    dueAt,
+    availableFrom,
+    kind,
+    durationMinutes,
+    maxAttempts,
+    resultVisibility,
+    requestedStatus,
+    scheduledPublishAt,
+    publishReason,
+  };
+}
+
+async function computeDraftVersionHash(draftRow: any, draftQuestions: unknown[]): Promise<string> {
+  const canonical = JSON.stringify({
+    title: draftRow.title ?? '',
+    details: draftRow.details ?? null,
+    kind: draftRow.kind ?? 'NOTEBOOK',
+    dueDate: draftRow.due_date ?? '',
+    dueAt: draftRow.due_at ?? null,
+    availableFrom: draftRow.available_from ?? null,
+    durationMinutes: draftRow.duration_minutes ?? null,
+    maxAttempts: Number(draftRow.max_attempts ?? 1),
+    allowRetry: draftRow.allow_retry === 1,
+    allowLateSubmission: draftRow.allow_late_submission !== 0,
+    shuffleQuestions: draftRow.shuffle_questions !== 0,
+    shuffleOptions: draftRow.shuffle_options !== 0,
+    resultVisibility: draftRow.result_visibility || 'AFTER_REVIEW',
+    showCorrectAnswersAfterClose: draftRow.show_correct_answers_after_close === 1,
+    allowResubmission: draftRow.allow_resubmission !== 0,
+    allowMultipleFiles: draftRow.allow_multiple_files !== 0,
+    totalPoints: Number(draftRow.total_points ?? 0),
+    mediaUrls: parseJsonSafe<string[]>(draftRow.media_urls_json, []),
+    questions: (draftQuestions as any[]).map(q => ({
+      id: q.id,
+      sortOrder: Number(q.sortOrder ?? 0),
+      questionType: q.questionType,
+      promptText: q.promptText,
+      promptMediaUrl: q.promptMediaUrl ?? null,
+      hintText: q.hintText ?? null,
+      points: Number(q.points ?? 0),
+      isRequired: q.isRequired !== false,
+      config: q.config ?? {},
+      options: q.options ?? [],
+      answerKey: q.answerKey ?? null,
+    })),
+  });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return Array.from(new Uint8Array(digest))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+const PREVIEW_RECEIPT_TTL_MS = 30 * 60 * 1000;
+
+async function reservePublishIdempotency(
+  db: D1Database,
+  homeworkId: string,
+  versionId: string,
+  idempotencyKey: string | null,
+  now: number
+): Promise<
+  | { state: 'NONE' }
+  | { state: 'RESERVED' }
+  | { state: 'COMPLETED'; cachedResponse: Record<string, unknown> }
+  | { state: 'IN_PROGRESS' }
+> {
+  if (!idempotencyKey) return { state: 'NONE' };
+  try {
+    const existing = await db.prepare(
+      `SELECT status, response_json FROM homework_publish_idempotency
+       WHERE homework_id = ? AND idempotency_key = ? LIMIT 1`
+    )
+      .bind(homeworkId, idempotencyKey)
+      .first<{ status?: string; response_json?: string }>();
+    if (existing) {
+      if (existing.status === 'PROCESSING') {
+        return { state: 'IN_PROGRESS' };
+      }
+      if (existing.response_json && existing.response_json !== '{}') {
+        return {
+          state: 'COMPLETED',
+          cachedResponse: parseJsonSafe<Record<string, unknown>>(existing.response_json, {}),
+        };
+      }
+    }
+    const ins = await db
+      .prepare(
+        `INSERT OR IGNORE INTO homework_publish_idempotency (
+           homework_id, version_id, idempotency_key, response_json, status, created_at, updated_at
+         ) VALUES (?, ?, ?, '{}', 'PROCESSING', ?, ?)`
+      )
+      .bind(homeworkId, versionId, idempotencyKey, now, now)
+      .run();
+    if (ins.meta?.changes === 1) {
+      return { state: 'RESERVED' };
+    }
+    const raced = await db
+      .prepare(
+        `SELECT status, response_json FROM homework_publish_idempotency
+         WHERE homework_id = ? AND idempotency_key = ? LIMIT 1`
+      )
+      .bind(homeworkId, idempotencyKey)
+      .first<{ status?: string; response_json?: string }>();
+    if (raced?.status === 'PROCESSING') {
+      return { state: 'IN_PROGRESS' };
+    }
+    if (raced?.response_json && raced.response_json !== '{}') {
+      return {
+        state: 'COMPLETED',
+        cachedResponse: parseJsonSafe<Record<string, unknown>>(raced.response_json, {}),
+      };
+    }
+    return { state: 'IN_PROGRESS' };
+  } catch {
+    // Fallback if idempotency table or columns absent in lightweight unit test doubles
+    return { state: 'NONE' };
+  }
+}
+
+async function finalizePublishIdempotency(
+  db: D1Database,
+  homeworkId: string,
+  versionId: string,
+  idempotencyKey: string | null,
+  responsePayload: Record<string, unknown>,
+  now: number
+): Promise<void> {
+  if (!idempotencyKey) return;
+  try {
+    const upd = await db
+      .prepare(
+        `UPDATE homework_publish_idempotency
+         SET version_id = ?, response_json = ?, status = 'COMPLETED', updated_at = ?
+         WHERE homework_id = ? AND idempotency_key = ?`
+      )
+      .bind(versionId, JSON.stringify(responsePayload), now, homeworkId, idempotencyKey)
+      .run();
+    if ((upd.meta?.changes || 0) === 0) {
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO homework_publish_idempotency (
+             homework_id, version_id, idempotency_key, response_json, created_at
+           ) VALUES (?, ?, ?, ?, ?)`
+        )
+        .bind(homeworkId, versionId, idempotencyKey, JSON.stringify(responsePayload), now)
+        .run();
+    }
+  } catch {
+    // Ignore in minimal mock DBs
+  }
+}
+
+async function releasePublishIdempotency(
+  db: D1Database,
+  homeworkId: string,
+  idempotencyKey: string | null
+): Promise<void> {
+  if (!idempotencyKey) return;
+  try {
+    await db
+      .prepare(
+        `DELETE FROM homework_publish_idempotency
+         WHERE homework_id = ? AND idempotency_key = ? AND status = 'PROCESSING'`
+      )
+      .bind(homeworkId, idempotencyKey)
+      .run();
+  } catch {}
+}
+
 export async function validateAndPersistQuestions(params: {
   db: D1Database;
   user: UserContext;
@@ -468,79 +865,203 @@ async function publishHomeworkInternal(
     notificationType?: 'HOMEWORK_PUBLISHED' | 'HOMEWORK_UPDATED';
     idempotencyKey?: string | null;
     isExistingDraftVersion?: boolean;
+    expectedCurrentStatus?: 'DRAFT' | 'SCHEDULED' | null;
+    skipIdempotencyReserve?: boolean;
   }
-): Promise<{ alreadyProcessed: boolean; cachedResponse?: Record<string, unknown> }> {
+): Promise<{ alreadyProcessed: boolean; inProgress?: boolean; statusConflict?: boolean; cachedResponse?: Record<string, unknown> }> {
   const db: D1Database = 'DB' in dbOrEnv ? dbOrEnv.DB : dbOrEnv;
-  const gradingPolicy = await loadGradingThresholds(db, data.groupId);
-  const policySnapshotJson = JSON.stringify(gradingPolicy);
-  const mediaUrlsJson = data.mediaUrls.length > 0 ? JSON.stringify(data.mediaUrls) : null;
-  const snapshotJson = buildCompleteVersionSnapshotPayload({
-    title: data.title,
-    details: data.details,
-    kind: data.kind,
-    groupId: data.groupId,
-    subjectId: data.subjectId,
-    dueDate: data.dueDate,
-    dueAt: data.dueAt,
-    availableFrom: data.availableFrom,
-    durationMinutes: data.durationMinutes,
-    maxAttempts: data.maxAttempts,
-    allowRetry: data.allowRetry === 1,
-    allowLateSubmission: data.allowLateSubmission !== 0,
-    shuffleQuestions: data.shuffleQuestions !== 0,
-    shuffleOptions: data.shuffleOptions !== 0,
-    resultVisibility: data.resultVisibility,
-    showCorrectAnswersAfterClose: data.showCorrectAnswersAfterClose === 1,
-    allowResubmission: data.allowResubmission !== 0,
-    allowMultipleFiles: data.allowMultipleFiles !== 0,
-    totalPoints: data.totalPoints,
-    mediaUrls: data.mediaUrls,
-    gradingPolicySnapshot: gradingPolicy,
-    questions: data.snapshotQuestions,
-    publishedAt: data.now,
-    updatedAt: data.now,
-  });
 
-  if (data.idempotencyKey) {
-    try {
-      const cached = await db.prepare(
-        `SELECT response_json FROM homework_publish_idempotency
-         WHERE homework_id = ? AND idempotency_key = ? LIMIT 1`
-      ).bind(data.homeworkId, data.idempotencyKey).first<{ response_json: string }>();
-      if (cached?.response_json) {
-        return {
-          alreadyProcessed: true,
-          cachedResponse: parseJsonSafe<Record<string, unknown>>(cached.response_json, {}),
-        };
-      }
-    } catch {
-      // Ignore if idempotency table absent in minimal unit test DBs
+  let reservedHere = false;
+  if (data.idempotencyKey && !data.skipIdempotencyReserve) {
+    const reservation = await reservePublishIdempotency(db, data.homeworkId, data.versionId, data.idempotencyKey, data.now);
+    if (reservation.state === 'IN_PROGRESS') {
+      return { alreadyProcessed: false, inProgress: true };
     }
+    if (reservation.state === 'COMPLETED') {
+      return { alreadyProcessed: true, cachedResponse: reservation.cachedResponse };
+    }
+    reservedHere = reservation.state === 'RESERVED';
   }
 
-  const stmts: D1PreparedStatement[] = [];
+  try {
+    if (data.expectedCurrentStatus) {
+      const claim = await db
+        .prepare(
+          `UPDATE homeworks
+           SET status = 'PUBLISHED', updated_at = ?
+           WHERE id = ? AND status = ?`
+        )
+        .bind(data.now, data.homeworkId, data.expectedCurrentStatus)
+        .run();
+      if ((claim.meta?.changes || 0) !== 1) {
+        if (reservedHere) await releasePublishIdempotency(db, data.homeworkId, data.idempotencyKey ?? null);
+        return { alreadyProcessed: false, statusConflict: true };
+      }
+    }
 
-  // Mark previously published versions as SUPERSEDED without ever mutating their snapshots
-  stmts.push(
-    db.prepare(
-      `UPDATE homework_versions
-       SET version_status = 'SUPERSEDED', updated_at = ?
-       WHERE homework_id = ? AND id != ? AND version_status = 'PUBLISHED'`
-    ).bind(data.now, data.homeworkId, data.versionId)
-  );
+    const gradingPolicy = await loadGradingThresholds(db, data.groupId);
+    const policySnapshotJson = JSON.stringify(gradingPolicy);
+    const mediaUrlsJson = data.mediaUrls.length > 0 ? JSON.stringify(data.mediaUrls) : null;
+    const snapshotJson = buildCompleteVersionSnapshotPayload({
+      title: data.title,
+      details: data.details,
+      kind: data.kind,
+      groupId: data.groupId,
+      subjectId: data.subjectId,
+      dueDate: data.dueDate,
+      dueAt: data.dueAt,
+      availableFrom: data.availableFrom,
+      durationMinutes: data.durationMinutes,
+      maxAttempts: data.maxAttempts,
+      allowRetry: data.allowRetry === 1,
+      allowLateSubmission: data.allowLateSubmission !== 0,
+      shuffleQuestions: data.shuffleQuestions !== 0,
+      shuffleOptions: data.shuffleOptions !== 0,
+      resultVisibility: data.resultVisibility,
+      showCorrectAnswersAfterClose: data.showCorrectAnswersAfterClose === 1,
+      allowResubmission: data.allowResubmission !== 0,
+      allowMultipleFiles: data.allowMultipleFiles !== 0,
+      totalPoints: data.totalPoints,
+      mediaUrls: data.mediaUrls,
+      gradingPolicySnapshot: gradingPolicy,
+      questions: data.snapshotQuestions,
+      publishedAt: data.now,
+      updatedAt: data.now,
+    });
 
-  if (data.isExistingDraftVersion) {
+    const stmts: D1PreparedStatement[] = [];
+
+    // Mark previously published versions as SUPERSEDED without ever mutating their snapshots
     stmts.push(
       db.prepare(
         `UPDATE homework_versions
-         SET title = ?, details = ?, kind = ?, due_date = ?, due_at = ?, available_from = ?,
-             duration_minutes = ?, max_attempts = ?, allow_retry = ?, allow_late_submission = ?,
-             shuffle_questions = ?, shuffle_options = ?, result_visibility = ?,
-             show_correct_answers_after_close = ?, allow_resubmission = ?, allow_multiple_files = ?,
-             total_points = ?, media_urls_json = ?, grading_policy_id = ?, grading_policy_snapshot_json = ?,
-             version_status = 'PUBLISHED', publish_reason = ?, published_by = ?, published_at = ?,
-             snapshot_json = ?, updated_at = ?
-         WHERE id = ? AND homework_id = ?`
+         SET version_status = 'SUPERSEDED', updated_at = ?
+         WHERE homework_id = ? AND id != ? AND version_status = 'PUBLISHED'`
+      ).bind(data.now, data.homeworkId, data.versionId)
+    );
+
+    if (data.isExistingDraftVersion) {
+      stmts.push(
+        db.prepare(
+          `UPDATE homework_versions
+           SET title = ?, details = ?, kind = ?, due_date = ?, due_at = ?, available_from = ?,
+               duration_minutes = ?, max_attempts = ?, allow_retry = ?, allow_late_submission = ?,
+               shuffle_questions = ?, shuffle_options = ?, result_visibility = ?,
+               show_correct_answers_after_close = ?, allow_resubmission = ?, allow_multiple_files = ?,
+               total_points = ?, media_urls_json = ?, grading_policy_id = ?, grading_policy_snapshot_json = ?,
+               version_status = 'PUBLISHED', publish_reason = ?, published_by = ?, published_at = ?,
+               snapshot_json = ?, updated_at = ?
+           WHERE id = ? AND homework_id = ?`
+        ).bind(
+          data.title,
+          data.details,
+          data.kind,
+          data.dueDate,
+          data.dueAt,
+          data.availableFrom,
+          data.durationMinutes,
+          data.maxAttempts,
+          data.allowRetry,
+          data.allowLateSubmission,
+          data.shuffleQuestions,
+          data.shuffleOptions,
+          data.resultVisibility,
+          data.showCorrectAnswersAfterClose,
+          data.allowResubmission,
+          data.allowMultipleFiles,
+          data.totalPoints,
+          mediaUrlsJson,
+          gradingPolicy.id,
+          policySnapshotJson,
+          data.publishReason ?? null,
+          data.actorId,
+          data.now,
+          snapshotJson,
+          data.now,
+          data.versionId,
+          data.homeworkId
+        )
+      );
+    } else {
+      stmts.push(
+        db.prepare(
+          `INSERT INTO homework_versions (
+             id, homework_id, version_number, title, details, kind, due_date, due_at,
+             duration_minutes, max_attempts, allow_retry, allow_late_submission,
+             shuffle_questions, shuffle_options, result_visibility, show_correct_answers_after_close,
+             allow_resubmission, allow_multiple_files, total_points, snapshot_json, created_by, created_at,
+             group_id, subject_id, available_from, published_at, media_urls_json,
+             grading_policy_id, grading_policy_snapshot_json, version_status, publish_reason, published_by, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PUBLISHED', ?, ?, ?)`
+        ).bind(
+          data.versionId,
+          data.homeworkId,
+          data.versionNumber,
+          data.title,
+          data.details,
+          data.kind,
+          data.dueDate,
+          data.dueAt,
+          data.durationMinutes,
+          data.maxAttempts,
+          data.allowRetry,
+          data.allowLateSubmission,
+          data.shuffleQuestions,
+          data.shuffleOptions,
+          data.resultVisibility,
+          data.showCorrectAnswersAfterClose,
+          data.allowResubmission,
+          data.allowMultipleFiles,
+          data.totalPoints,
+          snapshotJson,
+          data.actorId,
+          data.now,
+          data.groupId,
+          data.subjectId,
+          data.availableFrom,
+          data.now,
+          mediaUrlsJson,
+          gradingPolicy.id,
+          policySnapshotJson,
+          data.publishReason ?? null,
+          data.actorId,
+          data.now
+        )
+      );
+    }
+
+    // Keep parameter indices [0..22] stable for test adapters; clear scheduled_* with literals.
+    stmts.push(
+      db.prepare(
+        `UPDATE homeworks
+         SET title = ?,
+             details = ?,
+             kind = ?,
+             due_date = ?,
+             due_at = ?,
+             available_from = ?,
+             duration_minutes = ?,
+             max_attempts = ?,
+             allow_retry = ?,
+             allow_late_submission = ?,
+             shuffle_questions = ?,
+             shuffle_options = ?,
+             result_visibility = ?,
+             show_correct_answers_after_close = ?,
+             allow_resubmission = ?,
+             allow_multiple_files = ?,
+             media_urls = ?,
+             grading_policy_id = ?,
+             status = 'PUBLISHED',
+             scheduled_publish_at = NULL,
+             scheduled_by = NULL,
+             is_official = 1,
+             total_points = ?,
+             published_at = COALESCE(published_at, ?),
+             published_version_id = ?,
+             draft_version_id = NULL,
+             updated_at = ?
+         WHERE id = ?`
       ).bind(
         data.title,
         data.details,
@@ -558,173 +1079,73 @@ async function publishHomeworkInternal(
         data.showCorrectAnswersAfterClose,
         data.allowResubmission,
         data.allowMultipleFiles,
-        data.totalPoints,
         mediaUrlsJson,
         gradingPolicy.id,
-        policySnapshotJson,
-        data.publishReason ?? null,
-        data.actorId,
-        data.now,
-        snapshotJson,
+        data.totalPoints,
         data.now,
         data.versionId,
+        data.now,
         data.homeworkId
       )
     );
-  } else {
-    stmts.push(
-      db.prepare(
-        `INSERT INTO homework_versions (
-           id, homework_id, version_number, title, details, kind, due_date, due_at,
-           duration_minutes, max_attempts, allow_retry, allow_late_submission,
-           shuffle_questions, shuffle_options, result_visibility, show_correct_answers_after_close,
-           allow_resubmission, allow_multiple_files, total_points, snapshot_json, created_by, created_at,
-           group_id, subject_id, available_from, published_at, media_urls_json,
-           grading_policy_id, grading_policy_snapshot_json, version_status, publish_reason, published_by, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PUBLISHED', ?, ?, ?)`
-      ).bind(
-        data.versionId,
-        data.homeworkId,
-        data.versionNumber,
-        data.title,
-        data.details,
-        data.kind,
-        data.dueDate,
-        data.dueAt,
-        data.durationMinutes,
-        data.maxAttempts,
-        data.allowRetry,
-        data.allowLateSubmission,
-        data.shuffleQuestions,
-        data.shuffleOptions,
-        data.resultVisibility,
-        data.showCorrectAnswersAfterClose,
-        data.allowResubmission,
-        data.allowMultipleFiles,
-        data.totalPoints,
-        snapshotJson,
-        data.actorId,
-        data.now,
-        data.groupId,
-        data.subjectId,
-        data.availableFrom,
-        data.now,
-        mediaUrlsJson,
-        gradingPolicy.id,
-        policySnapshotJson,
-        data.publishReason ?? null,
-        data.actorId,
-        data.now
-      )
-    );
-  }
 
-  stmts.push(
-    db.prepare(
-      `UPDATE homeworks
-       SET title = ?,
-           details = ?,
-           kind = ?,
-           due_date = ?,
-           due_at = ?,
-           available_from = ?,
-           duration_minutes = ?,
-           max_attempts = ?,
-           allow_retry = ?,
-           allow_late_submission = ?,
-           shuffle_questions = ?,
-           shuffle_options = ?,
-           result_visibility = ?,
-           show_correct_answers_after_close = ?,
-           allow_resubmission = ?,
-           allow_multiple_files = ?,
-           media_urls = ?,
-           grading_policy_id = ?,
-           status = 'PUBLISHED',
-           is_official = 1,
-           total_points = ?,
-           published_at = COALESCE(published_at, ?),
-           published_version_id = ?,
-           draft_version_id = NULL,
-           updated_at = ?
-       WHERE id = ?`
-    ).bind(
-      data.title,
-      data.details,
-      data.kind,
-      data.dueDate,
-      data.dueAt,
-      data.availableFrom,
-      data.durationMinutes,
-      data.maxAttempts,
-      data.allowRetry,
-      data.allowLateSubmission,
-      data.shuffleQuestions,
-      data.shuffleOptions,
-      data.resultVisibility,
-      data.showCorrectAnswersAfterClose,
-      data.allowResubmission,
-      data.allowMultipleFiles,
-      mediaUrlsJson,
-      gradingPolicy.id,
-      data.totalPoints,
-      data.now,
-      data.versionId,
-      data.now,
-      data.homeworkId
-    )
-  );
-
-  if (typeof db.batch === 'function') {
-    await db.batch(stmts);
-  } else {
-    for (const s of stmts) await s.run();
-  }
-
-  const notifType = data.notificationType ?? 'HOMEWORK_PUBLISHED';
-  const studentRows = (await db.prepare(
-    `SELECT gm.user_id
-     FROM group_members gm
-     JOIN users u ON u.id = gm.user_id
-     WHERE gm.group_id = ? AND gm.status = 'ACTIVE'
-       AND COALESCE(u.status, 'ACTIVE') = 'ACTIVE'
-       AND UPPER(u.role) IN ('STUDENT', 'MEMBER')`
-  ).bind(data.groupId).all<{ user_id: string }>()).results || [];
-
-  await dispatchHomeworkNotifications(dbOrEnv, {
-    userIds: studentRows.map(r => r.user_id),
-    type: notifType,
-    title: notifType === 'HOMEWORK_UPDATED' ? `إصدار محدث للواجب: ${data.title}` : `واجب جديد: ${data.title}`,
-    body: notifType === 'HOMEWORK_UPDATED'
-      ? `تم نشر الإصدار رقم ${data.versionNumber} من الواجب (موعد التسليم: ${data.dueDate}).`
-      : `أصدر المعلم واجباً جديداً موعد تسليمه ${data.dueDate}.`,
-    homeworkId: data.homeworkId,
-    groupId: data.groupId,
-    dedupeKey: `pub_${data.versionId}`,
-    createdAt: data.now,
-  });
-
-  if (data.idempotencyKey) {
-    try {
-      const responsePayload = {
-        success: true,
-        homeworkId: data.homeworkId,
-        status: 'PUBLISHED',
-        publishedVersionId: data.versionId,
-        versionNumber: data.versionNumber,
-        gradingPolicySnapshot: gradingPolicy,
-      };
-      await db.prepare(
-        `INSERT OR IGNORE INTO homework_publish_idempotency (
-           homework_id, version_id, idempotency_key, response_json, created_at
-         ) VALUES (?, ?, ?, ?, ?)`
-      ).bind(data.homeworkId, data.versionId, data.idempotencyKey, JSON.stringify(responsePayload), data.now).run();
-    } catch {
-      // Ignore if idempotency table absent in unit test double
+    if (typeof db.batch === 'function') {
+      await db.batch(stmts);
+    } else {
+      for (const s of stmts) await s.run();
     }
-  }
 
-  return { alreadyProcessed: false };
+    const notifType = data.notificationType ?? 'HOMEWORK_PUBLISHED';
+    const studentRows = (await db.prepare(
+      `SELECT gm.user_id
+       FROM group_members gm
+       JOIN users u ON u.id = gm.user_id
+       WHERE gm.group_id = ? AND gm.status = 'ACTIVE'
+         AND COALESCE(u.status, 'ACTIVE') = 'ACTIVE'
+         AND UPPER(u.role) IN ('STUDENT', 'MEMBER')`
+    ).bind(data.groupId).all<{ user_id: string }>()).results || [];
+
+    await dispatchHomeworkNotifications(dbOrEnv, {
+      userIds: studentRows.map(r => r.user_id),
+      type: notifType,
+      title: notifType === 'HOMEWORK_UPDATED' ? `إصدار محدث للواجب: ${data.title}` : `واجب جديد: ${data.title}`,
+      body: notifType === 'HOMEWORK_UPDATED'
+        ? `تم نشر الإصدار رقم ${data.versionNumber} من الواجب (موعد التسليم: ${data.dueDate}).`
+        : `أصدر المعلم واجباً جديداً موعد تسليمه ${data.dueDate}.`,
+      titleEn: notifType === 'HOMEWORK_UPDATED' ? `Homework Updated: ${data.title}` : `New Homework: ${data.title}`,
+      bodyEn: notifType === 'HOMEWORK_UPDATED'
+        ? `Version #${data.versionNumber} has been published (due ${data.dueDate}).`
+        : `Your teacher published a new homework due ${data.dueDate}.`,
+      homeworkId: data.homeworkId,
+      groupId: data.groupId,
+      dedupeKey: `pub_${data.versionId}`,
+      createdAt: data.now,
+    });
+
+    const responsePayload = {
+      success: true,
+      homeworkId: data.homeworkId,
+      status: 'PUBLISHED',
+      publishedVersionId: data.versionId,
+      versionNumber: data.versionNumber,
+      gradingPolicySnapshot: gradingPolicy,
+    };
+    await finalizePublishIdempotency(
+      db,
+      data.homeworkId,
+      data.versionId,
+      data.idempotencyKey ?? null,
+      responsePayload,
+      data.now
+    );
+
+    return { alreadyProcessed: false };
+  } catch (err) {
+    if (reservedHere) {
+      await releasePublishIdempotency(db, data.homeworkId, data.idempotencyKey ?? null);
+    }
+    throw err;
+  }
 }
 
 export async function handleGetTeacherAssignments(user: UserContext, env: Env): Promise<Response> {
@@ -787,7 +1208,7 @@ export async function handleGetTeacherHomeworks(
     sql += ` AND COALESCE(h.status, 'PUBLISHED') = ?`;
     binds.push(statusFilter);
   }
-  sql += ` ORDER BY CASE COALESCE(h.status, 'PUBLISHED') WHEN 'DRAFT' THEN 0 WHEN 'PUBLISHED' THEN 1 WHEN 'CLOSED' THEN 2 ELSE 3 END, h.created_at DESC`;
+  sql += ` ORDER BY CASE COALESCE(h.status, 'PUBLISHED') WHEN 'DRAFT' THEN 0 WHEN 'SCHEDULED' THEN 1 WHEN 'PUBLISHED' THEN 2 WHEN 'CLOSED' THEN 3 ELSE 4 END, h.created_at DESC`;
 
   const rawRows = (await env.DB.prepare(sql).bind(...binds).all<any>()).results || [];
   const filtered = liveUser.role === Role.TEACHER
@@ -814,6 +1235,8 @@ export async function handleGetTeacherHomeworks(
       dueDate: r.due_date,
       dueAt: r.due_at ?? null,
       availableFrom: r.available_from ?? null,
+      scheduledPublishAt: r.scheduled_publish_at ?? null,
+      scheduledBy: r.scheduled_by ?? null,
       homeworkMode: r.homework_mode || 'LEGACY',
       kind: r.kind || 'NOTEBOOK',
       status: r.status || 'PUBLISHED',
@@ -883,6 +1306,7 @@ export async function handleCreateHomeworkV2(
     questions?: QuestionInput[];
     idempotencyKey?: string | null;
     publishReason?: string | null;
+    scheduledPublishAt?: number | null;
   };
   try {
     body = await request.json();
@@ -890,17 +1314,37 @@ export async function handleCreateHomeworkV2(
     return errorResponse('INVALID_INPUT', 'صيغة البيانات المرسلة غير صالحة');
   }
 
-  const groupId = body.groupId?.trim() || '';
-  const subjectId = body.subjectId?.trim() || '';
-  const title = body.title?.trim() || '';
-  const dueDate = body.dueDate?.trim() || '';
-
-  if (!groupId || !subjectId || !title || !dueDate) {
+  const groupId = typeof body.groupId === 'string' ? body.groupId.trim() : '';
+  const subjectId = typeof body.subjectId === 'string' ? body.subjectId.trim() : '';
+  if (!groupId || !subjectId) {
     return errorResponse('INVALID_INPUT', 'الشعبة والمادة والعنوان وتاريخ التسليم حقول إلزامية.');
   }
-  if (!isValidIsoDate(dueDate)) {
-    return errorResponse('INVALID_INPUT', 'صيغة تاريخ التسليم غير صحيحة (YYYY-MM-DD).');
-  }
+
+  const now = Date.now();
+  const validated = validateHomeworkPolicyInput(body, {
+    requireCoreFields: true,
+    kind: 'NOTEBOOK',
+    resultVisibility: 'AFTER_REVIEW',
+    status: 'DRAFT',
+    maxAttempts: 1,
+    now,
+  });
+  if (!validated.ok) return validated.response;
+
+  const {
+    title,
+    details,
+    dueDate,
+    dueAt,
+    availableFrom,
+    kind,
+    durationMinutes,
+    maxAttempts,
+    resultVisibility,
+    requestedStatus,
+    scheduledPublishAt,
+    publishReason,
+  } = validated;
 
   const auth = await authorizeTeacherForSubject(user, groupId, subjectId, env.DB, {
     allowAdminOverride: true,
@@ -908,43 +1352,34 @@ export async function handleCreateHomeworkV2(
   });
   if (!auth.authorized) return auth.response!;
 
-  const kind = (body.kind || 'NOTEBOOK').trim().toUpperCase();
-  if (!HOMEWORK_KINDS.has(kind)) {
-    return errorResponse('INVALID_HOMEWORK_KIND', 'نوع الواجب غير مدعوم.');
-  }
-
-  const resultVisibility = (body.resultVisibility || 'AFTER_REVIEW').trim().toUpperCase();
-  if (!RESULT_VISIBILITY_MODES.has(resultVisibility)) {
-    return errorResponse('INVALID_RESULT_VISIBILITY', 'وضع إظهار الدرجة غير صالح.');
-  }
-
   const mediaUrls = Array.isArray(body.mediaUrls) ? body.mediaUrls.map(u => String(u).trim()).filter(Boolean) : [];
   if (mediaUrls.length > 0) {
     const mediaCheck = await validateMediaAttachmentAccess(user, mediaUrls, env.DB);
     if (mediaCheck) return mediaCheck;
   }
 
-  const requestedPublish = (body.status || 'DRAFT').trim().toUpperCase() === 'PUBLISHED';
+  const requestedPublish = requestedStatus === 'PUBLISHED';
+  const requestedSchedule = requestedStatus === 'SCHEDULED';
   const questions = Array.isArray(body.questions) ? body.questions : [];
-  if (requestedPublish) {
+  if (requestedPublish || requestedSchedule) {
     if ((kind === 'INTERACTIVE' || kind === 'HYBRID') && questions.length === 0) {
-      return errorResponse('EMPTY_QUESTIONS', 'لا يمكن نشر واجب تفاعلي أو هجين بدون أسئلة.', 422);
+      return errorResponse('EMPTY_QUESTIONS', 'لا يمكن نشر أو جدولة واجب تفاعلي أو هجين بدون أسئلة.', 422);
     }
     if (kind === 'IMAGE' && mediaUrls.length === 0) {
-      return errorResponse('EMPTY_MEDIA', 'الواجب المعتمد على الصور يتطلب إرفاق صورة واحدة على الأقل قبل النشر.', 422);
+      return errorResponse('EMPTY_MEDIA', 'الواجب المعتمد على الصور يتطلب إرفاق صورة واحدة على الأقل قبل النشر أو الجدولة.', 422);
     }
   }
 
   const idempotencyKey =
     request.headers.get('Idempotency-Key')?.trim() ||
-    body.idempotencyKey?.trim() ||
+    (typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '') ||
     null;
 
-  const hwId = body.id?.trim() || generateId('hw');
-  const existing = await env.DB.prepare(`SELECT id, status, total_points, published_version_id FROM homeworks WHERE id = ? LIMIT 1`)
+  const hwId = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : generateId('hw');
+  const existing = await env.DB.prepare(`SELECT id, status, total_points, published_version_id, scheduled_publish_at FROM homeworks WHERE id = ? LIMIT 1`)
     .bind(hwId).first<any>();
   if (existing) {
-    if (idempotencyKey && body.id?.trim()) {
+    if (idempotencyKey && typeof body.id === 'string' && body.id.trim()) {
       return jsonResponse({
         success: true,
         idempotentReplay: true,
@@ -952,18 +1387,30 @@ export async function handleCreateHomeworkV2(
         status: existing.status,
         totalPoints: Number(existing.total_points || 0),
         publishedVersionId: existing.published_version_id ?? null,
+        scheduledPublishAt: existing.scheduled_publish_at ?? null,
         message: 'تم إنشاء هذا الواجب مسبقاً.',
       });
     }
     return errorResponse('HOMEWORK_EXISTS', 'يوجد واجب مسجل بهذا المعرّف بالفعل.', 409);
   }
 
-  const now = Date.now();
-  const studyDate = body.studyDate && isValidIsoDate(body.studyDate)
+  const studyDate = typeof body.studyDate === 'string' && isValidIsoDate(body.studyDate)
     ? body.studyDate
-    : new Date().toISOString().slice(0, 10);
+    : new Date(now).toISOString().slice(0, 10);
   const versionId = generateId('hwv');
   const mediaUrlsJson = mediaUrls.length > 0 ? JSON.stringify(mediaUrls) : null;
+
+  let reservationState: 'NONE' | 'RESERVED' | 'COMPLETED' | 'IN_PROGRESS' = 'NONE';
+  if (requestedPublish && idempotencyKey) {
+    const resv = await reservePublishIdempotency(env.DB, hwId, versionId, idempotencyKey, now);
+    if (resv.state === 'IN_PROGRESS') {
+      return errorResponse('PUBLISH_IN_PROGRESS', 'عملية نشر هذا الواجب قيد التنفيذ حالياً، يرجى الانتظار لحظات.', 409);
+    }
+    if (resv.state === 'COMPLETED') {
+      return jsonResponse({ ...resv.cachedResponse, idempotentReplay: true });
+    }
+    reservationState = resv.state;
+  }
 
   await env.DB.prepare(
     `INSERT INTO homeworks (
@@ -981,17 +1428,17 @@ export async function handleCreateHomeworkV2(
     dueDate,
     subjectId,
     title,
-    body.details?.trim() || null,
-    body.pageNumbers?.trim() || null,
-    body.questionNumbers?.trim() || null,
+    details,
+    typeof body.pageNumbers === 'string' ? body.pageNumbers.trim() || null : null,
+    typeof body.questionNumbers === 'string' ? body.questionNumbers.trim() || null : null,
     mediaUrlsJson,
     user.userId,
     now,
     kind,
-    body.availableFrom ?? null,
-    body.dueAt ?? null,
-    body.durationMinutes ?? null,
-    Math.max(1, Number(body.maxAttempts ?? 1)),
+    availableFrom,
+    dueAt,
+    durationMinutes,
+    maxAttempts,
     body.allowRetry ? 1 : 0,
     body.allowLateSubmission === false ? 0 : 1,
     body.shuffleQuestions === false ? 0 : 1,
@@ -1025,6 +1472,7 @@ export async function handleCreateHomeworkV2(
     });
     if (!persisted.ok) {
       await env.DB.prepare(`DELETE FROM homeworks WHERE id = ?`).bind(hwId).run();
+      if (reservationState === 'RESERVED') await releasePublishIdempotency(env.DB, hwId, idempotencyKey);
       return persisted.response;
     }
     totalPoints = persisted.totalPoints;
@@ -1032,37 +1480,49 @@ export async function handleCreateHomeworkV2(
   }
 
   if (requestedPublish) {
-    await publishHomeworkInternal(env, {
-      homeworkId: hwId,
-      versionId,
-      versionNumber: 1,
-      title,
-      details: body.details?.trim() || null,
-      kind,
-      dueDate,
-      dueAt: body.dueAt ?? null,
-      availableFrom: body.availableFrom ?? null,
-      durationMinutes: body.durationMinutes ?? null,
-      maxAttempts: Math.max(1, Number(body.maxAttempts ?? 1)),
-      allowRetry: body.allowRetry ? 1 : 0,
-      allowLateSubmission: body.allowLateSubmission === false ? 0 : 1,
-      shuffleQuestions: body.shuffleQuestions === false ? 0 : 1,
-      shuffleOptions: body.shuffleOptions === false ? 0 : 1,
-      resultVisibility,
-      showCorrectAnswersAfterClose: body.showCorrectAnswersAfterClose ? 1 : 0,
-      allowResubmission: body.allowResubmission === false ? 0 : 1,
-      allowMultipleFiles: body.allowMultipleFiles === false ? 0 : 1,
-      totalPoints,
-      mediaUrls,
-      snapshotQuestions,
-      groupId,
-      subjectId,
-      actorId: user.userId,
-      now,
-      publishReason: body.publishReason?.trim() || 'النشر الأول للواجب',
-      notificationType: 'HOMEWORK_PUBLISHED',
-      idempotencyKey,
-    });
+    try {
+      await publishHomeworkInternal(env, {
+        homeworkId: hwId,
+        versionId,
+        versionNumber: 1,
+        title,
+        details,
+        kind,
+        dueDate,
+        dueAt,
+        availableFrom,
+        durationMinutes,
+        maxAttempts,
+        allowRetry: body.allowRetry ? 1 : 0,
+        allowLateSubmission: body.allowLateSubmission === false ? 0 : 1,
+        shuffleQuestions: body.shuffleQuestions === false ? 0 : 1,
+        shuffleOptions: body.shuffleOptions === false ? 0 : 1,
+        resultVisibility,
+        showCorrectAnswersAfterClose: body.showCorrectAnswersAfterClose ? 1 : 0,
+        allowResubmission: body.allowResubmission === false ? 0 : 1,
+        allowMultipleFiles: body.allowMultipleFiles === false ? 0 : 1,
+        totalPoints,
+        mediaUrls,
+        snapshotQuestions,
+        groupId,
+        subjectId,
+        actorId: user.userId,
+        now,
+        publishReason: publishReason || 'النشر الأول للواجب',
+        notificationType: 'HOMEWORK_PUBLISHED',
+        idempotencyKey,
+        skipIdempotencyReserve: reservationState === 'RESERVED',
+      });
+    } catch (err) {
+      if (reservationState === 'RESERVED') await releasePublishIdempotency(env.DB, hwId, idempotencyKey);
+      throw err;
+    }
+  } else if (requestedSchedule) {
+    await env.DB.prepare(
+      `UPDATE homeworks
+       SET status = 'SCHEDULED', scheduled_publish_at = ?, scheduled_by = ?, total_points = ?, updated_at = ?
+       WHERE id = ?`
+    ).bind(scheduledPublishAt, user.userId, totalPoints, now, hwId).run();
   } else {
     await env.DB.prepare(`UPDATE homeworks SET total_points = ?, updated_at = ? WHERE id = ?`)
       .bind(totalPoints, now, hwId).run();
@@ -1071,11 +1531,16 @@ export async function handleCreateHomeworkV2(
   return jsonResponse({
     success: true,
     homeworkId: hwId,
-    status: requestedPublish ? 'PUBLISHED' : 'DRAFT',
+    status: requestedPublish ? 'PUBLISHED' : requestedSchedule ? 'SCHEDULED' : 'DRAFT',
     totalPoints,
     publishedVersionId: requestedPublish ? versionId : null,
     versionNumber: requestedPublish ? 1 : null,
-    message: requestedPublish ? 'تم نشر الواجب للشعبة بنجاح' : 'تم حفظ مسودة الواجب بنجاح',
+    scheduledPublishAt: requestedSchedule ? scheduledPublishAt : null,
+    message: requestedPublish
+      ? 'تم نشر الواجب للشعبة بنجاح'
+      : requestedSchedule
+        ? 'تم حفظ وجدولة إرسال الواجب تلقائياً في الموعد المحدد'
+        : 'تم حفظ مسودة الواجب بنجاح',
   }, 201);
 }
 
@@ -1170,6 +1635,8 @@ export async function handleGetTeacherHomeworkDetail(
       dueDate: hw.due_date,
       dueAt: hw.due_at ?? null,
       availableFrom: hw.available_from ?? null,
+      scheduledPublishAt: hw.scheduled_publish_at ?? null,
+      scheduledBy: hw.scheduled_by ?? null,
       homeworkMode: hw.homework_mode || 'LEGACY',
       kind: hw.kind || 'NOTEBOOK',
       status: hw.status || 'PUBLISHED',
@@ -1218,19 +1685,28 @@ async function saveStagedDraftVersionInternal(params: {
   const { hw, user, body, env } = params;
   const homeworkId = hw.id;
   const now = Date.now();
+  const validated = validateHomeworkPolicyInput(body, {
+    title: hw.title,
+    dueDate: hw.due_date,
+    dueAt: hw.due_at ?? null,
+    availableFrom: hw.available_from ?? null,
+    kind: hw.kind || 'NOTEBOOK',
+    durationMinutes: hw.duration_minutes ?? null,
+    maxAttempts: Number(hw.max_attempts ?? 1),
+    resultVisibility: hw.result_visibility || 'AFTER_REVIEW',
+    status: 'DRAFT',
+    now,
+  });
+  if (!validated.ok) return validated.response;
 
-  if (body.dueDate !== undefined && !isValidIsoDate(String(body.dueDate))) {
-    return errorResponse('INVALID_INPUT', 'تاريخ التسليم غير صالح.');
-  }
-
-  const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim() : hw.title;
-  const dueDate = typeof body.dueDate === 'string' ? body.dueDate.trim() : hw.due_date;
-  const dueAt = body.dueAt !== undefined ? body.dueAt : hw.due_at ?? null;
-  const availableFrom = body.availableFrom !== undefined ? body.availableFrom : hw.available_from ?? null;
-  const details = body.details !== undefined ? (body.details?.trim() || null) : hw.details;
-  const kind = body.kind ? String(body.kind).trim().toUpperCase() : hw.kind;
-  const durationMinutes = body.durationMinutes !== undefined ? body.durationMinutes : hw.duration_minutes ?? null;
-  const maxAttempts = Math.max(1, Number(body.maxAttempts ?? hw.max_attempts ?? 1));
+  const title = validated.title;
+  const dueDate = validated.dueDate;
+  const dueAt = validated.dueAt;
+  const availableFrom = validated.availableFrom;
+  const details = validated.detailsPresent ? validated.details : hw.details;
+  const kind = validated.kind;
+  const durationMinutes = validated.durationMinutes;
+  const maxAttempts = validated.maxAttempts;
   const allowRetry = body.allowRetry !== undefined ? (body.allowRetry ? 1 : 0) : hw.allow_retry;
   const allowLateSubmission = body.allowLateSubmission !== undefined
     ? (body.allowLateSubmission ? 1 : 0)
@@ -1241,9 +1717,7 @@ async function saveStagedDraftVersionInternal(params: {
   const shuffleOptions = body.shuffleOptions !== undefined
     ? (body.shuffleOptions ? 1 : 0)
     : hw.shuffle_options;
-  const resultVisibility = body.resultVisibility
-    ? String(body.resultVisibility).trim().toUpperCase()
-    : hw.result_visibility;
+  const resultVisibility = validated.resultVisibility;
   const showCorrectAnswersAfterClose = body.showCorrectAnswersAfterClose !== undefined
     ? (body.showCorrectAnswersAfterClose ? 1 : 0)
     : hw.show_correct_answers_after_close;
@@ -1532,6 +2006,11 @@ export async function handlePreviewDraftVersionV2(
     ? draftSnap.questions
     : await loadVersionQuestionsForSnapshot(env.DB, homeworkId, draftRow.id);
 
+  const activeSnap = parseJsonSafe<Record<string, any>>(activeRow?.snapshot_json, {});
+  const activeQuestions: any[] = Array.isArray(activeSnap.questions)
+    ? activeSnap.questions
+    : await loadVersionQuestionsForSnapshot(env.DB, homeworkId, hw.published_version_id ?? null);
+
   // Strip answer keys in studentPreviewQuestions so teacher previews exactly what students will see
   const studentPreviewQuestions = (draftQuestions as any[]).map((q, idx) => ({
     id: q.id,
@@ -1550,30 +2029,164 @@ export async function handlePreviewDraftVersionV2(
     })),
   }));
 
+  const baseline = activeRow ?? hw;
+  const baselineMedia = activeRow
+    ? parseJsonSafe<string[]>(activeRow.media_urls_json, [])
+    : parseJsonSafe<string[]>(hw.media_urls, []);
+  const draftMedia = parseJsonSafe<string[]>(draftRow.media_urls_json, []);
+
   const changedFields: string[] = [];
-  if (draftRow.title !== hw.title) changedFields.push('title');
-  if ((draftRow.details ?? null) !== (hw.details ?? null)) changedFields.push('details');
-  if (draftRow.due_date !== hw.due_date) changedFields.push('dueDate');
-  if (Number(draftRow.total_points ?? 0) !== Number(hw.total_points ?? 0)) changedFields.push('totalPoints');
-  if (draftRow.kind !== hw.kind) changedFields.push('kind');
+  if (draftRow.title !== baseline.title) changedFields.push('title');
+  if ((draftRow.details ?? null) !== (baseline.details ?? null)) changedFields.push('details');
+  if (draftRow.kind !== baseline.kind) changedFields.push('kind');
+  if (draftRow.due_date !== baseline.due_date) changedFields.push('dueDate');
+  if ((draftRow.due_at ?? null) !== (baseline.due_at ?? null)) changedFields.push('dueAt');
+  if ((draftRow.available_from ?? null) !== (baseline.available_from ?? null)) changedFields.push('availableFrom');
+  if ((draftRow.duration_minutes ?? null) !== (baseline.duration_minutes ?? null)) changedFields.push('durationMinutes');
+  if (Number(draftRow.max_attempts ?? 1) !== Number(baseline.max_attempts ?? 1)) changedFields.push('maxAttempts');
+  if ((draftRow.allow_retry === 1) !== (baseline.allow_retry === 1)) changedFields.push('allowRetry');
+  if ((draftRow.allow_late_submission !== 0) !== (baseline.allow_late_submission !== 0)) changedFields.push('allowLateSubmission');
+  if ((draftRow.shuffle_questions !== 0) !== (baseline.shuffle_questions !== 0)) changedFields.push('shuffleQuestions');
+  if ((draftRow.shuffle_options !== 0) !== (baseline.shuffle_options !== 0)) changedFields.push('shuffleOptions');
+  if ((draftRow.result_visibility || 'AFTER_REVIEW') !== (baseline.result_visibility || 'AFTER_REVIEW')) changedFields.push('resultVisibility');
+  if ((draftRow.show_correct_answers_after_close === 1) !== (baseline.show_correct_answers_after_close === 1)) changedFields.push('showCorrectAnswersAfterClose');
+  if ((draftRow.allow_resubmission !== 0) !== (baseline.allow_resubmission !== 0)) changedFields.push('allowResubmission');
+  if ((draftRow.allow_multiple_files !== 0) !== (baseline.allow_multiple_files !== 0)) changedFields.push('allowMultipleFiles');
+  if (Number(draftRow.total_points ?? 0) !== Number(baseline.total_points ?? 0)) changedFields.push('totalPoints');
+  if (JSON.stringify(draftMedia) !== JSON.stringify(baselineMedia)) changedFields.push('mediaUrls');
+
+  const activeQSignature = (q: any) => JSON.stringify({
+    questionType: q.questionType,
+    promptText: q.promptText,
+    promptMediaUrl: q.promptMediaUrl ?? null,
+    hintText: q.hintText ?? null,
+    points: Number(q.points ?? 0),
+    isRequired: q.isRequired !== false,
+    options: (q.options || []).map((o: any) => ({
+      optionKey: o.optionKey,
+      optionText: o.optionText,
+      rightText: o.rightText ?? null,
+    })),
+    answerKey: q.answerKey ?? null,
+  });
+
+  const activeByIdx = activeQuestions;
+  const addedQuestionIds: string[] = [];
+  const removedQuestionIds: string[] = [];
+  const modifiedQuestionIds: string[] = [];
+  const activeMap = new Map(activeQuestions.map((q: any) => [String(q.id), q]));
+  const draftMap = new Map((draftQuestions as any[]).map((q: any) => [String(q.id), q]));
+  const idOverlap = (draftQuestions as any[]).some(q => activeMap.has(String(q.id)));
+
+  if (idOverlap) {
+    for (const q of draftQuestions as any[]) {
+      const prev = activeMap.get(String(q.id));
+      if (!prev) addedQuestionIds.push(String(q.id));
+      else if (activeQSignature(prev) !== activeQSignature(q)) modifiedQuestionIds.push(String(q.id));
+    }
+    for (const prev of activeQuestions) {
+      if (!draftMap.has(String(prev.id))) removedQuestionIds.push(String(prev.id));
+    }
+  } else {
+    const maxLen = Math.max(activeByIdx.length, draftQuestions.length);
+    for (let i = 0; i < maxLen; i++) {
+      const prev = activeByIdx[i];
+      const next = (draftQuestions as any[])[i];
+      if (!prev && next) addedQuestionIds.push(String(next.id));
+      else if (prev && !next) removedQuestionIds.push(String(prev.id));
+      else if (prev && next && activeQSignature(prev) !== activeQSignature(next)) {
+        modifiedQuestionIds.push(String(next.id));
+      }
+    }
+  }
+
+  if (addedQuestionIds.length > 0 || removedQuestionIds.length > 0 || modifiedQuestionIds.length > 0) {
+    changedFields.push('questions');
+  }
+
+  const impactRow = await env.DB.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM homework_attempts WHERE homework_id = ?) AS attempts_count,
+       (SELECT COUNT(*) FROM homework_attempts WHERE homework_id = ? AND status = 'IN_PROGRESS') AS in_progress_count,
+       (SELECT COUNT(*) FROM homework_handwritten_submissions WHERE homework_id = ?) AS submissions_count,
+       (SELECT COUNT(DISTINCT student_id) FROM (
+         SELECT student_id FROM homework_attempts WHERE homework_id = ?
+         UNION ALL
+         SELECT student_id FROM homework_handwritten_submissions WHERE homework_id = ?
+       )) AS active_students_count`
+  )
+    .bind(homeworkId, homeworkId, homeworkId, homeworkId, homeworkId)
+    .first<{
+      attempts_count: number;
+      in_progress_count: number;
+      submissions_count: number;
+      active_students_count: number;
+    }>()
+    .catch(() => ({
+      attempts_count: 0,
+      in_progress_count: 0,
+      submissions_count: 0,
+      active_students_count: 0,
+    }));
+
+  const attemptsCount = Number(impactRow?.attempts_count || 0);
+  const inProgressAttemptsCount = Number(impactRow?.in_progress_count || 0);
+  const submissionsCount = Number(impactRow?.submissions_count || 0);
+  const activeStudentsCount = Number(impactRow?.active_students_count || 0);
+  const hasImpact = attemptsCount > 0 || submissionsCount > 0;
+
+  const now = Date.now();
+  const draftHash = await computeDraftVersionHash(draftRow, draftQuestions);
+  const previewToken = generateId('hwpv');
+  const previewExpiresAt = now + PREVIEW_RECEIPT_TTL_MS;
+
+  try {
+    await env.DB.prepare(
+      `INSERT INTO homework_version_previews (
+         homework_id, version_id, draft_hash, preview_token, previewed_by, previewed_at, expires_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(homework_id, version_id, draft_hash) DO UPDATE SET
+         preview_token = excluded.preview_token,
+         previewed_by = excluded.previewed_by,
+         previewed_at = excluded.previewed_at,
+         expires_at = excluded.expires_at`
+    )
+      .bind(homeworkId, draftRow.id, draftHash, previewToken, user.userId, now, previewExpiresAt)
+      .run();
+  } catch {
+    // Ignore if table absent in minimal test doubles
+  }
 
   return jsonResponse({
     success: true,
     homeworkId,
+    previewToken,
+    previewExpiresAt,
+    draftHash,
     activeVersion: activeRow
       ? {
           id: activeRow.id,
           versionNumber: Number(activeRow.version_number),
           title: activeRow.title,
           dueDate: activeRow.due_date,
+          dueAt: activeRow.due_at ?? null,
+          availableFrom: activeRow.available_from ?? null,
+          durationMinutes: activeRow.duration_minutes ?? null,
+          maxAttempts: Number(activeRow.max_attempts ?? 1),
           totalPoints: Number(activeRow.total_points ?? 0),
+          questionsCount: activeQuestions.length,
         }
       : {
           id: hw.published_version_id ?? null,
           versionNumber: 1,
           title: hw.title,
           dueDate: hw.due_date,
+          dueAt: hw.due_at ?? null,
+          availableFrom: hw.available_from ?? null,
+          durationMinutes: hw.duration_minutes ?? null,
+          maxAttempts: Number(hw.max_attempts ?? 1),
           totalPoints: Number(hw.total_points ?? 0),
+          questionsCount: activeQuestions.length,
         },
     draftVersion: {
       id: draftRow.id,
@@ -1584,15 +2197,41 @@ export async function handlePreviewDraftVersionV2(
       kind: draftRow.kind,
       dueDate: draftRow.due_date,
       dueAt: draftRow.due_at ?? null,
+      availableFrom: draftRow.available_from ?? null,
       durationMinutes: draftRow.duration_minutes ?? null,
       maxAttempts: Number(draftRow.max_attempts ?? 1),
+      allowRetry: draftRow.allow_retry === 1,
+      allowLateSubmission: draftRow.allow_late_submission !== 0,
+      shuffleQuestions: draftRow.shuffle_questions !== 0,
+      shuffleOptions: draftRow.shuffle_options !== 0,
+      resultVisibility: draftRow.result_visibility || 'AFTER_REVIEW',
+      showCorrectAnswersAfterClose: draftRow.show_correct_answers_after_close === 1,
+      allowResubmission: draftRow.allow_resubmission !== 0,
+      allowMultipleFiles: draftRow.allow_multiple_files !== 0,
       totalPoints: Number(draftRow.total_points ?? 0),
       questionsCount: draftQuestions.length,
-      mediaUrls: parseJsonSafe<string[]>(draftRow.media_urls_json, []),
+      mediaUrls: draftMedia,
       publishReason: draftRow.publish_reason ?? null,
       updatedAt: Number(draftRow.updated_at ?? draftRow.created_at),
     },
     changedFields,
+    questionDiff: {
+      addedQuestionIds,
+      removedQuestionIds,
+      modifiedQuestionIds,
+      previousCount: activeQuestions.length,
+      draftCount: draftQuestions.length,
+    },
+    studentImpactWarning: {
+      hasImpact,
+      attemptsCount,
+      inProgressAttemptsCount,
+      submissionsCount,
+      activeStudentsCount,
+      message: hasImpact
+        ? `تنبيه: يوجد ${attemptsCount} محاولة و${submissionsCount} تسليم دفتر لدى ${activeStudentsCount} طالب على الإصدار الحالي؛ ستبقى محاولاتهم محفوظة على إصدارها الأصلي عند نشر التحديث.`
+        : 'لا توجد محاولات أو تسليمات حالية؛ يمكن نشر الإصدار الجديد بأمان.',
+    },
     studentPreviewQuestions,
   });
 }
@@ -1613,7 +2252,7 @@ export async function handlePublishDraftVersionV2(
   });
   if (!auth.authorized) return auth.response!;
 
-  let body: { idempotencyKey?: string; publishReason?: string } = {};
+  let body: { idempotencyKey?: string; publishReason?: string; previewToken?: string } = {};
   try {
     body = await request.json();
   } catch {
@@ -1622,26 +2261,25 @@ export async function handlePublishDraftVersionV2(
 
   const idempotencyKey =
     request.headers.get('Idempotency-Key')?.trim() ||
-    body.idempotencyKey?.trim() ||
+    (typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '') ||
     null;
 
-  if (idempotencyKey) {
-    try {
-      const cached = await env.DB.prepare(
-        `SELECT response_json FROM homework_publish_idempotency
-         WHERE homework_id = ? AND idempotency_key = ? LIMIT 1`
-      ).bind(homeworkId, idempotencyKey).first<{ response_json: string }>();
-      if (cached?.response_json) {
+  if (!hw.draft_version_id) {
+    if (idempotencyKey) {
+      const earlyResv = await reservePublishIdempotency(env.DB, homeworkId, 'DRAFT_CHECK', idempotencyKey, Date.now());
+      if (earlyResv.state === 'COMPLETED') {
         return jsonResponse({
-          ...parseJsonSafe<Record<string, unknown>>(cached.response_json, {}),
+          ...earlyResv.cachedResponse,
           idempotentReplay: true,
           message: 'تم اعتماد ونشر هذه النسخة مسبقاً.',
         });
       }
-    } catch {}
-  }
-
-  if (!hw.draft_version_id) {
+      if (earlyResv.state === 'RESERVED') {
+        await releasePublishIdempotency(env.DB, homeworkId, idempotencyKey);
+      } else if (earlyResv.state === 'IN_PROGRESS') {
+        return errorResponse('PUBLISH_IN_PROGRESS', 'عملية نشر هذه النسخة قيد التنفيذ حالياً.', 409);
+      }
+    }
     return errorResponse('DRAFT_VERSION_NOT_FOUND', 'لا توجد مسودة إصدار جديدة جاهزة للنشر.', 404);
   }
 
@@ -1667,6 +2305,46 @@ export async function handlePublishDraftVersionV2(
   }
 
   const now = Date.now();
+  const impactCountRow = await env.DB.prepare(
+    `SELECT
+       (SELECT COUNT(*) FROM homework_attempts WHERE homework_id = ?) +
+       (SELECT COUNT(*) FROM homework_handwritten_submissions WHERE homework_id = ?) AS total`
+  )
+    .bind(homeworkId, homeworkId)
+    .first<{ total: number }>()
+    .catch(() => ({ total: 0 }));
+
+  if (Number(impactCountRow?.total || 0) > 0) {
+    const draftHash = await computeDraftVersionHash(draftRow, draftQuestions);
+    const suppliedPreviewToken =
+      (typeof body.previewToken === 'string' ? body.previewToken.trim() : '') ||
+      request.headers.get('X-Preview-Token')?.trim() ||
+      null;
+    try {
+      const previewRow = await env.DB.prepare(
+        `SELECT preview_token, previewed_at, expires_at
+         FROM homework_version_previews
+         WHERE homework_id = ? AND version_id = ? AND draft_hash = ? AND expires_at > ?
+         LIMIT 1`
+      )
+        .bind(homeworkId, draftRow.id, draftHash, now)
+        .first<{ preview_token: string; previewed_at: number; expires_at: number }>();
+
+      if (!previewRow || (suppliedPreviewToken && previewRow.preview_token !== suppliedPreviewToken)) {
+        return errorResponse(
+          'PREVIEW_REQUIRED_BEFORE_PUBLISH',
+          'يجب معاينة مسودة الإصدار الجديد ومراجعة الفروقات وتأثيرها على الطلاب قبل النشر.',
+          409
+        );
+      }
+    } catch (previewErr: any) {
+      const msg = String(previewErr?.message || '').toLowerCase();
+      if (!msg.includes('no such table')) {
+        throw previewErr;
+      }
+    }
+  }
+
   const result = await publishHomeworkInternal(env, {
     homeworkId,
     versionId: draftRow.id,
@@ -1694,12 +2372,15 @@ export async function handlePublishDraftVersionV2(
     subjectId: hw.subject_id,
     actorId: user.userId,
     now,
-    publishReason: body.publishReason?.trim() || draftRow.publish_reason || 'نشر نسخة محدثة من الواجب',
+    publishReason: (typeof body.publishReason === 'string' ? body.publishReason.trim() : '') || draftRow.publish_reason || 'نشر نسخة محدثة من الواجب',
     notificationType: 'HOMEWORK_UPDATED',
     idempotencyKey,
     isExistingDraftVersion: true,
   });
 
+  if (result.inProgress) {
+    return errorResponse('PUBLISH_IN_PROGRESS', 'عملية نشر هذه النسخة قيد التنفيذ حالياً، يرجى الانتظار لحظات.', 409);
+  }
   if (result.alreadyProcessed && result.cachedResponse) {
     return jsonResponse({ ...result.cachedResponse, idempotentReplay: true });
   }
@@ -1818,19 +2499,35 @@ export async function handleUpdateHomeworkV2(
     return saveStagedDraftVersionInternal({ hw, user, body, env });
   }
 
-  // DRAFT homework can be edited directly before initial publication
-  if (body.dueDate !== undefined && !isValidIsoDate(String(body.dueDate))) {
-    return errorResponse('INVALID_INPUT', 'تاريخ التسليم غير صالح.');
+  if (hw.status === 'ARCHIVED') {
+    return errorResponse('HOMEWORK_ARCHIVED', 'لا يمكن تعديل واجب مؤرشف.', 409);
   }
 
+  // DRAFT or SCHEDULED homework can be edited directly before initial publication
   const now = Date.now();
-  const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim() : hw.title;
-  const dueDate = typeof body.dueDate === 'string' ? body.dueDate : hw.due_date;
-  const details = body.details !== undefined ? (body.details?.trim() || null) : hw.details;
-  const kind = body.kind ? String(body.kind).trim().toUpperCase() : hw.kind;
-  const resultVisibility = body.resultVisibility
-    ? String(body.resultVisibility).trim().toUpperCase()
-    : hw.result_visibility;
+  const validated = validateHomeworkPolicyInput(body, {
+    title: hw.title,
+    dueDate: hw.due_date,
+    dueAt: hw.due_at ?? null,
+    availableFrom: hw.available_from ?? null,
+    kind: hw.kind || 'NOTEBOOK',
+    durationMinutes: hw.duration_minutes ?? null,
+    maxAttempts: Number(hw.max_attempts ?? 1),
+    resultVisibility: hw.result_visibility || 'AFTER_REVIEW',
+    status: hw.status === 'SCHEDULED' ? 'SCHEDULED' : 'DRAFT',
+    scheduledPublishAt: hw.scheduled_publish_at ?? null,
+    now,
+  });
+  if (!validated.ok) return validated.response;
+
+  const title = validated.title;
+  const dueDate = validated.dueDate;
+  const details = validated.detailsPresent ? validated.details : hw.details;
+  const kind = validated.kind;
+  const resultVisibility = validated.resultVisibility;
+  const nextStatus = validated.requestedStatus === 'SCHEDULED' ? 'SCHEDULED' : 'DRAFT';
+  const nextScheduledAt = nextStatus === 'SCHEDULED' ? validated.scheduledPublishAt : null;
+  const nextScheduledBy = nextStatus === 'SCHEDULED' ? (hw.scheduled_by || user.userId) : null;
 
   let nextTotalPoints = Number(hw.total_points || 0);
   if (Array.isArray(body.questions)) {
@@ -1856,6 +2553,19 @@ export async function handleUpdateHomeworkV2(
     mediaUrlsJson = clean.length > 0 ? JSON.stringify(clean) : null;
   }
 
+  const effectiveMediaUrls = parseJsonSafe<string[]>(mediaUrlsJson, []);
+  if (nextStatus === 'SCHEDULED') {
+    const qCountRow = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM homework_questions WHERE homework_id = ?`)
+      .bind(homeworkId)
+      .first<{ cnt: number }>();
+    if ((kind === 'INTERACTIVE' || kind === 'HYBRID') && Number(qCountRow?.cnt || 0) === 0) {
+      return errorResponse('EMPTY_QUESTIONS', 'لا يمكن جدولة واجب تفاعلي أو هجين بدون أسئلة.', 422);
+    }
+    if (kind === 'IMAGE' && effectiveMediaUrls.length === 0) {
+      return errorResponse('EMPTY_MEDIA', 'الواجب المعتمد على الصور يتطلب إرفاق صورة واحدة على الأقل قبل الجدولة.', 422);
+    }
+  }
+
   await env.DB.prepare(
     `UPDATE homeworks
      SET title = ?, details = ?, due_date = ?, due_at = ?, available_from = ?, kind = ?,
@@ -1863,17 +2573,17 @@ export async function handleUpdateHomeworkV2(
          allow_late_submission = ?, shuffle_questions = ?, shuffle_options = ?,
          result_visibility = ?, show_correct_answers_after_close = ?,
          allow_resubmission = ?, allow_multiple_files = ?,
-         media_urls = ?, total_points = ?, updated_at = ?
+         media_urls = ?, total_points = ?, status = ?, scheduled_publish_at = ?, scheduled_by = ?, updated_at = ?
      WHERE id = ?`
   ).bind(
     title,
     details,
     dueDate,
-    body.dueAt !== undefined ? body.dueAt : hw.due_at,
-    body.availableFrom !== undefined ? body.availableFrom : hw.available_from,
+    validated.dueAt,
+    validated.availableFrom,
     kind,
-    body.durationMinutes !== undefined ? body.durationMinutes : hw.duration_minutes,
-    Math.max(1, Number(body.maxAttempts ?? hw.max_attempts ?? 1)),
+    validated.durationMinutes,
+    validated.maxAttempts,
     body.allowRetry !== undefined ? (body.allowRetry ? 1 : 0) : hw.allow_retry,
     body.allowLateSubmission !== undefined ? (body.allowLateSubmission ? 1 : 0) : hw.allow_late_submission,
     body.shuffleQuestions !== undefined ? (body.shuffleQuestions ? 1 : 0) : hw.shuffle_questions,
@@ -1884,6 +2594,9 @@ export async function handleUpdateHomeworkV2(
     body.allowMultipleFiles !== undefined ? (body.allowMultipleFiles ? 1 : 0) : hw.allow_multiple_files,
     mediaUrlsJson,
     nextTotalPoints,
+    nextStatus,
+    nextScheduledAt,
+    nextScheduledBy,
     now,
     homeworkId
   ).run();
@@ -1891,11 +2604,13 @@ export async function handleUpdateHomeworkV2(
   return jsonResponse({
     success: true,
     homeworkId,
+    status: nextStatus,
+    scheduledPublishAt: nextScheduledAt,
     stagedDraft: false,
     versioned: false,
     publishedVersionId: hw.published_version_id ?? null,
     totalPoints: nextTotalPoints,
-    message: 'تم تحديث مسودة الواجب بنجاح',
+    message: nextStatus === 'SCHEDULED' ? 'تم تحديث الواجب المجدول بنجاح' : 'تم تحديث مسودة الواجب بنجاح',
   });
 }
 
@@ -1925,27 +2640,29 @@ export async function handlePublishHomeworkV2(
   }
   const idempotencyKey =
     request?.headers.get('Idempotency-Key')?.trim() ||
-    body.idempotencyKey?.trim() ||
+    (typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '') ||
     null;
-
-  if (idempotencyKey) {
-    try {
-      const cached = await env.DB.prepare(
-        `SELECT response_json FROM homework_publish_idempotency
-         WHERE homework_id = ? AND idempotency_key = ? LIMIT 1`
-      ).bind(homeworkId, idempotencyKey).first<{ response_json: string }>();
-      if (cached?.response_json) {
-        return jsonResponse({
-          ...parseJsonSafe<Record<string, unknown>>(cached.response_json, {}),
-          duplicate: true,
-          idempotentReplay: true,
-        });
-      }
-    } catch {}
-  }
 
   if (hw.status === 'PUBLISHED' && hw.draft_version_id && request) {
     return handlePublishDraftVersionV2(homeworkId, user, request, env);
+  }
+
+  if (idempotencyKey) {
+    const preCheck = await reservePublishIdempotency(env.DB, homeworkId, hw.published_version_id || 'INITIAL', idempotencyKey, Date.now());
+    if (preCheck.state === 'COMPLETED') {
+      return jsonResponse({
+        ...preCheck.cachedResponse,
+        duplicate: true,
+        idempotentReplay: true,
+      });
+    }
+    if (preCheck.state === 'IN_PROGRESS') {
+      return errorResponse('PUBLISH_IN_PROGRESS', 'عملية نشر هذا الواجب قيد التنفيذ حالياً، يرجى الانتظار لحظات.', 409);
+    }
+    if (preCheck.state === 'RESERVED') {
+      // Released below if validation fails or handed to publishHomeworkInternal cleanly
+      await releasePublishIdempotency(env.DB, homeworkId, idempotencyKey);
+    }
   }
 
   if (hw.status === 'PUBLISHED' && hw.published_version_id) {
@@ -1963,7 +2680,7 @@ export async function handlePublishHomeworkV2(
     });
   }
 
-  if (hw.status !== 'DRAFT') {
+  if (hw.status !== 'DRAFT' && hw.status !== 'SCHEDULED') {
     return errorResponse('HOMEWORK_STATUS_CONFLICT', 'لا يمكن نشر الواجب من حالته الحالية.', 409);
   }
 
@@ -2025,13 +2742,19 @@ export async function handlePublishHomeworkV2(
     subjectId: hw.subject_id,
     actorId: user.userId,
     now,
-    publishReason: body.publishReason?.trim() || 'نشر رسمي للواجب',
+    publishReason: (typeof body.publishReason === 'string' ? body.publishReason.trim() : '') || 'نشر رسمي للواجب',
     notificationType: 'HOMEWORK_PUBLISHED',
     idempotencyKey,
   });
 
+  if (pubRes.inProgress) {
+    return errorResponse('PUBLISH_IN_PROGRESS', 'عملية نشر هذا الواجب قيد التنفيذ حالياً، يرجى الانتظار لحظات.', 409);
+  }
   if (pubRes.alreadyProcessed && pubRes.cachedResponse) {
     return jsonResponse({ ...pubRes.cachedResponse, duplicate: true, idempotentReplay: true });
+  }
+  if (pubRes.statusConflict) {
+    return errorResponse('HOMEWORK_STATUS_CONFLICT', 'تغيرت حالة الواجب أثناء النشر.', 409);
   }
 
   return jsonResponse({
@@ -2042,6 +2765,211 @@ export async function handlePublishHomeworkV2(
     versionNumber,
     message: 'تم اعتماد ونشر الواجب وإشعار طلبة الشعبة بنجاح',
   });
+}
+
+export async function handleScheduleHomeworkV2(
+  homeworkId: string,
+  user: UserContext,
+  request: Request,
+  env: Env
+): Promise<Response> {
+  const hw = await env.DB.prepare(`SELECT * FROM homeworks WHERE id = ? LIMIT 1`).bind(homeworkId).first<any>();
+  if (!hw) return errorResponse('HOMEWORK_NOT_FOUND', 'الواجب غير موجود', 404);
+
+  const auth = await authorizeTeacherForSubject(user, hw.group_id, hw.subject_id, env.DB, {
+    allowAdminOverride: true,
+    auditAction: 'ADMIN_SCHEDULE_HOMEWORK_V2',
+    targetId: homeworkId,
+  });
+  if (!auth.authorized) return auth.response!;
+
+  if (hw.status !== 'DRAFT' && hw.status !== 'SCHEDULED') {
+    return errorResponse('HOMEWORK_STATUS_CONFLICT', 'يمكن جدولة الإرسال فقط للواجبات التي لا تزال مسودة أو مجدولة مسبقاً.', 409);
+  }
+
+  let body: { scheduledPublishAt?: unknown } = {};
+  try {
+    body = await request.json();
+  } catch {
+    return errorResponse('INVALID_INPUT', 'صيغة بيانات الجدولة غير صالحة.');
+  }
+
+  const now = Date.now();
+  const validated = validateHomeworkPolicyInput(
+    { status: 'SCHEDULED', scheduledPublishAt: body.scheduledPublishAt },
+    {
+      title: hw.title,
+      dueDate: hw.due_date,
+      dueAt: hw.due_at ?? null,
+      availableFrom: hw.available_from ?? null,
+      kind: hw.kind || 'NOTEBOOK',
+      durationMinutes: hw.duration_minutes ?? null,
+      maxAttempts: Number(hw.max_attempts ?? 1),
+      resultVisibility: hw.result_visibility || 'AFTER_REVIEW',
+      status: 'SCHEDULED',
+      now,
+    }
+  );
+  if (!validated.ok) return validated.response;
+
+  const qCountRow = await env.DB.prepare(`SELECT COUNT(*) AS cnt FROM homework_questions WHERE homework_id = ?`)
+    .bind(homeworkId)
+    .first<{ cnt: number }>();
+  const kind = String(hw.kind || 'NOTEBOOK').toUpperCase();
+  const mediaUrls = parseJsonSafe<string[]>(hw.media_urls, []);
+  if ((kind === 'INTERACTIVE' || kind === 'HYBRID') && Number(qCountRow?.cnt || 0) === 0) {
+    return errorResponse('EMPTY_QUESTIONS', 'لا يمكن جدولة واجب تفاعلي أو هجين بدون أسئلة.', 422);
+  }
+  if (kind === 'IMAGE' && mediaUrls.length === 0) {
+    return errorResponse('EMPTY_MEDIA', 'الواجب المعتمد على الصور يتطلب إرفاق صورة واحدة على الأقل قبل الجدولة.', 422);
+  }
+
+  await env.DB.prepare(
+    `UPDATE homeworks
+     SET status = 'SCHEDULED', scheduled_publish_at = ?, scheduled_by = ?, updated_at = ?
+     WHERE id = ? AND status IN ('DRAFT', 'SCHEDULED')`
+  ).bind(validated.scheduledPublishAt, user.userId, now, homeworkId).run();
+
+  return jsonResponse({
+    success: true,
+    homeworkId,
+    status: 'SCHEDULED',
+    scheduledPublishAt: validated.scheduledPublishAt,
+    message: 'تمت جدولة إرسال الواجب بنجاح وسيُنشر تلقائياً في الموعد المحدد.',
+  });
+}
+
+export async function handleCancelHomeworkScheduleV2(
+  homeworkId: string,
+  user: UserContext,
+  env: Env
+): Promise<Response> {
+  const hw = await env.DB.prepare(`SELECT id, group_id, subject_id, status FROM homeworks WHERE id = ? LIMIT 1`)
+    .bind(homeworkId).first<{ id: string; group_id: string; subject_id: string; status: string }>();
+  if (!hw) return errorResponse('HOMEWORK_NOT_FOUND', 'الواجب غير موجود', 404);
+
+  const auth = await authorizeTeacherForSubject(user, hw.group_id, hw.subject_id, env.DB, {
+    allowAdminOverride: true,
+    auditAction: 'ADMIN_CANCEL_SCHEDULE_HOMEWORK_V2',
+    targetId: homeworkId,
+  });
+  if (!auth.authorized) return auth.response!;
+
+  if (hw.status !== 'SCHEDULED') {
+    return errorResponse('HOMEWORK_NOT_SCHEDULED', 'هذا الواجب ليس في حالة إرسال مجدول.', 409);
+  }
+
+  const now = Date.now();
+  await env.DB.prepare(
+    `UPDATE homeworks
+     SET status = 'DRAFT', scheduled_publish_at = NULL, scheduled_by = NULL, updated_at = ?
+     WHERE id = ? AND status = 'SCHEDULED'`
+  ).bind(now, homeworkId).run();
+
+  return jsonResponse({
+    success: true,
+    homeworkId,
+    status: 'DRAFT',
+    scheduledPublishAt: null,
+    message: 'تم إلغاء الجدولة وإرجاع الواجب إلى المسودات.',
+  });
+}
+
+export async function publishDueScheduledHomeworks(
+  env: Env,
+  limit = 25
+): Promise<{ processed: number; publishedCount: number; skippedCount: number }> {
+  const now = Date.now();
+  let dueRows: any[] = [];
+  try {
+    const res = await env.DB.prepare(
+      `SELECT *
+       FROM homeworks
+       WHERE status = 'SCHEDULED'
+         AND scheduled_publish_at IS NOT NULL
+         AND scheduled_publish_at <= ?
+       ORDER BY scheduled_publish_at ASC
+       LIMIT ?`
+    ).bind(now, limit).all<any>();
+    dueRows = res.results || [];
+  } catch {
+    return { processed: 0, publishedCount: 0, skippedCount: 0 };
+  }
+
+  let publishedCount = 0;
+  let skippedCount = 0;
+  for (const hw of dueRows) {
+    try {
+      const qRows = (await env.DB.prepare(
+        `SELECT * FROM homework_questions WHERE homework_id = ? ORDER BY sort_order ASC`
+      ).bind(hw.id).all<any>()).results || [];
+      const kind = String(hw.kind || 'NOTEBOOK').toUpperCase();
+      const mediaUrls = parseJsonSafe<string[]>(hw.media_urls, []);
+      if (((kind === 'INTERACTIVE' || kind === 'HYBRID') && qRows.length === 0) || (kind === 'IMAGE' && mediaUrls.length === 0)) {
+        skippedCount++;
+        continue;
+      }
+
+      const verRow = await env.DB.prepare(
+        `SELECT COALESCE(MAX(version_number), 0) AS max_ver FROM homework_versions WHERE homework_id = ?`
+      ).bind(hw.id).first<{ max_ver: number }>();
+      const versionNumber = Number(verRow?.max_ver || 0) + 1;
+      const versionId = generateId('hwv');
+      const totalPoints = qRows.reduce((s, q) => s + Number(q.points || 0), 0);
+
+      if (qRows.length > 0) {
+        await env.DB.prepare(`UPDATE homework_questions SET version_id = ? WHERE homework_id = ?`)
+          .bind(versionId, hw.id).run();
+      }
+      const snapshotQuestions = await loadVersionQuestionsForSnapshot(env.DB, hw.id, versionId);
+
+      const pubRes = await publishHomeworkInternal(env, {
+        homeworkId: hw.id,
+        versionId,
+        versionNumber,
+        title: hw.title,
+        details: hw.details ?? null,
+        kind,
+        dueDate: hw.due_date,
+        dueAt: hw.due_at ?? null,
+        availableFrom: hw.available_from ?? null,
+        durationMinutes: hw.duration_minutes ?? null,
+        maxAttempts: Number(hw.max_attempts ?? 1),
+        allowRetry: hw.allow_retry === 1 ? 1 : 0,
+        allowLateSubmission: hw.allow_late_submission !== 0 ? 1 : 0,
+        shuffleQuestions: hw.shuffle_questions !== 0 ? 1 : 0,
+        shuffleOptions: hw.shuffle_options !== 0 ? 1 : 0,
+        resultVisibility: hw.result_visibility || 'AFTER_REVIEW',
+        showCorrectAnswersAfterClose: hw.show_correct_answers_after_close === 1 ? 1 : 0,
+        allowResubmission: hw.allow_resubmission !== 0 ? 1 : 0,
+        allowMultipleFiles: hw.allow_multiple_files !== 0 ? 1 : 0,
+        totalPoints,
+        mediaUrls,
+        snapshotQuestions,
+        groupId: hw.group_id,
+        subjectId: hw.subject_id,
+        actorId: hw.scheduled_by || hw.created_by,
+        now,
+        publishReason: 'نشر مجدول تلقائي في الموعد المحدد',
+        notificationType: 'HOMEWORK_PUBLISHED',
+        expectedCurrentStatus: 'SCHEDULED',
+      });
+      if (pubRes.statusConflict) {
+        skippedCount++;
+      } else {
+        publishedCount++;
+      }
+    } catch (err) {
+      console.error('Failed to auto-publish scheduled homework:', hw.id, err);
+      skippedCount++;
+    }
+  }
+
+  return {
+    processed: dueRows.length,
+    publishedCount,
+    skippedCount,
+  };
 }
 
 export async function handleTransitionHomeworkStatusV2(
@@ -2062,8 +2990,14 @@ export async function handleTransitionHomeworkStatusV2(
   if (!auth.authorized) return auth.response!;
 
   const now = Date.now();
-  await env.DB.prepare(`UPDATE homeworks SET status = ?, updated_at = ? WHERE id = ?`)
-    .bind(targetStatus, now, homeworkId).run();
+  await env.DB.prepare(
+    `UPDATE homeworks
+     SET status = ?,
+         scheduled_publish_at = CASE WHEN ? IN ('CLOSED', 'ARCHIVED') THEN NULL ELSE scheduled_publish_at END,
+         scheduled_by = CASE WHEN ? IN ('CLOSED', 'ARCHIVED') THEN NULL ELSE scheduled_by END,
+         updated_at = ?
+     WHERE id = ?`
+  ).bind(targetStatus, targetStatus, targetStatus, now, homeworkId).run();
 
   if (targetStatus === 'CLOSED' && hw.status !== 'CLOSED') {
     const classStudents = (await env.DB.prepare(
@@ -2081,6 +3015,8 @@ export async function handleTransitionHomeworkStatusV2(
         type: 'HOMEWORK_CLOSED',
         title: `إغلاق واجب: ${hw.title}`,
         body: 'تم إغلاق استقبال تسليمات هذا الواجب ويمكنك متابعة حالته والنتائج المعتمدة.',
+        titleEn: `Homework Closed: ${hw.title}`,
+        bodyEn: 'Submissions for this homework are now closed. You can review its status and approved results.',
         homeworkId,
         groupId: hw.group_id,
         dedupeKey: `closed_${homeworkId}_${now}`,
@@ -2143,6 +3079,8 @@ export async function handleSendHomeworkReminderV2(
     type: 'HOMEWORK_REMINDER',
     title: `تذكير بموعد تسليم: ${hw.title}`,
     body: `يرجى إكمال وتسليم الواجب قبل الموعد المحدد (${hw.due_date}).`,
+    titleEn: `Homework Reminder: ${hw.title}`,
+    bodyEn: `Please complete and submit your homework before the due date (${hw.due_date}).`,
     homeworkId,
     groupId: hw.group_id,
     dedupeKey: `rem_${dayKey}`,
@@ -2522,12 +3460,8 @@ export async function handleReviewStudentSubmission(
   ).bind(homeworkId, studentId).first<{ approved_score: number | null; max_score: number | null }>();
 
   let finalScore: number | null = existingProgress?.approved_score ?? null;
-  let maxScore: number = Number(body.maxScore ?? existingProgress?.max_score ?? hw.total_points ?? 100);
-  if (!Number.isFinite(maxScore) || maxScore <= 0) maxScore = 100;
-
-  if (typeof body.awardedScore === 'number' && body.awardedScore > maxScore) {
-    return errorResponse('INVALID_SCORE', `الدرجة (${body.awardedScore}) تتجاوز الدرجة القصوى (${maxScore}).`, 422);
-  }
+  let maxScore: number = Number(existingProgress?.max_score ?? (Number(hw.total_points) > 0 ? hw.total_points : 10));
+  if (!Number.isFinite(maxScore) || maxScore <= 0) maxScore = 10;
 
   if (body.attemptId) {
     const attempt = await env.DB.prepare(
@@ -2536,6 +3470,10 @@ export async function handleReviewStudentSubmission(
     if (!attempt) return errorResponse('ATTEMPT_NOT_FOUND', 'المحاولة المحددة غير موجودة', 404);
 
     maxScore = Number(attempt.max_score || hw.total_points || maxScore);
+    if (!Number.isFinite(maxScore) || maxScore <= 0) maxScore = 10;
+    if (typeof body.awardedScore === 'number' && body.awardedScore > maxScore) {
+      return errorResponse('INVALID_SCORE', `الدرجة (${body.awardedScore}) تتجاوز الدرجة القصوى (${maxScore}).`, 422);
+    }
 
     if (Array.isArray(body.answerOverrides)) {
       for (const ov of body.answerOverrides) {
@@ -2629,6 +3567,10 @@ export async function handleReviewStudentSubmission(
     ).bind(body.submissionId, homeworkId, studentId).first<any>();
     if (!sub) return errorResponse('SUBMISSION_NOT_FOUND', 'تسليم الدفتر المحدد غير موجود', 404);
 
+    // Strictly bind to persisted submission max_score or homework total_points (ignore arbitrary client body.maxScore)
+    const boundSubMax = Number(sub.max_score ?? (Number(hw.total_points) > 0 ? hw.total_points : 10));
+    maxScore = Number.isFinite(boundSubMax) && boundSubMax > 0 ? boundSubMax : 10;
+
     if (action === 'RETURN_FOR_REVISION') {
       const reason = body.reason?.trim() || body.feedback?.trim() || 'يرجى إعادة تصوير الصفحات وتصحيح الحل.';
       const cleanPagesToRetake = Array.isArray(body.pagesToRetake)
@@ -2674,6 +3616,7 @@ export async function handleReviewStudentSubmission(
          status = 'RETURNED',
          review_status = 'RETURNED',
          approved_score = NULL,
+         max_score = excluded.max_score,
          approved_percentage = NULL,
          updated_at = excluded.updated_at`
     ).bind(homeworkId, studentId, hw.group_id, maxScore, now).run();
@@ -2730,12 +3673,24 @@ export async function handleReviewStudentSubmission(
     : action === 'ADD_NOTE'
       ? (body.feedback?.trim() || 'أضاف المعلم ملاحظة جديدة.')
       : `حصلت على ${finalScore} / ${maxScore} (${nextPct}%).`;
+  const notifTitleEn = action === 'RETURN_FOR_REVISION'
+    ? `Homework Returned: ${hw.title}`
+    : action === 'ADD_NOTE'
+      ? `Teacher Note: ${hw.title}`
+      : `Grade Approved: ${hw.title}`;
+  const notifBodyEn = action === 'RETURN_FOR_REVISION'
+    ? (body.reason?.trim() || body.feedback?.trim() || 'Your teacher requested revisions and resubmission.')
+    : action === 'ADD_NOTE'
+      ? (body.feedback?.trim() || 'Your teacher added a new note.')
+      : `You scored ${finalScore} / ${maxScore} (${nextPct}%).`;
 
   await dispatchHomeworkNotifications(env, {
     userIds: [studentId],
     type: notifType,
     title: notifTitle,
     body: notifBody,
+    titleEn: notifTitleEn,
+    bodyEn: notifBodyEn,
     homeworkId,
     groupId: hw.group_id,
     dedupeKey: `rev_${action}_${now}`,

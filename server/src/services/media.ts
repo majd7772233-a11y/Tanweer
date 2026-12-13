@@ -4,6 +4,7 @@ import { errorResponse, jsonResponse } from '../lib/response';
 import { getUserFromToken } from '../middleware/auth';
 import { normalizeRole, Role } from '../lib/roles';
 import { authorizeTeacherForSubject, isLiveActiveUser } from './homeworkAuth';
+import { issueLessonPageViewReceipt } from './lessonProgress';
 
 function detectImageMimeType(buffer: ArrayBuffer): string | null {
   if (buffer.byteLength < 12) return null;

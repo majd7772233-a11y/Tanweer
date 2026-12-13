@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -634,6 +635,80 @@ object TanweerNotificationManager {
     }
 
     const val EXTRA_NAVIGATE_TO = "extra_navigate_to"
+    const val EXTRA_HOMEWORK_ID = "extra_homework_id"
+    const val EXTRA_GROUP_ID = "extra_group_id"
+
+    fun showRemotePushNotification(
+        context: Context,
+        title: String,
+        body: String,
+        type: String? = null,
+        homeworkId: String? = null,
+        groupId: String? = null,
+        deepLink: String? = null,
+        notificationId: String? = null
+    ) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return
+        val prefs = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(PREF_NOTIFY_HOMEWORK, true)) return
+
+        initChannel(context)
+        val normalizedType = type?.trim()?.uppercase(Locale.ROOT).orEmpty()
+        val channelId = when {
+            normalizedType == "HOMEWORK_REMINDER" || normalizedType.contains("REMINDER") -> CHANNEL_HOMEWORK_REMINDERS
+            normalizedType == "HOMEWORK_RETURNED" ||
+                normalizedType.contains("GRADED") ||
+                normalizedType.contains("TEACHER_NOTE") ||
+                normalizedType.contains("REVIEW") -> CHANNEL_HOMEWORK_REVIEWS
+            else -> CHANNEL_HOMEWORK_UPDATES
+        }
+
+        val cleanHwId = homeworkId?.trim()?.takeIf { NotificationNavigationPolicy.isSafeEntityId(it) }
+        val cleanGroupId = groupId?.trim()?.takeIf { NotificationNavigationPolicy.isSafeEntityId(it) }
+        val parsedUri = deepLink?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            runCatching { Uri.parse(raw) }.getOrNull()?.takeIf { it.scheme.equals("tanweer", ignoreCase = true) }
+        } ?: cleanHwId?.let { Uri.parse("tanweer://homework/$it") }
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = NotificationNavigationPolicy.activityLaunchFlags()
+            data = parsedUri
+            putExtra(EXTRA_NAVIGATE_TO, NotificationDestination.HOMEWORK.extraValue)
+            if (cleanHwId != null) putExtra(EXTRA_HOMEWORK_ID, cleanHwId)
+            if (cleanGroupId != null) putExtra(EXTRA_GROUP_ID, cleanGroupId)
+            if (normalizedType.isNotEmpty()) putExtra("type", normalizedType)
+        }
+        val stableKey = notificationId?.takeIf { it.isNotBlank() }
+            ?: cleanHwId
+            ?: "${normalizedType}_${cleanTitle}"
+        val requestCode = (stableKey.hashCode() and 0x7FFFFFFF).let { if (it == 0) 3001 else it }
+
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            requestCode,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(cleanTitle)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+
+        val cleanBody = body.trim()
+        if (cleanBody.isNotEmpty()) {
+            builder.setContentText(cleanBody)
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(cleanBody))
+        }
+
+        try {
+            NotificationManagerCompat.from(context).notify(requestCode, builder.build())
+        } catch (_: SecurityException) {
+            Log.w("TanweerNotifications", "Skipped remote push notification without POST_NOTIFICATIONS permission")
+        }
+    }
 
     private fun createNavigationPendingIntent(
         context: Context,

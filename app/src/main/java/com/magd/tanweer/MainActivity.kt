@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.magd.tanweer.data.notifications.NotificationLaunchStore
+import com.magd.tanweer.data.notifications.NotificationNavigationPolicy
 import com.magd.tanweer.data.notifications.TanweerNotificationManager
 import com.magd.tanweer.data.network.NetworkHealthMonitor
 import com.magd.tanweer.data.remote.NetworkModule
@@ -65,7 +66,7 @@ class MainActivity : ComponentActivity() {
         TanweerNotificationManager.initChannel(this)
         TanweerNotificationManager.scheduleDailyReminder(this)
         // Keep periodic version/catalog requests off the critical path of a notification launch.
-        if (intent?.hasExtra(TanweerNotificationManager.EXTRA_NAVIGATE_TO) != true) {
+        if (NotificationNavigationPolicy.parseTargetFromIntent(intent) == null) {
             TanweerNotificationManager.performBackgroundMaintenance(this)
         }
         checkAndRequestNotificationPermission()
@@ -163,15 +164,30 @@ class MainActivity : ComponentActivity() {
 
     /** Stage cold-start routes before the lazy ViewModel can begin startup synchronization. */
     private fun stageNotificationIntent(intent: android.content.Intent?) {
-        val destination = intent?.getStringExtra(TanweerNotificationManager.EXTRA_NAVIGATE_TO) ?: return
-        intent.removeExtra(TanweerNotificationManager.EXTRA_NAVIGATE_TO)
-        NotificationLaunchStore.stage(destination)
+        val target = NotificationNavigationPolicy.parseTargetFromIntent(intent) ?: return
+        clearHandledNotificationExtras(intent)
+        NotificationLaunchStore.stageTarget(target)
     }
 
     /** Existing singleTop activities receive notification taps here without a task restart. */
     private fun handleNotificationIntent(intent: android.content.Intent?) {
-        val destination = intent?.getStringExtra(TanweerNotificationManager.EXTRA_NAVIGATE_TO) ?: return
+        val target = NotificationNavigationPolicy.parseTargetFromIntent(intent) ?: return
+        clearHandledNotificationExtras(intent)
+        viewModel.requestNotificationTarget(target)
+    }
+
+    private fun clearHandledNotificationExtras(intent: android.content.Intent?) {
+        intent ?: return
         intent.removeExtra(TanweerNotificationManager.EXTRA_NAVIGATE_TO)
-        viewModel.requestNotificationNavigation(destination)
+        intent.removeExtra(TanweerNotificationManager.EXTRA_HOMEWORK_ID)
+        intent.removeExtra(TanweerNotificationManager.EXTRA_GROUP_ID)
+        intent.removeExtra("navigateTo")
+        intent.removeExtra("homeworkId")
+        intent.removeExtra("groupId")
+        intent.removeExtra("deepLink")
+        intent.removeExtra("type")
+        if (intent.data?.scheme.equals("tanweer", ignoreCase = true)) {
+            intent.data = null
+        }
     }
 }

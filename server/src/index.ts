@@ -6,6 +6,8 @@ import { getUserFromToken } from './middleware/auth';
 import { requireGroupMember } from './middleware/permissions';
 import { getGroupChatSendPermission } from './services/chat';
 import { handleGetOwnerBugReports, handleUpdateOwnerBugReport } from './services/bugReports';
+import { publishDueScheduledHomeworks } from './services/homeworkV2Teacher';
+import { retryPendingPushDeliveries } from './services/push';
 import {
   renderLoginHtml,
   renderDashboardHtml,
@@ -327,5 +329,14 @@ export default {
       console.error('Server error:', err);
       return errorResponse('INTERNAL_SERVER_ERROR', err?.message || 'حدث خطأ في الخادم', 500);
     }
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      Promise.allSettled([
+        publishDueScheduledHomeworks(env),
+        retryPendingPushDeliveries(env),
+      ])
+    );
   },
 };

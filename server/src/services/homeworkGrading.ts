@@ -118,6 +118,11 @@ function softMissingHamzaVariant(normalized: string): string {
     .replace(/ء/g, '');
 }
 
+// Secondary hamza carrier equivalence (مسؤول <-> مسئول, شؤون <-> شئون)
+function softHamzaCarrierVariant(normalized: string): string {
+  return softTaaMarbutaVariant(normalized).replace(/[ؤئ]/g, 'ء');
+}
+
 const ARABIC_NEGATION_TOKENS = new Set([
   'لا', 'لم', 'لن', 'ليس', 'ليست', 'ليسوا', 'ما', 'غير', 'دون', 'بدون', 'بلا', 'عدم', 'كلا',
 ]);
@@ -369,6 +374,7 @@ function compareTextCandidate(
   const studentNoAl = stripArabicDefiniteArticle(studentNorm);
   const studentSoft = softTaaMarbutaVariant(studentNoAl);
   const studentHamzaSoft = softMissingHamzaVariant(studentNoAl);
+  const studentHamzaCarrier = softHamzaCarrierVariant(studentNoAl);
 
   let bestSimilarity = 0;
   let bestTargetLen = studentNoAl.length;
@@ -378,7 +384,23 @@ function compareTextCandidate(
   let hasHamzaSeatMatch = false;
   let hasTransposedWordMatch = false;
   let hasExpandedConceptMatch = false;
+  let bestHasReplacedOrMissingConcept = false;
   let semanticConflict = false;
+
+  const hasConceptSubstitution = (sNoAl: string, tNoAl: string): boolean => {
+    const lang = detectLanguage(`${sNoAl} ${tNoAl}`);
+    const stop = lang === 'EN' ? ENGLISH_STOPWORDS : ARABIC_STOPWORDS;
+    const sToks = extractTokens(sNoAl).filter(t => !stop.has(t)).map(softMissingHamzaVariant);
+    const tToks = extractTokens(tNoAl).filter(t => !stop.has(t)).map(softMissingHamzaVariant);
+    if (tToks.length < 2) return false;
+    return !tToks.every(tt =>
+      sToks.some(st => {
+        if (softTaaMarbutaVariant(st) === softTaaMarbutaVariant(tt)) return true;
+        if (Math.max(st.length, tt.length) <= 5) return false;
+        return computeStringSimilarity(st, tt) >= 0.86;
+      })
+    );
+  };
 
   for (const rawCandidate of expectedCandidates) {
     const targetNorm = normalizeTextForGrading(rawCandidate);
@@ -392,6 +414,7 @@ function compareTextCandidate(
     const targetNoAl = stripArabicDefiniteArticle(targetNorm);
     const targetSoft = softTaaMarbutaVariant(targetNoAl);
     const targetHamzaSoft = softMissingHamzaVariant(targetNoAl);
+    const targetHamzaCarrier = softHamzaCarrierVariant(targetNoAl);
 
     if (studentNorm === targetNorm || studentNoAl === targetNoAl) {
       hasDirectOrNormalizedMatch = true;
@@ -409,7 +432,7 @@ function compareTextCandidate(
       continue;
     }
 
-    if (studentHamzaSoft === targetHamzaSoft) {
+    if (studentHamzaSoft === targetHamzaSoft || studentHamzaCarrier === targetHamzaCarrier) {
       hasHamzaSeatMatch = true;
       bestSimilarity = Math.max(bestSimilarity, 0.96);
       bestCandidateRaw = rawCandidate;
@@ -435,11 +458,14 @@ function compareTextCandidate(
 
     const charSim = computeStringSimilarity(studentNoAl, targetNoAl);
     const tokenSim = tokenJaccardSimilarity(studentNoAl, targetNoAl);
-    const combined = options.isMeaningMode ? Math.max(charSim, tokenSim) : charSim;
+    const replacedConcept = hasConceptSubstitution(studentNoAl, targetNoAl);
+    // High tokenJaccardSimilarity alone must never auto-approve when an essential concept is replaced or missing.
+    const combined = options.isMeaningMode && !replacedConcept ? Math.max(charSim, tokenSim) : charSim;
     if (combined > bestSimilarity) {
       bestSimilarity = combined;
       bestCandidateRaw = rawCandidate;
       bestTargetLen = Math.max(studentNoAl.length, targetNoAl.length);
+      bestHasReplacedOrMissingConcept = replacedConcept;
     }
   }
 
@@ -509,7 +535,7 @@ function compareTextCandidate(
         : (effectiveLen <= 10 ? 0.84 : 0.82);
   const reviewThreshold = effectiveLen <= 5 ? 0.72 : 0.62;
 
-  if (bestSimilarity >= highThreshold) {
+  if (bestSimilarity >= highThreshold && !bestHasReplacedOrMissingConcept) {
     return {
       similarity: Number(bestSimilarity.toFixed(3)),
       decision: 'SPELL_TOLERANT',
@@ -525,7 +551,9 @@ function compareTextCandidate(
     return {
       similarity: Number(bestSimilarity.toFixed(3)),
       decision: 'NEEDS_TEACHER_REVIEW',
-      reason: `تشابه قريب (${(bestSimilarity * 100).toFixed(0)}%) يحتاج مراجعة المعلم`,
+      reason: bestHasReplacedOrMissingConcept
+        ? 'يوجد اختلاف أو استبدال في كلمة أساسية من الإجابة — يتطلب مراجعة المعلم'
+        : `تشابه قريب (${(bestSimilarity * 100).toFixed(0)}%) يحتاج مراجعة المعلم`,
       awardedScore: 0,
       needsReview: true,
       matchedAlternateText: null,
@@ -631,7 +659,13 @@ function gradeMeaningWithRubric(
         const vWords = extractTokens(vNoAl);
         if (vWords.length > 0) {
           const hitWords = vWords.filter(vw =>
-            studentWords.some(sw => computeStringSimilarity(softMissingHamzaVariant(sw), vw) >= 0.85)
+            studentWords.some(sw => {
+              const sHamza = softMissingHamzaVariant(sw);
+              const vHamza = softMissingHamzaVariant(vw);
+              if (softTaaMarbutaVariant(sHamza) === softTaaMarbutaVariant(vHamza)) return true;
+              if (Math.max(sHamza.length, vHamza.length) <= 5) return false;
+              return computeStringSimilarity(sHamza, vHamza) >= 0.86;
+            })
           );
           if (hitWords.length / vWords.length >= 0.75) {
             matchedVariant = variant;

@@ -20,7 +20,9 @@ import com.magd.tanweer.data.repository.GroupChatPinActionResult
 import com.magd.tanweer.data.repository.GroupChatSearchPage
 import com.magd.tanweer.data.notifications.NotificationDestination
 import com.magd.tanweer.data.notifications.NotificationLaunchStore
+import com.magd.tanweer.data.notifications.NotificationLaunchTarget
 import com.magd.tanweer.data.notifications.NotificationNavigationPolicy
+import com.magd.tanweer.data.notifications.PushTokenSyncManager
 import com.magd.tanweer.ui.screens.AuthMode
 import com.magd.tanweer.util.AcademicSessionSelection
 import com.magd.tanweer.util.GroupChatTypingPolicy
@@ -208,7 +210,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     val isCheckingAuth: StateFlow<Boolean> = _isCheckingAuth.asStateFlow()
     private val localSessionReady = CompletableDeferred<Unit>()
     @Volatile private var dataGenerationVerified = false
-    @Volatile private var pendingNotificationDestination = NotificationLaunchStore.consume()
+    @Volatile private var pendingNotificationTarget = NotificationLaunchStore.consumeTarget()
     private val notificationNavigationMutex = Mutex()
 
     fun updateUserSessionState(userId: String) {
@@ -326,6 +328,17 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             languageCode
         )
         _appLanguage.value = updated
+        val activeUser = currentUser.value
+        if (activeUser != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                PushTokenSyncManager.syncLanguageAndPushToken(
+                    context = getApplication(),
+                    userId = activeUser.id,
+                    language = updated,
+                    forcePushTokenSync = true
+                )
+            }
+        }
         return updated != previous
     }
 
@@ -698,9 +711,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                                 }
                             }
 
-                            val startupNotification = pendingNotificationDestination
+                            val startupNotification = pendingNotificationTarget
                             if (startupNotification != null) {
-                                pendingNotificationDestination = null
+                                pendingNotificationTarget = null
                             }
                             val notificationOpened = startupNotification != null &&
                                 dataGenerationVerified &&
@@ -748,10 +761,10 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                             }
                             // A second notification can arrive while the cold-start route is
                             // validating. Apply that latest tap after the startup gate opens.
-                            val lateNotification = pendingNotificationDestination
+                            val lateNotification = pendingNotificationTarget
                             val activeUser = currentUser.value
                             if (lateNotification != null && activeUser != null) {
-                                pendingNotificationDestination = null
+                                pendingNotificationTarget = null
                                 launchNotificationNavigation(lateNotification, activeUser)
                             }
                         }
@@ -792,21 +805,26 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
      */
     fun requestNotificationNavigation(destinationValue: String?) {
         val destination = NotificationDestination.parse(destinationValue) ?: return
+        requestNotificationTarget(NotificationLaunchTarget(destination = destination))
+    }
+
+    internal fun requestNotificationTarget(target: NotificationLaunchTarget?) {
+        val cleanTarget = target ?: return
         if (_isCheckingAuth.value) {
-            pendingNotificationDestination = destination
+            pendingNotificationTarget = cleanTarget
             return
         }
         val activeUser = currentUser.value ?: return
-        launchNotificationNavigation(destination, activeUser)
+        launchNotificationNavigation(cleanTarget, activeUser)
     }
 
-    private fun launchNotificationNavigation(destination: NotificationDestination, expectedUser: User) {
+    private fun launchNotificationNavigation(launchTarget: NotificationLaunchTarget, expectedUser: User) {
         viewModelScope.launch {
             localSessionReady.await()
             dataGenerationReady.await()
             try {
                 if (verifyServerDataGeneration() || !dataGenerationVerified) return@launch
-                openNotificationDestination(destination, expectedUser)
+                openNotificationDestination(launchTarget, expectedUser)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -821,7 +839,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
      * Only the destination's own data is then refreshed; cross-feature startup work is deferred.
      */
     private suspend fun openNotificationDestination(
-        destination: NotificationDestination,
+        launchTarget: NotificationLaunchTarget,
         expectedUser: User
     ): Boolean = notificationNavigationMutex.withLock {
         val requestedSession = db.userDao().getUserSync() ?: return@withLock false
@@ -852,8 +870,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
 
         val refreshedUser = currentSession ?: return@withLock false
         val activeGroupIds = db.groupDao().getMyGroupsSync().map { it.id }
+        val requestedGroupId = launchTarget.groupId?.takeIf { it in activeGroupIds }
         val authorizedGroupId = AcademicSessionSelection.resolveAuthorizedGroupId(
-            savedGroupId = _selectedGroupId.value,
+            savedGroupId = requestedGroupId ?: _selectedGroupId.value,
             defaultGroupId = refreshedUser.defaultGroupId,
             availableGroupIds = activeGroupIds
         )
@@ -863,6 +882,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
 
         // Do not use setTab()/setSubScreen(): they synchronously launch the normal
         // entry-refresh set and would duplicate the targeted request below.
+        val destination = launchTarget.destination
         val target = when (destination) {
             NotificationDestination.HOMEWORK -> NavigationTab.HOMEWORK to SubScreen.NONE
             NotificationDestination.EXAMS -> NavigationTab.EXAMS to SubScreen.NONE
@@ -876,6 +896,10 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         pdfReaderReturnDestination = null
         groupsReturnDestination = null
         sectionNavigationBackStack.clear()
+        _isTeacherReportsOpen.value = false
+        if (destination == NotificationDestination.HOMEWORK && !launchTarget.homeworkId.isNullOrBlank()) {
+            _pendingHomeworkDeepLinkId.value = launchTarget.homeworkId
+        }
         _currentTab.value = target.first
         _subScreen.value = target.second
 
@@ -1097,6 +1121,14 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
 
         tasks += async(Dispatchers.IO) {
             _myRoleRequests.value = repository.getMyRoleRequests()
+        }
+
+        tasks += async(Dispatchers.IO) {
+            PushTokenSyncManager.syncLanguageAndPushToken(
+                context = getApplication(),
+                userId = user.id,
+                language = _appLanguage.value
+            )
         }
 
         // Pull recent chat history for every server-confirmed active membership.
@@ -1801,7 +1833,11 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     fun registerPushTokenWithServer(token: String?) {
         val clean = token?.trim()?.takeIf { it.isNotBlank() } ?: return
         viewModelScope.launch {
-            homeworkV2Repository.registerPushToken(clean, com.magd.tanweer.BuildConfig.VERSION_NAME)
+            homeworkV2Repository.registerPushToken(
+                pushToken = clean,
+                appVersion = com.magd.tanweer.BuildConfig.VERSION_NAME,
+                language = _appLanguage.value
+            )
         }
     }
 

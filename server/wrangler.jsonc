@@ -35,5 +35,10 @@
   },
   "vars": {
     "ENVIRONMENT": "production"
+  },
+  "triggers": {
+    "crons": [
+      "*/2 * * * *"
+    ]
   }
 }

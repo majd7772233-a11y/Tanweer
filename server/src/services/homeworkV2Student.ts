@@ -16,10 +16,243 @@ import {
   gradeQuestionAnswer,
 } from './homeworkGrading';
 
+export const ATTEMPT_EXPIRY_GRACE_PERIOD_MS = 15_000;
+
 function computeHomeworkDueTs(dueDate: string, dueAt: number | null): number | null {
   if (typeof dueAt === 'number' && Number.isFinite(dueAt)) return dueAt;
   const parsed = Date.parse(`${dueDate}T23:59:59Z`);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+async function gradeAndFinalizeAttempt(params: {
+  db: D1Database;
+  homeworkId: string;
+  attempt: any;
+  hw: any;
+  resolved: ReturnType<typeof resolveEffectiveVersionPolicy>;
+  user: UserContext;
+  incomingAnswers?: Array<{ questionId: string; payload: unknown }>;
+  idempotencyKey?: string | null;
+  finalizedAt: number;
+  expiredAutoFinalize?: boolean;
+}): Promise<
+  | { ok: true; status: string; reviewStatus: string; autoScoreSum: number; maxScoreSum: number; pct: number; awaitsTeacherApproval: boolean }
+  | { ok: false; code: string; message: string; statusCode: number }
+> {
+  const { db, homeworkId, attempt, hw, resolved, user, incomingAnswers, idempotencyKey, finalizedAt, expiredAutoFinalize } = params;
+  const dueTs = computeHomeworkDueTs(resolved.dueDate, resolved.dueAt ?? null);
+  const isLate = dueTs !== null && finalizedAt > dueTs;
+
+  const questions = (await db.prepare(
+    `SELECT id, question_type, points, config_json
+     FROM homework_questions
+     WHERE homework_id = ? AND (? IS NULL OR version_id = ?)
+     ORDER BY sort_order ASC`
+  ).bind(homeworkId, attempt.version_id ?? null, attempt.version_id ?? null)
+    .all<StoredQuestionRecord>()).results || [];
+
+  const draftRows = (await db.prepare(
+    `SELECT question_id, answer_payload_json FROM homework_answers WHERE attempt_id = ?`
+  ).bind(attempt.id).all<{ question_id: string; answer_payload_json: string | null }>()).results || [];
+
+  const answerPayloadByQ = new Map<string, unknown>();
+  for (const d of draftRows) {
+    if (d.answer_payload_json) {
+      try {
+        answerPayloadByQ.set(d.question_id, JSON.parse(d.answer_payload_json));
+      } catch {}
+    }
+  }
+  if (!expiredAutoFinalize && Array.isArray(incomingAnswers)) {
+    for (const incoming of incomingAnswers) {
+      if (incoming?.questionId) {
+        answerPayloadByQ.set(incoming.questionId, incoming.payload);
+      }
+    }
+  }
+
+  let autoScoreSum = 0;
+  let maxScoreSum = 0;
+  let anyNeedsReview = false;
+
+  for (const q of questions) {
+    maxScoreSum += Number(q.points || 0);
+    const opts = (await db.prepare(
+      `SELECT id, question_id, option_key, option_text, right_id, right_text, sort_order
+       FROM homework_question_options WHERE question_id = ? ORDER BY sort_order ASC`
+    ).bind(q.id).all<StoredOptionRecord>()).results || [];
+
+    const keyRow = await db.prepare(
+      `SELECT answer_mode, key_json, rubric_points_json, accepted_alternates_json
+       FROM homework_question_keys WHERE question_id = ? LIMIT 1`
+    ).bind(q.id).first<{
+      answer_mode: string;
+      key_json: string;
+      rubric_points_json: string | null;
+      accepted_alternates_json: string | null;
+    }>();
+
+    const storedKey: StoredQuestionKey | null = keyRow
+      ? {
+          answerMode: keyRow.answer_mode,
+          keyJson: keyRow.key_json,
+          rubricPointsJson: keyRow.rubric_points_json,
+          acceptedAlternatesJson: keyRow.accepted_alternates_json,
+        }
+      : null;
+
+    const graded = gradeQuestionAnswer(q, opts, storedKey, answerPayloadByQ.get(q.id) ?? null);
+    autoScoreSum += graded.awardedScore;
+    if (graded.needsReview) anyNeedsReview = true;
+
+    await db.prepare(
+      `INSERT INTO homework_answers (
+         id, attempt_id, question_id, question_type, original_answer_text,
+         normalized_answer_text, selected_ids_json, answer_payload_json,
+         similarity_score, auto_decision, decision_reason, auto_score,
+         awarded_score, max_score, needs_review,
+         matched_alternate_text, matched_keywords_json, achieved_points_json,
+         missing_points_json, has_semantic_conflict, is_teacher_locked, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+       ON CONFLICT(attempt_id, question_id) DO UPDATE SET
+         original_answer_text = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.original_answer_text ELSE excluded.original_answer_text END,
+         normalized_answer_text = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.normalized_answer_text ELSE excluded.normalized_answer_text END,
+         selected_ids_json = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.selected_ids_json ELSE excluded.selected_ids_json END,
+         answer_payload_json = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.answer_payload_json ELSE excluded.answer_payload_json END,
+         similarity_score = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.similarity_score ELSE excluded.similarity_score END,
+         auto_decision = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.auto_decision ELSE excluded.auto_decision END,
+         decision_reason = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.decision_reason ELSE excluded.decision_reason END,
+         auto_score = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.auto_score ELSE excluded.auto_score END,
+         awarded_score = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.awarded_score ELSE excluded.awarded_score END,
+         max_score = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.max_score ELSE excluded.max_score END,
+         needs_review = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.needs_review ELSE excluded.needs_review END,
+         matched_alternate_text = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.matched_alternate_text ELSE excluded.matched_alternate_text END,
+         matched_keywords_json = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.matched_keywords_json ELSE excluded.matched_keywords_json END,
+         achieved_points_json = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.achieved_points_json ELSE excluded.achieved_points_json END,
+         missing_points_json = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.missing_points_json ELSE excluded.missing_points_json END,
+         has_semantic_conflict = CASE WHEN homework_answers.is_teacher_locked = 1 THEN homework_answers.has_semantic_conflict ELSE excluded.has_semantic_conflict END,
+         updated_at = excluded.updated_at`
+    ).bind(
+      generateId('hwa'),
+      attempt.id,
+      q.id,
+      q.question_type,
+      graded.originalAnswerText,
+      graded.normalizedAnswerText,
+      graded.selectedIds ? JSON.stringify(graded.selectedIds) : null,
+      JSON.stringify(graded.answerPayload),
+      graded.similarityScore,
+      graded.decision,
+      graded.decisionReason,
+      graded.autoScore,
+      graded.awardedScore,
+      graded.maxScore,
+      graded.needsReview ? 1 : 0,
+      graded.matchedAlternateText ?? null,
+      JSON.stringify(graded.matchedKeywords || []),
+      JSON.stringify(graded.achievedPoints || []),
+      JSON.stringify(graded.missingPoints || []),
+      graded.hasSemanticConflict ? 1 : 0,
+      finalizedAt
+    ).run();
+  }
+
+  autoScoreSum = Number(autoScoreSum.toFixed(2));
+  maxScoreSum = Number(maxScoreSum.toFixed(2));
+  const pct = maxScoreSum > 0 ? Number(((autoScoreSum / maxScoreSum) * 100).toFixed(1)) : 0;
+
+  const isHybridNeedingNotebook = String(resolved.kind).toUpperCase() === 'HYBRID';
+  const resultVisibility = String(resolved.resultVisibility || 'AFTER_REVIEW').toUpperCase();
+  const awaitsTeacherApproval = anyNeedsReview || isHybridNeedingNotebook || resultVisibility === 'AFTER_REVIEW';
+
+  const attemptStatus = awaitsTeacherApproval ? 'NEEDS_REVIEW' : 'GRADED';
+  const reviewStatus = awaitsTeacherApproval ? 'PENDING_REVIEW' : 'APPROVED';
+  const gradingStatus = anyNeedsReview ? 'NEEDS_REVIEW' : 'AUTO_GRADED';
+
+  const updateRes = await db.prepare(
+    `UPDATE homework_attempts
+     SET status = ?, submitted_at = ?, is_late = ?, auto_score = ?,
+         final_score = ?, max_score = ?, percentage = ?,
+         review_status = ?, grading_status = ?,
+         idempotency_key = COALESCE(?, idempotency_key), updated_at = ?
+     WHERE id = ? AND status = 'IN_PROGRESS'`
+  ).bind(
+    attemptStatus,
+    finalizedAt,
+    isLate ? 1 : 0,
+    autoScoreSum,
+    awaitsTeacherApproval ? null : autoScoreSum,
+    maxScoreSum,
+    awaitsTeacherApproval ? null : pct,
+    reviewStatus,
+    gradingStatus,
+    idempotencyKey ?? null,
+    finalizedAt,
+    attempt.id
+  ).run();
+
+  if ((updateRes.meta?.changes ?? 0) !== 1) {
+    return {
+      ok: false,
+      code: 'ATTEMPT_ALREADY_FINALIZED',
+      message: 'تم إغلاق أو تسليم هذه المحاولة بالفعل.',
+      statusCode: 409,
+    };
+  }
+
+  const progressStatus = awaitsTeacherApproval ? 'NEEDS_REVIEW' : 'GRADED';
+  const approvedScoreForProgress = awaitsTeacherApproval ? null : autoScoreSum;
+  const approvedPctForProgress = awaitsTeacherApproval ? null : pct;
+  const approvedAtForProgress = awaitsTeacherApproval ? null : finalizedAt;
+
+  await db.prepare(
+    `INSERT INTO homework_student_progress (
+       homework_id, student_id, group_id, status, opened_at, first_started_at,
+       last_activity_at, submitted_at, approved_at, approved_score, max_score,
+       approved_percentage, is_late, attempts_used, review_status, current_attempt_id, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(homework_id, student_id) DO UPDATE SET
+       last_activity_at = excluded.last_activity_at,
+       submitted_at = excluded.submitted_at,
+       status = excluded.status,
+       approved_at = excluded.approved_at,
+       approved_score = excluded.approved_score,
+       max_score = excluded.max_score,
+       approved_percentage = excluded.approved_percentage,
+       is_late = excluded.is_late,
+       attempts_used = excluded.attempts_used,
+       review_status = excluded.review_status,
+       current_attempt_id = excluded.current_attempt_id,
+       updated_at = excluded.updated_at`
+  ).bind(
+    homeworkId,
+    user.userId,
+    hw.group_id,
+    progressStatus,
+    finalizedAt,
+    attempt.started_at,
+    finalizedAt,
+    finalizedAt,
+    approvedAtForProgress,
+    approvedScoreForProgress,
+    maxScoreSum,
+    approvedPctForProgress,
+    isLate ? 1 : 0,
+    Number(attempt.attempt_number || 1),
+    reviewStatus,
+    attempt.id,
+    finalizedAt
+  ).run();
+
+  return {
+    ok: true,
+    status: attemptStatus,
+    reviewStatus,
+    autoScoreSum,
+    maxScoreSum,
+    pct,
+    awaitsTeacherApproval,
+  };
 }
 
 export function isResultVisibleToStudent(params: {
@@ -421,7 +654,8 @@ export async function handleGetStudentHomeworkDetailV2(
   if (memberCheck) return memberCheck;
 
   const now = Date.now();
-  if (hw.status === 'DRAFT' || hw.status === 'ARCHIVED') {
+  const hwStatusUpper = String(hw.status || '').toUpperCase();
+  if (hwStatusUpper !== 'PUBLISHED' && hwStatusUpper !== 'CLOSED') {
     return errorResponse('HOMEWORK_NOT_PUBLISHED', 'هذا الواجب غير متاح للطلبة حالياً.', 403);
   }
   const attempts = (await env.DB.prepare(
@@ -550,8 +784,10 @@ export async function handleGetStudentHomeworkDetailV2(
   const isClosed = hw.status === 'CLOSED';
   const canSubmitWindow = !isClosed && (!isPastDue || resolved.allowLateSubmission);
 
-  const submittedAttemptsCount = attempts.filter(a => a.status !== 'IN_PROGRESS').length;
-  const hasReturnedAttempt = attempts.some(a => a.status === 'RETURNED');
+  const submittedAttempts = attempts.filter(a => a.status !== 'IN_PROGRESS');
+  const submittedAttemptsCount = submittedAttempts.length;
+  const latestFinishedAttempt = submittedAttempts[0] || attempts[0] || null;
+  const canUseReturnRetry = Boolean(resolved.allowRetry && latestFinishedAttempt?.status === 'RETURNED');
   const resolvedQuestionCount = Number(
     questionCountRow?.cnt || (resolved.snapshotQuestions ? resolved.snapshotQuestions.length : 0)
   );
@@ -560,7 +796,7 @@ export async function handleGetStudentHomeworkDetailV2(
     canSubmitWindow &&
     (Boolean(inProgressAttempt) ||
       submittedAttemptsCount < Math.max(1, resolved.maxAttempts) ||
-      (resolved.allowRetry && hasReturnedAttempt));
+      canUseReturnRetry);
 
   const kind = String(resolved.kind || 'NOTEBOOK').toUpperCase();
   const hasReturnedNotebook = handwrittenSubmissions.some(s => s.status === 'RETURNED');
@@ -848,6 +1084,36 @@ export async function handleStartOrResumeAttemptV2(
   if (existingInProgress) {
     const attVer = await loadHomeworkVersionRow(env.DB, existingInProgress.version_id ?? null);
     const attPolicy = resolveEffectiveVersionPolicy(hw, attVer);
+    if (existingInProgress.expires_at != null && now > Number(existingInProgress.expires_at)) {
+      const expiredRes = await gradeAndFinalizeAttempt({
+        db: env.DB,
+        homeworkId,
+        attempt: existingInProgress,
+        hw,
+        resolved: attPolicy,
+        user,
+        finalizedAt: Number(existingInProgress.expires_at),
+        expiredAutoFinalize: true,
+      });
+      return jsonResponse({
+        success: false,
+        error: {
+          code: 'ATTEMPT_EXPIRED',
+          message: 'انتهى الوقت المحدد لهذه المحاولة، وتم إغلاقها وحفظ ما تم إدخاله.',
+        },
+        expired: true,
+        attemptId: existingInProgress.id,
+        finalizedAttempt: expiredRes.ok
+          ? {
+              attemptId: existingInProgress.id,
+              status: expiredRes.status,
+              reviewStatus: expiredRes.reviewStatus,
+              maxScore: expiredRes.maxScoreSum,
+            }
+          : null,
+      }, 403);
+    }
+
     const attDueTs = computeHomeworkDueTs(attPolicy.dueDate, attPolicy.dueAt ?? null);
     if (attDueTs !== null && now > attDueTs && !attPolicy.allowLateSubmission) {
       return errorResponse('HOMEWORK_DEADLINE_PASSED', 'انتهت مهلة تسليم هذا الواجب ولا يسمح بالتسليم المتأخر.', 403);
@@ -903,8 +1169,9 @@ export async function handleStartOrResumeAttemptV2(
   ).bind(homeworkId, user.userId).all<{ attempt_number: number; status: string }>()).results || [];
 
   const maxAttempts = Math.max(1, resolved.maxAttempts);
-  const hasReturnedAttempt = previousAttempts.some(a => a.status === 'RETURNED');
-  if (previousAttempts.length >= maxAttempts && !(resolved.allowRetry && hasReturnedAttempt)) {
+  const latestAttempt = previousAttempts[0];
+  const canUseReturnRetry = Boolean(resolved.allowRetry && latestAttempt?.status === 'RETURNED');
+  if (previousAttempts.length >= maxAttempts && !canUseReturnRetry) {
     return errorResponse('MAX_ATTEMPTS_REACHED', 'تم استنفاد العدد الأقصى للمحاولات المسموح بها لهذا الواجب.', 409);
   }
 
@@ -1043,6 +1310,36 @@ export async function handleSaveAttemptDraftV2(
   const attVer = await loadHomeworkVersionRow(env.DB, attempt.version_id ?? null);
   const resolved = resolveEffectiveVersionPolicy(hw, attVer);
   const nowCheck = Date.now();
+  if (attempt.expires_at != null && nowCheck > Number(attempt.expires_at)) {
+    const expiredRes = await gradeAndFinalizeAttempt({
+      db: env.DB,
+      homeworkId,
+      attempt,
+      hw,
+      resolved,
+      user,
+      finalizedAt: Number(attempt.expires_at),
+      expiredAutoFinalize: true,
+    });
+    return jsonResponse({
+      success: false,
+      error: {
+        code: 'ATTEMPT_EXPIRED',
+        message: 'انتهى الوقت المحدد للمحاولة وتم اعتماد المسودات المحفوظة وإغلاق المحاولة.',
+      },
+      expired: true,
+      attemptId,
+      finalizedAttempt: expiredRes.ok
+        ? {
+            attemptId,
+            status: expiredRes.status,
+            reviewStatus: expiredRes.reviewStatus,
+            maxScore: expiredRes.maxScoreSum,
+          }
+        : null,
+    }, 409);
+  }
+
   const dueTs = computeHomeworkDueTs(resolved.dueDate, resolved.dueAt ?? null);
   if (dueTs !== null && nowCheck > dueTs && !resolved.allowLateSubmission) {
     return errorResponse('HOMEWORK_DEADLINE_PASSED', 'انتهى موعد التسليم ولا يُسمح بالتعديل المتأخر.', 403);
@@ -1566,6 +1863,39 @@ export async function handleSubmitHandwrittenNotebookV2(
     resolvedPageMeta.push({ rawUrl, mediaId, mimeType, fileSize, checksum });
   }
 
+  let validatedAttemptId: string | null = null;
+  if (body.attemptId !== undefined && body.attemptId !== null) {
+    if (typeof body.attemptId !== 'string') {
+      return errorResponse('INVALID_ATTEMPT_ID', 'معرّف المحاولة غير صالح.', 422);
+    }
+    const candidateAttemptId = body.attemptId.trim();
+    if (candidateAttemptId) {
+      const attemptRow = await env.DB.prepare(
+        `SELECT id, homework_id, version_id, student_id, status
+         FROM homework_attempts
+         WHERE id = ? LIMIT 1`
+      ).bind(candidateAttemptId).first<{
+        id: string;
+        homework_id: string;
+        version_id: string | null;
+        student_id: string;
+        status: string;
+      }>();
+      if (!attemptRow || attemptRow.homework_id !== homeworkId || attemptRow.student_id !== user.userId) {
+        return errorResponse('ATTEMPT_NOT_FOUND', 'المحاولة المرتبطة بالتسليم غير موجودة أو لا تخص هذا الطالب والواجب.', 404);
+      }
+      if (attemptRow.version_id && resolved.versionId && attemptRow.version_id !== resolved.versionId) {
+        return errorResponse('ATTEMPT_VERSION_MISMATCH', 'المحاولة المحددة تتبع إصداراً مختلفاً من الواجب.', 422);
+      }
+      if (['DRAFT', 'ARCHIVED'].includes(String(attemptRow.status || '').toUpperCase())) {
+        return errorResponse('INVALID_ATTEMPT_STATUS', 'حالة المحاولة المحددة غير صالحة لربط تسليم الدفتر.', 422);
+      }
+      validatedAttemptId = attemptRow.id;
+    }
+  }
+
+  const effectiveMaxScore = Number(resolved.totalPoints > 0 ? resolved.totalPoints : 10);
+
   // Notebook submissions NEVER assign an automatic score! awarded_score stays NULL until teacher reviews.
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
@@ -1580,12 +1910,12 @@ export async function handleSubmitHandwrittenNotebookV2(
       resolved.versionId,
       user.userId,
       hw.group_id,
-      body.attemptId ?? null,
+      validatedAttemptId,
       nextSubNum,
       body.studentNote?.trim() || null,
       isLate ? 1 : 0,
       now,
-      Number(resolved.totalPoints || 10),
+      effectiveMaxScore,
       idempotencyKey,
       now,
       now
@@ -1630,6 +1960,7 @@ export async function handleSubmitHandwrittenNotebookV2(
          status = 'SUBMITTED',
          approved_at = NULL,
          approved_score = NULL,
+         max_score = excluded.max_score,
          approved_percentage = NULL,
          is_late = excluded.is_late,
          review_status = 'PENDING_REVIEW',
@@ -1643,7 +1974,7 @@ export async function handleSubmitHandwrittenNotebookV2(
       now,
       now,
       now,
-      Number(hw.total_points || 10),
+      effectiveMaxScore,
       isLate ? 1 : 0,
       submissionId,
       now

@@ -325,6 +325,21 @@ export async function handleDeleteAdminTeacherAssignment(
     for (const s of stmts) await s.run();
   }
 
+  let removedGroupMembership = false;
+  try {
+    const remainingRow = await env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM teacher_assignments WHERE teacher_id = ? AND group_id = ?`
+    ).bind(existing.teacher_id, existing.group_id).first<{ cnt: number }>();
+
+    if (Number(remainingRow?.cnt ?? 0) === 0) {
+      const removed = await env.DB.prepare(
+        `DELETE FROM group_members
+         WHERE group_id = ? AND user_id = ? AND UPPER(role) IN ('VERIFIED_TEACHER', 'TEACHER')`
+      ).bind(existing.group_id, existing.teacher_id).run();
+      removedGroupMembership = Number(removed.meta?.changes ?? 0) > 0;
+    }
+  } catch {}
+
   try {
     await env.DB.prepare(
       `INSERT INTO role_audit_log (id, action, actor_id, actor_role, target_user_id, details, created_at)
@@ -334,7 +349,7 @@ export async function handleDeleteAdminTeacherAssignment(
       user.userId,
       guard.actorRole,
       existing.teacher_id,
-      JSON.stringify({ assignmentId, groupId: existing.group_id, subjectId: existing.subject_id, reason }),
+      JSON.stringify({ assignmentId, groupId: existing.group_id, subjectId: existing.subject_id, removedGroupMembership, reason }),
       now
     ).run();
   } catch {}
@@ -342,6 +357,7 @@ export async function handleDeleteAdminTeacherAssignment(
   return jsonResponse({
     success: true,
     revokedAssignmentId: assignmentId,
+    removedGroupMembership,
     message: 'تم إلغاء إسناد المعلم وسحب صلاحية هذه المادة/الشعبة فوراً.',
   });
 }

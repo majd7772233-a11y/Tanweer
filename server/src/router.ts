@@ -58,14 +58,14 @@ import { handleUploadGroupChatAttachment, handleGetGroupChatAttachment } from '.
 import { handleGetGroupChatPolls, handleCreateGroupChatPoll, handleVoteGroupChatPoll, handleCloseGroupChatPoll } from './services/groupChatFeatures';
 import { handleGetGroupChatTopics, handleCreateGroupChatTopic, handleGetGroupChatTopicMessages, handleSendGroupChatTopicMessage, handleCloseGroupChatTopic } from './services/groupChatTopics';
 import { handleReportPrivateMessage, handleMarkPrivateMessageDelivered, handleListPrivateContacts, handleUploadPrivateChatAttachment, handleGetPrivateChatAttachment, handleDeletePrivateChatAttachment, handleListPrivateConversations, handleCreatePrivateConversation, handleGetPrivateMessages, handleSendPrivateMessage, handleMarkPrivateConversationRead, handleUpdatePrivateConversationSettings, handleBlockPrivateUser, handleUnblockPrivateUser, handleSearchPrivateMessages, handleMarkPrivateConversationUnread } from './services/privateChat';
-import { handleGetProfile, handleUpdateProfile, handleUpdateSchoolStudentStatus, handleRemoveSchoolStudentFromClass } from './services/users';
+import { handleGetProfile, handleUpdateProfile, handleUpdateMyLanguage, handleUpdateSchoolStudentStatus, handleRemoveSchoolStudentFromClass } from './services/users';
 import { handleGetMedia, handleUploadMedia } from './services/media';
 import { handleGetMyDevices, handleRevokeMyDevice, handleLogoutCurrentDevice, handleUpdatePushToken } from './services/devices';
 import { handleCreateRoleRequest, handleGetMyRoleRequests, handleGetRoleMetadata, handleRedeemRoleCode } from './services/roleRequests';
 import { handleCreateBugReport, handleGetMyBugReports } from './services/bugReports';
 import { handleCreateProfileChangeRequest, handleGetMyProfileChangeRequests, handleGetProfileChangeInbox, handleDecideProfileChangeRequest } from './services/profileRequests';
 import { handleGetMyAttendanceStatus, handleStudentAttendanceCheckIn, handleGetAttendanceGroups, handleUpdateAttendanceSetting, handleGetAttendanceRoster, handleCorrectAttendanceRecord } from './services/attendance';
-import { handleRecordStudentContentProgress, handleRecordLessonPageView, handleGetMyContentProgress } from './services/lessonProgress';
+import { handleRecordStudentContentProgress, handleOpenLessonPage, handleRecordLessonPageView, handleGetMyContentProgress } from './services/lessonProgress';
 import {
   handleGetTeacherReportsOverview,
   handleGetTeacherHomeworkAnalytics,
@@ -84,6 +84,8 @@ import {
   handlePublishDraftVersionV2,
   handleGetHomeworkVersionsV2,
   handlePublishHomeworkV2,
+  handleScheduleHomeworkV2,
+  handleCancelHomeworkScheduleV2,
   handleTransitionHomeworkStatusV2,
   handleSendHomeworkReminderV2,
   handleDeleteHomeworkV2,
@@ -333,7 +335,10 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
     return handleDecideProfileChangeRequest(requestId, user, request, env);
   }
 
-  // User Profile
+  // User Profile & Language Preference
+  if (path === '/api/v1/me/language' && (method === 'PATCH' || method === 'PUT' || method === 'POST')) {
+    return handleUpdateMyLanguage(user, request, env);
+  }
   if ((path === '/api/v1/me' || path === '/api/v1/profile') && method === 'GET') {
     return handleGetProfile(user, env);
   }
@@ -588,12 +593,22 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
     if (!groupId) return errorResponse('GROUP_REQUIRED', 'حدد المجموعة المدرسية المطلوبة أولاً.', 400);
     return handleGetMyContentProgress(groupId, user, env);
   }
+  const contentPageOpenMatch = path.match(/^\/api\/v1\/contents\/([^/]+)\/pages\/([^/]+)\/open$/);
+  if (contentPageOpenMatch && method === 'POST') {
+    return handleOpenLessonPage(
+      decodeURIComponent(contentPageOpenMatch[1]),
+      decodeURIComponent(contentPageOpenMatch[2]),
+      user,
+      env
+    );
+  }
   const contentPageViewMatch = path.match(/^\/api\/v1\/contents\/([^/]+)\/pages\/([^/]+)\/view$/);
   if (contentPageViewMatch && method === 'POST') {
     return handleRecordLessonPageView(
       decodeURIComponent(contentPageViewMatch[1]),
       decodeURIComponent(contentPageViewMatch[2]),
       user,
+      request,
       env
     );
   }
@@ -724,13 +739,15 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
   if (hwV2VersionsMatch && method === 'GET') {
     return handleGetHomeworkVersionsV2(decodeURIComponent(hwV2VersionsMatch[1]), user, env);
   }
-  const hwV2ActionMatch = path.match(/^\/api\/v1\/homeworks\/v2\/([^/]+)\/(teacher|student|publish|close|archive|remind)$/);
+  const hwV2ActionMatch = path.match(/^\/api\/v1\/homeworks\/v2\/([^/]+)\/(teacher|student|publish|schedule|cancel-schedule|close|archive|remind)$/);
   if (hwV2ActionMatch) {
     const hwId = decodeURIComponent(hwV2ActionMatch[1]);
     const action = hwV2ActionMatch[2];
     if (action === 'teacher' && method === 'GET') return handleGetTeacherHomeworkDetail(hwId, user, env);
     if (action === 'student' && method === 'GET') return handleGetStudentHomeworkDetailV2(hwId, user, env);
     if (action === 'publish' && method === 'POST') return handlePublishHomeworkV2(hwId, user, env, request);
+    if (action === 'schedule' && method === 'POST') return handleScheduleHomeworkV2(hwId, user, request, env);
+    if (action === 'cancel-schedule' && method === 'POST') return handleCancelHomeworkScheduleV2(hwId, user, env);
     if (action === 'close' && method === 'POST') return handleTransitionHomeworkStatusV2(hwId, 'CLOSED', user, env);
     if (action === 'archive' && method === 'POST') return handleTransitionHomeworkStatusV2(hwId, 'ARCHIVED', user, env);
     if (action === 'remind' && method === 'POST') return handleSendHomeworkReminderV2(hwId, user, env);

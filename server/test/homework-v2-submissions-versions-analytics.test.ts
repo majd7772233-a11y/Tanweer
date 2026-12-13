@@ -22,7 +22,7 @@ import {
   handleGetTeacherReportsOverview,
   handleGetTeacherStudentsTable,
 } from '../src/services/homeworkAnalytics';
-import { handleRecordLessonPageView, handleRecordStudentContentProgress } from '../src/services/lessonProgress';
+import { handleOpenLessonPage, handleRecordLessonPageView, handleRecordStudentContentProgress } from '../src/services/lessonProgress';
 import { handleUpdatePushToken } from '../src/services/devices';
 
 class FullFlowV2Db {
@@ -71,6 +71,7 @@ class FullFlowV2Db {
   studentContentPageViews: any[] = [];
   studentContentProgress: any[] = [];
   homeworkPublishIdempotency: any[] = [];
+  homeworkVersionPreviews: any[] = [];
   notifications: any[] = [];
   devices: any[] = [{ device_id: 'dev_stu1', user_id: 'stu_1', push_token: null, last_seen: 100 }];
 
@@ -207,6 +208,12 @@ class FullFlowV2Db {
         if (upper.includes('FROM HOMEWORK_PUBLISH_IDEMPOTENCY')) {
           return (this.homeworkPublishIdempotency.find(
             x => x.homework_id === String(values[0]) && x.idempotency_key === String(values[1])
+          ) || null) as T | null;
+        }
+        if (upper.includes('FROM HOMEWORK_VERSION_PREVIEWS')) {
+          const [hwId, verId, hash, minExp] = [String(values[0]), String(values[1]), String(values[2]), Number(values[3])];
+          return (this.homeworkVersionPreviews.find(
+            p => p.homework_id === hwId && p.version_id === verId && p.draft_hash === hash && Number(p.expires_at) > minExp
           ) || null) as T | null;
         }
         if (upper.includes('FROM CONTENTS C WHERE C.ID = ?') || upper.includes('FROM CONTENTS WHERE ID = ?')) {
@@ -592,7 +599,7 @@ class FullFlowV2Db {
             hw.published_version_id = values[2];
           }
         } else if (upper.startsWith('UPDATE HOMEWORKS SET STATUS = ?')) {
-          const hw = this.homeworks.find(h => h.id === String(values[2]));
+          const hw = this.homeworks.find(h => h.id === String(values[values.length - 1]));
           if (hw) hw.status = values[0];
         } else if (upper.startsWith('UPDATE HOMEWORKS SET TITLE = ?')) {
           const hw = this.homeworks.find(h => h.id === String(values[19]));
@@ -602,12 +609,45 @@ class FullFlowV2Db {
             hw.total_points = values[17];
           }
         } else if (upper.startsWith('INSERT OR IGNORE INTO HOMEWORK_PUBLISH_IDEMPOTENCY')) {
-          this.homeworkPublishIdempotency.push({
+          const existingIdx = this.homeworkPublishIdempotency.findIndex(
+            x => x.homework_id === values[0] && x.idempotency_key === values[2]
+          );
+          if (existingIdx < 0) {
+            this.homeworkPublishIdempotency.push({
+              homework_id: values[0],
+              version_id: values[1],
+              idempotency_key: values[2],
+              status: values[3],
+              response_json: values[4] ?? null,
+            });
+          }
+        } else if (upper.startsWith('UPDATE HOMEWORK_PUBLISH_IDEMPOTENCY SET STATUS')) {
+          const entry = this.homeworkPublishIdempotency.find(
+            x => x.homework_id === values[2] && x.idempotency_key === values[3]
+          );
+          if (entry) {
+            entry.status = 'COMPLETED';
+            entry.response_json = values[0];
+          }
+        } else if (upper.startsWith('DELETE FROM HOMEWORK_PUBLISH_IDEMPOTENCY')) {
+          this.homeworkPublishIdempotency = this.homeworkPublishIdempotency.filter(
+            x => !(x.homework_id === values[0] && x.idempotency_key === values[1])
+          );
+        } else if (upper.startsWith('INSERT INTO HOMEWORK_VERSION_PREVIEWS')) {
+          const row = {
             homework_id: values[0],
             version_id: values[1],
-            idempotency_key: values[2],
-            response_json: values[3],
-          });
+            draft_hash: values[2],
+            preview_token: values[3],
+            previewed_by: values[4],
+            previewed_at: values[5],
+            expires_at: values[6],
+          };
+          const idx = this.homeworkVersionPreviews.findIndex(
+            p => p.homework_id === row.homework_id && p.version_id === row.version_id && p.draft_hash === row.draft_hash
+          );
+          if (idx >= 0) this.homeworkVersionPreviews[idx] = row;
+          else this.homeworkVersionPreviews.push(row);
         } else if (upper.startsWith('INSERT OR IGNORE INTO USER_NOTIFICATIONS')) {
           const key = `${values[1]}::${values[2]}::${values[5]}::${values[8]}`;
           if (!this.notifications.some(n => `${n.user_id}::${n.type}::${n.related_id}::${n.dedupe_key}` === key)) {
@@ -1035,12 +1075,26 @@ describe('Homework v2 End-to-End Versioning, Notebook ACL, Analytics & Lesson Pr
     expect(updJson.publishedVersionId).toBe(v1Id);
     expect(db.homeworkVersions).toHaveLength(2);
 
-    // Teacher previews staged draft (keys stripped) then explicitly publishes v2
+    // Attempting to publish v2 while attempts exist WITHOUT previewing must be blocked (409 PREVIEW_REQUIRED_BEFORE_PUBLISH)
+    const unpreviewedPubRes = await handlePublishDraftVersionV2(
+      hwId,
+      teacher,
+      new Request('https://example.test/pub-v2-unpreviewed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ publishReason: 'محاولة بدون معاينة' }),
+      }),
+      env
+    );
+    expect(unpreviewedPubRes.status).toBe(409);
+
+    // Teacher previews staged draft (keys stripped) then explicitly publishes v2 with previewToken
     const previewRes = await handlePreviewDraftVersionV2(hwId, teacher, env);
     expect(previewRes.status).toBe(200);
     const previewJson = (await previewRes.json()) as any;
     expect(previewJson.draftVersion.versionNumber).toBe(2);
     expect(previewJson.studentPreviewQuestions[0].promptText).toBe('10 + 10 = ?');
+    expect(previewJson.previewToken).toBeTruthy();
 
     const pubV2Res = await handlePublishDraftVersionV2(
       hwId,
@@ -1048,7 +1102,10 @@ describe('Homework v2 End-to-End Versioning, Notebook ACL, Analytics & Lesson Pr
       new Request('https://example.test/pub-v2', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'pub_v2_idem' },
-        body: JSON.stringify({ publishReason: 'تصحيح صياغة السؤال' }),
+        body: JSON.stringify({
+          publishReason: 'تصحيح صياغة السؤال',
+          previewToken: previewJson.previewToken,
+        }),
       }),
       env
     );
@@ -1169,8 +1226,8 @@ describe('Homework v2 End-to-End Versioning, Notebook ACL, Analytics & Lesson Pr
         body: JSON.stringify({
           action: 'APPROVE',
           submissionId: resubJson.submissionId,
-          awardedScore: 18,
-          maxScore: 20,
+          awardedScore: 9,
+          maxScore: 99, // Server ignores arbitrary client maxScore and enforces stored submission max_score = 10
           feedback: 'أحسنت',
         }),
       }),
@@ -1178,6 +1235,7 @@ describe('Homework v2 End-to-End Versioning, Notebook ACL, Analytics & Lesson Pr
     );
     expect(gradeRes.status).toBe(200);
     const gradeJson = (await gradeRes.json()) as any;
+    expect(gradeJson.maxScore).toBe(10);
     expect(gradeJson.approvedPercentage).toBe(90);
     expect(db.notifications.some(n => n.type === 'HOMEWORK_GRADED' && n.user_id === 'stu_1')).toBe(true);
 
@@ -1221,10 +1279,23 @@ describe('Homework v2 End-to-End Versioning, Notebook ACL, Analytics & Lesson Pr
     expect(spoofedJson.progress.progressPercent).toBe(0);
     expect(spoofedJson.progress.viewedPagesCount).toBe(0);
 
-    // Now student actually views all 4 real pages via server-verified endpoint
+    // Now student actually views all 4 real pages via server-verified open + view receipt flow
     let lpJson: any = null;
     for (const pid of ['cm_1', 'cm_2', 'cm_3', 'cm_4']) {
-      const lpRes = await handleRecordLessonPageView('cnt_1', pid, student1, env);
+      const openRes = await handleOpenLessonPage('cnt_1', pid, student1, env);
+      expect(openRes.status).toBe(200);
+      const { viewReceipt } = (await openRes.json()) as any;
+      const lpRes = await handleRecordLessonPageView(
+        'cnt_1',
+        pid,
+        student1,
+        new Request('https://example.test/view', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ viewReceipt }),
+        }),
+        env
+      );
       expect(lpRes.status).toBe(200);
       lpJson = await lpRes.json();
     }

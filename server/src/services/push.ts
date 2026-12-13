@@ -221,6 +221,26 @@ async function recordPushLog(
   }
 }
 
+function resolvePushLocalization(opts: {
+  language?: string | null;
+  titleAr?: string | null;
+  bodyAr?: string | null;
+  titleEn?: string | null;
+  bodyEn?: string | null;
+}): { language: 'ar' | 'en'; title: string; body: string } {
+  const lang = opts.language?.trim().toLowerCase() === 'en' ? 'en' : 'ar';
+  const titleAr = opts.titleAr?.trim() || 'تنوير';
+  const bodyAr = opts.bodyAr || '';
+  if (lang === 'en') {
+    return {
+      language: 'en',
+      title: opts.titleEn?.trim() || titleAr,
+      body: opts.bodyEn?.trim() || bodyAr,
+    };
+  }
+  return { language: 'ar', title: titleAr, body: bodyAr };
+}
+
 export async function sendPushToUsers(
   env: Env,
   params: {
@@ -228,6 +248,8 @@ export async function sendPushToUsers(
     userIds: string[];
     title: string;
     body: string;
+    titleEn?: string;
+    bodyEn?: string;
     eventType: string;
     homeworkId: string;
     groupId: string;
@@ -311,10 +333,16 @@ export async function sendPushToUsers(
   let retryScheduledCount = 0;
 
   const placeholders = uniqueUsers.map(() => '?').join(',');
-  let deviceRows: Array<{ device_id: string; user_id: string; push_token: string }> = [];
+  let deviceRows: Array<{
+    device_id: string;
+    user_id: string;
+    push_token: string;
+    effective_lang?: string | null;
+  }> = [];
   try {
     const res = await env.DB.prepare(
-      `SELECT DISTINCT d.device_id, d.user_id, d.push_token
+      `SELECT DISTINCT d.device_id, d.user_id, d.push_token,
+              COALESCE(NULLIF(TRIM(d.language), ''), NULLIF(TRIM(u.preferred_language), ''), 'ar') AS effective_lang
        FROM devices d
        JOIN users u ON u.id = d.user_id
        JOIN group_members gm ON gm.user_id = d.user_id AND gm.group_id = ? AND gm.status = 'ACTIVE'
@@ -326,6 +354,7 @@ export async function sendPushToUsers(
       device_id: string;
       user_id: string;
       push_token: string;
+      effective_lang?: string | null;
     }>();
     deviceRows = res.results || [];
   } catch {
@@ -335,6 +364,13 @@ export async function sendPushToUsers(
   for (const device of deviceRows) {
     const notificationId = params.notificationIdsByUser?.get(device.user_id) ?? '';
     const logId = generateId('plog');
+    const localized = resolvePushLocalization({
+      language: device.effective_lang,
+      titleAr: params.title,
+      bodyAr: params.body,
+      titleEn: params.titleEn,
+      bodyEn: params.bodyEn,
+    });
     try {
       const fcmRes = await fetch(endpoint, {
         method: 'POST',
@@ -346,14 +382,15 @@ export async function sendPushToUsers(
           message: {
             token: device.push_token,
             notification: {
-              title: params.title,
-              body: params.body,
+              title: localized.title,
+              body: localized.body,
             },
             data: {
               type: params.eventType,
               homeworkId: params.homeworkId,
               groupId: params.groupId,
               notificationId,
+              language: localized.language,
               deepLink: `tanweer://homework/${params.homeworkId}`,
             },
             android: {
@@ -439,6 +476,144 @@ export async function sendPushToUsers(
   };
 }
 
+async function deliverSingleRetryAttempt(opts: {
+  env: Env;
+  endpoint: string;
+  accessToken: string;
+  logId: string;
+  notificationId: string | null;
+  userId: string;
+  deviceId: string;
+  pushToken: string;
+  eventType: string;
+  homeworkId: string;
+  groupId: string;
+  titleAr: string | null;
+  bodyAr: string | null;
+  titleEn: string | null;
+  bodyEn: string | null;
+  effectiveLang: string | null;
+  attempts: number;
+  now: number;
+}): Promise<{ sent: boolean; invalidated: boolean }> {
+  const {
+    env,
+    endpoint,
+    accessToken,
+    logId,
+    notificationId,
+    userId,
+    deviceId,
+    pushToken,
+    eventType,
+    homeworkId,
+    groupId,
+    attempts,
+    now,
+  } = opts;
+  const localized = resolvePushLocalization({
+    language: opts.effectiveLang,
+    titleAr: opts.titleAr,
+    bodyAr: opts.bodyAr,
+    titleEn: opts.titleEn,
+    bodyEn: opts.bodyEn,
+  });
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        message: {
+          token: pushToken,
+          notification: {
+            title: localized.title,
+            body: localized.body,
+          },
+          data: {
+            type: eventType,
+            homeworkId: homeworkId || '',
+            groupId: groupId || '',
+            notificationId: notificationId || '',
+            language: localized.language,
+            deepLink: homeworkId ? `tanweer://homework/${homeworkId}` : '',
+          },
+          android: {
+            priority: 'HIGH',
+            notification: {
+              channel_id: resolveAndroidChannelForEvent(eventType),
+              sound: 'default',
+            },
+          },
+        },
+      }),
+    });
+
+    if (res.ok) {
+      const resJson = (await res.json().catch(() => ({}))) as { name?: string };
+      await recordPushLog(env.DB, {
+        id: logId,
+        notificationId,
+        userId,
+        deviceId,
+        eventType,
+        status: 'SENT',
+        providerMessageId: resJson.name ?? null,
+        attempts,
+        nextRetryAt: null,
+        now,
+      });
+      return { sent: true, invalidated: false };
+    }
+
+    const errBody = await res.text().catch(() => '');
+    const classified = classifyFcmHttpError(res.status, errBody);
+    if (classified.isInvalidToken) {
+      await env.DB.prepare(
+        `UPDATE devices SET push_token = NULL WHERE user_id = ? AND device_id = ? AND push_token = ?`
+      ).bind(userId, deviceId, pushToken).run();
+    }
+    const backoffMs = 60_000 * Math.pow(2, Math.min(attempts - 1, 5));
+    await recordPushLog(env.DB, {
+      id: logId,
+      notificationId,
+      userId,
+      deviceId,
+      eventType,
+      status: classified.isInvalidToken
+        ? 'INVALID_TOKEN'
+        : classified.isRetryable && attempts < 5
+          ? 'RETRY_SCHEDULED'
+          : 'FAILED',
+      errorCode: classified.errorCode,
+      errorMessage: errBody.slice(0, 240),
+      attempts,
+      nextRetryAt: classified.isRetryable && attempts < 5 ? now + backoffMs : null,
+      now,
+    });
+    return { sent: false, invalidated: classified.isInvalidToken };
+  } catch (err) {
+    const backoffMs = 60_000 * Math.pow(2, Math.min(attempts - 1, 5));
+    await recordPushLog(env.DB, {
+      id: logId,
+      notificationId,
+      userId,
+      deviceId,
+      eventType,
+      status: attempts < 5 ? 'RETRY_SCHEDULED' : 'FAILED',
+      errorCode: 'NETWORK_ERROR',
+      errorMessage: (err instanceof Error ? err.message : String(err)).slice(0, 240),
+      attempts,
+      nextRetryAt: attempts < 5 ? now + backoffMs : null,
+      now,
+    });
+    return { sent: false, invalidated: false };
+  }
+}
+
 export async function retryPendingPushDeliveries(
   env: Env,
   limit = 25
@@ -447,7 +622,12 @@ export async function retryPendingPushDeliveries(
     return { processed: 0, sentCount: 0, invalidatedCount: 0 };
   }
 
-  const accessToken = await getFcmAccessToken(env);
+  let accessToken: string | null = null;
+  try {
+    accessToken = await getFcmAccessToken(env);
+  } catch {
+    return { processed: 0, sentCount: 0, invalidatedCount: 0 };
+  }
   if (!accessToken) {
     return { processed: 0, sentCount: 0, invalidatedCount: 0 };
   }
@@ -455,16 +635,17 @@ export async function retryPendingPushDeliveries(
   const now = Date.now();
   const rows = (await env.DB.prepare(
     `SELECT p.id, p.notification_id, p.user_id, p.device_id, p.event_type, p.attempts,
-            n.title, n.body, n.related_id AS homework_id, n.group_id,
-            d.push_token
+            n.title, n.body, n.title_en, n.body_en, n.related_id AS homework_id, n.group_id,
+            d.push_token,
+            COALESCE(u.status, 'ACTIVE') AS user_status,
+            COALESCE(NULLIF(TRIM(d.language), ''), NULLIF(TRIM(u.preferred_language), ''), 'ar') AS effective_lang
      FROM push_delivery_log p
      JOIN user_notifications n ON n.id = p.notification_id
-     JOIN devices d ON d.device_id = p.device_id AND d.user_id = p.user_id
+     JOIN users u ON u.id = p.user_id
+     LEFT JOIN devices d ON d.device_id = p.device_id AND d.user_id = p.user_id
      WHERE p.status = 'RETRY_SCHEDULED'
        AND p.attempts < 5
        AND (p.next_retry_at IS NULL OR p.next_retry_at <= ?)
-       AND d.push_token IS NOT NULL
-       AND TRIM(d.push_token) != ''
      ORDER BY p.next_retry_at ASC
      LIMIT ?`
   ).bind(now, limit).all<any>()).results || [];
@@ -477,97 +658,158 @@ export async function retryPendingPushDeliveries(
 
   for (const row of rows) {
     const nextAttempts = Number(row.attempts || 1) + 1;
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          message: {
-            token: row.push_token,
-            notification: {
-              title: row.title || 'تنوير',
-              body: row.body || '',
-            },
-            data: {
-              type: row.event_type,
-              homeworkId: row.homework_id || '',
-              groupId: row.group_id || '',
-              notificationId: row.notification_id || '',
-              deepLink: row.homework_id ? `tanweer://homework/${row.homework_id}` : '',
-            },
-            android: {
-              priority: 'HIGH',
-              notification: {
-                channel_id: resolveAndroidChannelForEvent(row.event_type),
-                sound: 'default',
-              },
-            },
-          },
-        }),
-      });
-
-      if (res.ok) {
-        const resJson = (await res.json().catch(() => ({}))) as { name?: string };
-        sentCount++;
-        await recordPushLog(env.DB, {
-          id: row.id,
-          notificationId: row.notification_id,
-          userId: row.user_id,
-          deviceId: row.device_id,
-          eventType: row.event_type,
-          status: 'SENT',
-          providerMessageId: resJson.name ?? null,
-          attempts: nextAttempts,
-          nextRetryAt: null,
-          now,
-        });
-      } else {
-        const errBody = await res.text().catch(() => '');
-        const classified = classifyFcmHttpError(res.status, errBody);
-        if (classified.isInvalidToken) {
-          invalidatedCount++;
-          await env.DB.prepare(
-            `UPDATE devices SET push_token = NULL WHERE user_id = ? AND device_id = ? AND push_token = ?`
-          ).bind(row.user_id, row.device_id, row.push_token).run();
-        }
-        const backoffMs = 60_000 * Math.pow(2, Math.min(nextAttempts - 1, 5));
-        await recordPushLog(env.DB, {
-          id: row.id,
-          notificationId: row.notification_id,
-          userId: row.user_id,
-          deviceId: row.device_id,
-          eventType: row.event_type,
-          status: classified.isInvalidToken
-            ? 'INVALID_TOKEN'
-            : classified.isRetryable && nextAttempts < 5
-              ? 'RETRY_SCHEDULED'
-              : 'FAILED',
-          errorCode: classified.errorCode,
-          errorMessage: errBody.slice(0, 240),
-          attempts: nextAttempts,
-          nextRetryAt: classified.isRetryable && nextAttempts < 5 ? now + backoffMs : null,
-          now,
-        });
-      }
-    } catch (err) {
-      const backoffMs = 60_000 * Math.pow(2, Math.min(nextAttempts - 1, 5));
+    const userActive = String(row.user_status || 'ACTIVE').toUpperCase() === 'ACTIVE';
+    if (!userActive) {
       await recordPushLog(env.DB, {
         id: row.id,
         notificationId: row.notification_id,
         userId: row.user_id,
         deviceId: row.device_id,
         eventType: row.event_type,
-        status: nextAttempts < 5 ? 'RETRY_SCHEDULED' : 'FAILED',
-        errorCode: 'NETWORK_ERROR',
-        errorMessage: (err instanceof Error ? err.message : String(err)).slice(0, 240),
+        status: 'FAILED',
+        errorCode: 'USER_DISABLED',
+        errorMessage: 'Account is no longer active.',
         attempts: nextAttempts,
-        nextRetryAt: nextAttempts < 5 ? now + backoffMs : null,
+        nextRetryAt: null,
         now,
       });
+      continue;
     }
+
+    if (row.group_id) {
+      const member = await env.DB.prepare(
+        `SELECT 1 AS ok FROM group_members WHERE user_id = ? AND group_id = ? AND status = 'ACTIVE' LIMIT 1`
+      ).bind(row.user_id, row.group_id).first<{ ok: number }>();
+      if (!member) {
+        await recordPushLog(env.DB, {
+          id: row.id,
+          notificationId: row.notification_id,
+          userId: row.user_id,
+          deviceId: row.device_id,
+          eventType: row.event_type,
+          status: 'FAILED',
+          errorCode: 'MEMBERSHIP_REVOKED',
+          errorMessage: 'User is no longer an active member of this group.',
+          attempts: nextAttempts,
+          nextRetryAt: null,
+          now,
+        });
+        continue;
+      }
+    }
+
+    if (!row.device_id) {
+      const activeDevices = (await env.DB.prepare(
+        `SELECT DISTINCT d.device_id, d.push_token,
+                COALESCE(NULLIF(TRIM(d.language), ''), NULLIF(TRIM(u.preferred_language), ''), 'ar') AS effective_lang
+         FROM devices d
+         JOIN users u ON u.id = d.user_id
+         WHERE d.user_id = ?
+           AND d.push_token IS NOT NULL
+           AND TRIM(d.push_token) != ''`
+      ).bind(row.user_id).all<{ device_id: string; push_token: string; effective_lang?: string | null }>()).results || [];
+
+      if (activeDevices.length === 0) {
+        await recordPushLog(env.DB, {
+          id: row.id,
+          notificationId: row.notification_id,
+          userId: row.user_id,
+          deviceId: null,
+          eventType: row.event_type,
+          status: 'FAILED',
+          errorCode: 'NO_ACTIVE_DEVICE',
+          errorMessage: 'No active registered push token for user.',
+          attempts: nextAttempts,
+          nextRetryAt: null,
+          now,
+        });
+        continue;
+      }
+
+      let fannedSent = 0;
+      for (const dev of activeDevices) {
+        const outcome = await deliverSingleRetryAttempt({
+          env,
+          endpoint,
+          accessToken,
+          logId: generateId('plog'),
+          notificationId: row.notification_id,
+          userId: row.user_id,
+          deviceId: dev.device_id,
+          pushToken: dev.push_token,
+          eventType: row.event_type,
+          homeworkId: row.homework_id || '',
+          groupId: row.group_id || '',
+          titleAr: row.title || 'تنوير',
+          bodyAr: row.body || '',
+          titleEn: row.title_en ?? null,
+          bodyEn: row.body_en ?? null,
+          effectiveLang: dev.effective_lang ?? row.effective_lang ?? 'ar',
+          attempts: 1,
+          now,
+        });
+        if (outcome.sent) {
+          sentCount++;
+          fannedSent++;
+        }
+        if (outcome.invalidated) invalidatedCount++;
+      }
+
+      await recordPushLog(env.DB, {
+        id: row.id,
+        notificationId: row.notification_id,
+        userId: row.user_id,
+        deviceId: null,
+        eventType: row.event_type,
+        status: fannedSent > 0 ? 'SENT' : 'FAILED',
+        providerMessageId: fannedSent > 0 ? 'fanout' : null,
+        errorCode: fannedSent > 0 ? null : 'FANOUT_DEVICE_FAILED',
+        attempts: nextAttempts,
+        nextRetryAt: null,
+        now,
+      });
+      continue;
+    }
+
+    if (!row.push_token || !String(row.push_token).trim()) {
+      await recordPushLog(env.DB, {
+        id: row.id,
+        notificationId: row.notification_id,
+        userId: row.user_id,
+        deviceId: row.device_id,
+        eventType: row.event_type,
+        status: 'FAILED',
+        errorCode: 'NO_ACTIVE_DEVICE',
+        errorMessage: 'Device push token was cleared.',
+        attempts: nextAttempts,
+        nextRetryAt: null,
+        now,
+      });
+      continue;
+    }
+
+    const outcome = await deliverSingleRetryAttempt({
+      env,
+      endpoint,
+      accessToken,
+      logId: row.id,
+      notificationId: row.notification_id,
+      userId: row.user_id,
+      deviceId: row.device_id,
+      pushToken: row.push_token,
+      eventType: row.event_type,
+      homeworkId: row.homework_id || '',
+      groupId: row.group_id || '',
+      titleAr: row.title || 'تنوير',
+      bodyAr: row.body || '',
+      titleEn: row.title_en ?? null,
+      bodyEn: row.body_en ?? null,
+      effectiveLang: row.effective_lang ?? 'ar',
+      attempts: nextAttempts,
+      now,
+    });
+    if (outcome.sent) sentCount++;
+    if (outcome.invalidated) invalidatedCount++;
   }
 
   return {

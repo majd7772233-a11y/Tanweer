@@ -623,6 +623,7 @@ class TanweerRepository(
         NetworkModule.setAuthToken(null)
 
         if (context != null) {
+            com.magd.tanweer.data.notifications.PushTokenSyncManager.clearLocalSyncState(context)
             val prefs = context.getSharedPreferences("tanweer_prefs", android.content.Context.MODE_PRIVATE)
             val editor = prefs.edit()
             com.magd.tanweer.util.LocalAccountDataPolicy.keysToRemove(prefs.all.keys).forEach(editor::remove)
@@ -6837,6 +6838,20 @@ class TanweerRepository(
         } catch (error: Exception) {
             db.correctionDao().updateStatus(id, "FAILED")
             Result.failure(Exception(error.localizedMessage ?: AppLocaleManager.str(R.string.repo_corr_send_net_err, "تعذر الاتصال بالخادم لإرسال التصحيح")))
+        }
+    }
+
+    suspend fun updateMyLanguage(language: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val normalized = AppLocaleManager.normalizeLanguage(language)
+            val res = api.updateMyLanguage(com.magd.tanweer.data.remote.UpdateLanguageRequest(language = normalized))
+            if (res.isSuccessful && res.body()?.success != false) {
+                Result.success(Unit)
+            } else {
+                Result.failure(Exception(res.message().ifBlank { "HTTP ${res.code()}" }))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 

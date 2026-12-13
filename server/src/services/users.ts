@@ -253,3 +253,38 @@ export async function handleRemoveSchoolStudentFromClass(
     message: 'تم فصل الطالب من شعبته. بقي حسابه وسجله الأكاديمي ومساهماته محفوظة.',
   });
 }
+
+export async function handleUpdateMyLanguage(
+  user: UserContext,
+  request: Request,
+  env: Env
+): Promise<Response> {
+  let body: { language?: unknown } = {};
+  try {
+    body = await request.json() as typeof body;
+  } catch {
+    return errorResponse('INVALID_INPUT', 'صيغة طلب تحديث اللغة غير صالحة.');
+  }
+
+  const rawLang = typeof body.language === 'string' ? body.language.trim().toLowerCase() : '';
+  if (rawLang !== 'ar' && rawLang !== 'en') {
+    return errorResponse('INVALID_LANGUAGE', 'اللغة المدعومة هي ar أو en فقط.', 422);
+  }
+
+  const now = Date.now();
+  await env.DB.prepare(
+    `UPDATE users SET preferred_language = ?, updated_at = ? WHERE id = ?`
+  ).bind(rawLang, now, user.userId).run();
+
+  if (user.deviceId) {
+    await env.DB.prepare(
+      `UPDATE devices SET language = ?, last_seen = ? WHERE user_id = ? AND device_id = ?`
+    ).bind(rawLang, now, user.userId, user.deviceId).run();
+  }
+
+  return jsonResponse({
+    success: true,
+    language: rawLang,
+    message: rawLang === 'en' ? 'Language preference saved.' : 'تم حفظ تفضيل اللغة بنجاح.',
+  });
+}

@@ -56,6 +56,11 @@ fun HomeworkQuizScreen(
     var isSubmitting by remember { mutableStateOf(false) }
     var submissionResult by remember { mutableStateOf<SubmitAttemptV2Response?>(null) }
     var remainingSeconds by remember { mutableStateOf<Long?>(null) }
+    var attemptExpiredPermanently by remember { mutableStateOf(false) }
+    var attemptExpiryBanner by remember { mutableStateOf<String?>(null) }
+
+    val isTimerZero = remainingSeconds != null && remainingSeconds!! <= 0L
+    val isQuizInputsEnabled = !attemptExpiredPermanently && !isTimerZero && !isSubmitting
 
     LaunchedEffect(homework.id, studentId) {
         isLoading = true
@@ -84,16 +89,52 @@ fun HomeworkQuizScreen(
             while (true) {
                 val secs = ((expiresAt - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
                 remainingSeconds = secs
-                if (secs <= 0L) break
+                if (secs <= 0L) {
+                    draftStatusText = context.getString(R.string.hw_quiz_draft_locked_status)
+                    break
+                }
                 delay(1000L)
             }
         }
     }
 
+    fun submitCurrentAnswersNow() {
+        val meta = attemptResponse?.attempt ?: return
+        if (isSubmitting || attemptExpiredPermanently) return
+        isSubmitting = true
+        scope.launch {
+            val res = viewModel.homeworkV2Repository.submitAttempt(
+                homeworkId = homework.id,
+                attemptId = meta.id,
+                studentId = studentId,
+                answers = answersState.values.toList(),
+                questions = attemptResponse?.questions.orEmpty(),
+                versionNumber = meta.versionNumber,
+                attemptNumber = meta.attemptNumber
+            )
+            isSubmitting = false
+            showConfirmDialog = false
+            res.onSuccess { submissionResult = it }
+                .onFailure { err ->
+                    val apiErr = err as? HomeworkV2ApiException
+                    if (apiErr?.errorCode == "ATTEMPT_EXPIRED" || apiErr?.errorCode == "ATTEMPT_NOT_OPEN") {
+                        attemptExpiredPermanently = true
+                        remainingSeconds = 0L
+                        attemptExpiryBanner = apiErr.message
+                        draftStatusText = context.getString(R.string.hw_quiz_draft_locked_status)
+                        showingReviewStep = false
+                    } else {
+                        Toast.makeText(context, err.message ?: context.getString(R.string.hw_quiz_submit_fail), Toast.LENGTH_LONG).show()
+                    }
+                }
+        }
+    }
+
     fun persistDraft(syncRemote: Boolean) {
         val meta = attemptResponse?.attempt ?: return
+        if (attemptExpiredPermanently || isTimerZero) return
         scope.launch {
-            val synced = viewModel.homeworkV2Repository.saveAttemptDraft(
+            val res = viewModel.homeworkV2Repository.saveAttemptDraft(
                 homeworkId = homework.id,
                 attemptId = meta.id,
                 studentId = studentId,
@@ -102,11 +143,24 @@ fun HomeworkQuizScreen(
                 versionNumber = meta.versionNumber,
                 attemptNumber = meta.attemptNumber,
                 syncRemote = syncRemote
-            ).getOrDefault(false)
-            draftStatusText = if (synced) {
-                context.getString(R.string.hw_quiz_draft_synced)
-            } else {
-                context.getString(R.string.hw_quiz_draft_local)
+            )
+            res.onSuccess { synced ->
+                draftStatusText = if (synced) {
+                    context.getString(R.string.hw_quiz_draft_synced)
+                } else {
+                    context.getString(R.string.hw_quiz_draft_local)
+                }
+            }.onFailure { err ->
+                val apiErr = err as? HomeworkV2ApiException
+                if (apiErr?.errorCode == "ATTEMPT_EXPIRED" || apiErr?.errorCode == "ATTEMPT_NOT_OPEN") {
+                    attemptExpiredPermanently = true
+                    remainingSeconds = 0L
+                    attemptExpiryBanner = apiErr.message
+                    draftStatusText = context.getString(R.string.hw_quiz_draft_locked_status)
+                    showingReviewStep = false
+                } else {
+                    draftStatusText = context.getString(R.string.hw_quiz_draft_local)
+                }
             }
         }
     }
@@ -211,12 +265,66 @@ fun HomeworkQuizScreen(
                     trackColor = GlassSurface
                 )
 
+                if (attemptExpiredPermanently || isTimerZero) {
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .testTag("quiz_expired_banner"),
+                        backgroundColor = RubyRed.copy(alpha = 0.14f),
+                        borderColor = RubyRed
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = stringResource(R.string.hw_quiz_expired_banner_title),
+                                color = RubyRed,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = tanweerTextSize(13f)
+                            )
+                            Text(
+                                text = if (attemptExpiredPermanently) {
+                                    attemptExpiryBanner ?: stringResource(R.string.hw_quiz_expired_locked_msg)
+                                } else {
+                                    stringResource(R.string.hw_quiz_expired_grace_msg)
+                                },
+                                color = TextPrimary,
+                                fontSize = tanweerTextSize(12f)
+                            )
+                            if (!attemptExpiredPermanently) {
+                                GlassButton(
+                                    text = if (isSubmitting) stringResource(R.string.hw_quiz_submitting) else stringResource(R.string.hw_quiz_submit_now_btn),
+                                    color = EmeraldGreen,
+                                    textColor = TextOnAccent,
+                                    enabled = !isSubmitting,
+                                    onClick = { submitCurrentAnswersNow() },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("quiz_expired_submit_now_btn")
+                                )
+                            } else {
+                                GlassOutlinedButton(
+                                    text = stringResource(R.string.hw_notebook_back_to_list),
+                                    borderColor = RubyRed,
+                                    textColor = RubyRed,
+                                    onClick = { onClose(false) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("quiz_expired_exit_btn")
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (showingReviewStep) {
                     QuizPreSubmitReview(
                         questions = questions,
                         answersState = answersState,
                         answeredCount = answeredCount,
                         isSubmitting = isSubmitting,
+                        submitEnabled = !attemptExpiredPermanently && !isSubmitting,
                         onBackToEdit = { showingReviewStep = false },
                         onConfirmClick = { showConfirmDialog = true }
                     )
@@ -231,9 +339,12 @@ fun HomeworkQuizScreen(
                                 index = index + 1,
                                 question = q,
                                 draft = answersState[q.id],
+                                enabled = isQuizInputsEnabled,
                                 onUpdateDraft = { updated ->
-                                    answersState[q.id] = updated
-                                    persistDraft(syncRemote = false)
+                                    if (isQuizInputsEnabled) {
+                                        answersState[q.id] = updated
+                                        persistDraft(syncRemote = false)
+                                    }
                                 }
                             )
                         }
@@ -248,6 +359,7 @@ fun HomeworkQuizScreen(
                     ) {
                         GlassOutlinedButton(
                             text = stringResource(R.string.hw_quiz_save_draft_btn),
+                            enabled = isQuizInputsEnabled,
                             onClick = {
                                 persistDraft(syncRemote = true)
                                 Toast.makeText(context, context.getString(R.string.hw_quiz_draft_saved_toast), Toast.LENGTH_SHORT).show()
@@ -258,6 +370,7 @@ fun HomeworkQuizScreen(
                             text = stringResource(R.string.hw_quiz_review_before_submit, answeredCount, questions.size),
                             color = CyanAccent,
                             textColor = TextOnAccent,
+                            enabled = !attemptExpiredPermanently && !isSubmitting,
                             onClick = {
                                 persistDraft(syncRemote = true)
                                 showingReviewStep = true
@@ -285,28 +398,8 @@ fun HomeworkQuizScreen(
             },
             confirmButton = {
                 Button(
-                    enabled = !isSubmitting,
-                    onClick = {
-                        isSubmitting = true
-                        scope.launch {
-                            val meta = attemptResponse!!.attempt!!
-                            val res = viewModel.homeworkV2Repository.submitAttempt(
-                                homeworkId = homework.id,
-                                attemptId = meta.id,
-                                studentId = studentId,
-                                answers = answersState.values.toList(),
-                                questions = attemptResponse!!.questions,
-                                versionNumber = meta.versionNumber,
-                                attemptNumber = meta.attemptNumber
-                            )
-                            isSubmitting = false
-                            showConfirmDialog = false
-                            res.onSuccess { submissionResult = it }
-                                .onFailure { err ->
-                                    Toast.makeText(context, err.message ?: context.getString(R.string.hw_quiz_submit_fail), Toast.LENGTH_LONG).show()
-                                }
-                        }
-                    },
+                    enabled = !isSubmitting && !attemptExpiredPermanently,
+                    onClick = { submitCurrentAnswersNow() },
                     colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen),
                     modifier = Modifier.testTag("quiz_confirm_submit_btn")
                 ) {
@@ -345,6 +438,7 @@ private fun StudentQuestionCard(
     index: Int,
     question: SanitizedStudentQuestionV2,
     draft: SavedQuestionDraftV2?,
+    enabled: Boolean = true,
     onUpdateDraft: (SavedQuestionDraftV2) -> Unit
 ) {
     val qType = HomeworkV2QuestionType.fromApi(question.questionType)
@@ -398,6 +492,7 @@ private fun StudentQuestionCard(
                         listOf(true to trueLabel, false to falseLabel).forEach { (value, label) ->
                             val selected = base.booleanValue == value
                             Surface(
+                                enabled = enabled,
                                 onClick = {
                                     val opts = question.options.orEmpty()
                                     val matchedOpt = opts.firstOrNull { opt ->
@@ -430,6 +525,7 @@ private fun StudentQuestionCard(
                         question.options.orEmpty().forEach { opt ->
                             val isSelected = opt.id in selectedIds
                             Surface(
+                                enabled = enabled,
                                 onClick = {
                                     val next = if (question.multiSelect == true) {
                                         if (isSelected) selectedIds - opt.id else selectedIds + opt.id
@@ -469,6 +565,7 @@ private fun StudentQuestionCard(
                         currentBlanks.forEachIndexed { idx, value ->
                             OutlinedTextField(
                                 value = value,
+                                enabled = enabled,
                                 onValueChange = { txt ->
                                     val next = currentBlanks.toMutableList()
                                     next[idx] = txt
@@ -504,10 +601,11 @@ private fun StudentQuestionCard(
                                 Box(modifier = Modifier.weight(1f)) {
                                     GlassOutlinedButton(
                                         text = chosenLabel,
-                                        onClick = { expanded = true },
+                                        enabled = enabled,
+                                        onClick = { if (enabled) expanded = true },
                                         modifier = Modifier.fillMaxWidth()
                                     )
-                                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                    DropdownMenu(expanded = enabled && expanded, onDismissRequest = { expanded = false }) {
                                         rightChoices.forEach { r ->
                                             DropdownMenuItem(
                                                 text = { Text(r.text) },
@@ -546,7 +644,7 @@ private fun StudentQuestionCard(
                                 Text("${idx + 1}. ${item.text}", color = TextPrimary, modifier = Modifier.weight(1f), fontSize = tanweerTextSize(13f))
                                 Row {
                                     IconButton(
-                                        enabled = idx > 0,
+                                        enabled = enabled && idx > 0,
                                         onClick = {
                                             val next = orderedIds.toMutableList()
                                             val tmp = next[idx - 1]
@@ -559,7 +657,7 @@ private fun StudentQuestionCard(
                                         Icon(Icons.Default.ArrowUpward, contentDescription = stringResource(R.string.hw_quiz_up_cd), tint = CyanAccent)
                                     }
                                     IconButton(
-                                        enabled = idx < orderedIds.lastIndex,
+                                        enabled = enabled && idx < orderedIds.lastIndex,
                                         onClick = {
                                             val next = orderedIds.toMutableList()
                                             val tmp = next[idx + 1]
@@ -593,6 +691,7 @@ private fun StudentQuestionCard(
                     }
                     OutlinedTextField(
                         value = base.textValue.orEmpty(),
+                        enabled = enabled,
                         onValueChange = { onUpdateDraft(base.copy(textValue = it)) },
                         label = { Text(hint) },
                         minLines = if (qType == HomeworkV2QuestionType.HADITH_MEANING) 2 else 1,
@@ -611,6 +710,7 @@ private fun QuizPreSubmitReview(
     answersState: Map<String, SavedQuestionDraftV2>,
     answeredCount: Int,
     isSubmitting: Boolean,
+    submitEnabled: Boolean = true,
     onBackToEdit: () -> Unit,
     onConfirmClick: () -> Unit
 ) {
@@ -660,6 +760,7 @@ private fun QuizPreSubmitReview(
                 text = if (isSubmitting) stringResource(R.string.hw_quiz_submitting) else stringResource(R.string.hw_quiz_review_submit_btn),
                 color = EmeraldGreen,
                 textColor = TextOnAccent,
+                enabled = submitEnabled,
                 onClick = onConfirmClick,
                 modifier = Modifier.weight(1.3f).testTag("quiz_review_submit_button")
             )

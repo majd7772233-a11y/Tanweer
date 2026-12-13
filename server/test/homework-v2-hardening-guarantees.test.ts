@@ -18,6 +18,7 @@ import {
 } from '../src/services/teacherAssignments';
 import { authorizeTeacherForSubject } from '../src/services/homeworkAuth';
 import {
+  handleOpenLessonPage,
   handleRecordLessonPageView,
   handleRecordStudentContentProgress,
 } from '../src/services/lessonProgress';
@@ -152,6 +153,11 @@ class HardeningTestDb {
           const [gid, uid] = values.map(String);
           const m = this.groupMembers.find(x => x.group_id === gid && x.user_id === uid && (!upper.includes("STATUS = 'ACTIVE'") || x.status === 'ACTIVE'));
           return (m ? { ...m } : null) as T | null;
+        }
+        if (upper.includes('FROM GROUP_MEMBERS WHERE USER_ID = ? AND GROUP_ID = ?')) {
+          const [uid, gid] = values.map(String);
+          const m = this.groupMembers.find(x => x.group_id === gid && x.user_id === uid && (!upper.includes("STATUS = 'ACTIVE'") || x.status === 'ACTIVE'));
+          return (m ? { ok: 1, ...m } : null) as T | null;
         }
         if (upper.includes('FROM TEACHER_ASSIGNMENTS WHERE ID = ?')) {
           return (this.teacherAssignments.find(a => a.id === String(values[0])) || null) as T | null;
@@ -888,9 +894,25 @@ describe('Homework System v2 Hardening Guarantees', () => {
     const db = new HardeningTestDb();
     const env = { DB: db as any } as Env;
 
-    // 1. Spoofing blocked + nonexistent/wrong-content page rejected 404
-    const wrongPage = await handleRecordLessonPageView('cnt_pages', 'nonexistent_pg', stu1, env);
+    // 1. Spoofing blocked + nonexistent/wrong-content page rejected 404 + unverified view rejected 403
+    const wrongPage = await handleRecordLessonPageView(
+      'cnt_pages',
+      'nonexistent_pg',
+      stu1,
+      new Request('https://example.test/v', { method: 'POST', body: '{}' }),
+      env
+    );
     expect(wrongPage.status).toBe(404);
+
+    const unforgedReject = await handleRecordLessonPageView(
+      'cnt_pages',
+      'pg_1',
+      stu1,
+      new Request('https://example.test/v', { method: 'POST', body: '{}' }),
+      env
+    );
+    expect(unforgedReject.status).toBe(403);
+    expect(await unforgedReject.text()).toContain('UNVERIFIED_PAGE_VIEW_PROOF');
 
     // 0-page content returns READING_ONLY_NO_PAGES and isCompleted: false
     const zeroPageRes = await handleRecordStudentContentProgress(
@@ -905,8 +927,31 @@ describe('Homework System v2 Hardening Guarantees', () => {
     expect(zeroPageJson.progress.disclaimer).toContain('مشاهدة صفحات الدرس فقط');
 
     // Viewing pg_1 twice counts as 1 distinct page (50% of 2 pages)
-    await handleRecordLessonPageView('cnt_pages', 'pg_1', stu1, env);
-    const repeatPg1 = await (await handleRecordLessonPageView('cnt_pages', 'pg_1', stu1, env)).json() as any;
+    const openPg1Res = await handleOpenLessonPage('cnt_pages', 'pg_1', stu1, env);
+    expect(openPg1Res.status).toBe(200);
+    const { viewReceipt: pg1Receipt } = (await openPg1Res.json()) as any;
+    await handleRecordLessonPageView(
+      'cnt_pages',
+      'pg_1',
+      stu1,
+      new Request('https://example.test/v', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ viewReceipt: pg1Receipt }),
+      }),
+      env
+    );
+    const repeatPg1 = await (await handleRecordLessonPageView(
+      'cnt_pages',
+      'pg_1',
+      stu1,
+      new Request('https://example.test/v', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ viewReceipt: pg1Receipt }),
+      }),
+      env
+    )).json() as any;
     expect(repeatPg1.progress.viewedPagesCount).toBe(1);
     expect(repeatPg1.progress.progressPercent).toBe(50);
 

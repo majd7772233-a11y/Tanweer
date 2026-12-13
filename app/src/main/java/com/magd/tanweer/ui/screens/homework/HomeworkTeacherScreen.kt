@@ -54,6 +54,7 @@ fun HomeworkTeacherScreen(
     var activeReviewHomework by remember { mutableStateOf<TeacherHomeworkSummary?>(null) }
     var reportFocusHomeworkId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteCandidate by remember { mutableStateOf<TeacherHomeworkSummary?>(null) }
+    var rescheduleCandidate by remember { mutableStateOf<TeacherHomeworkSummary?>(null) }
     var versionHistoryTitle by remember { mutableStateOf<String?>(null) }
     var versionHistoryList by remember { mutableStateOf<List<HomeworkVersionSummary>>(emptyList()) }
 
@@ -189,6 +190,7 @@ fun HomeworkTeacherScreen(
         item {
             val allLabel = stringResource(R.string.common_all)
             val publishedLabel = stringResource(R.string.hw_teacher_filter_published)
+            val scheduledLabel = stringResource(R.string.hw_teacher_filter_scheduled)
             val draftLabel = stringResource(R.string.hw_teacher_filter_draft)
             val closedLabel = stringResource(R.string.hw_teacher_filter_closed)
             val archivedLabel = stringResource(R.string.hw_teacher_filter_archived)
@@ -196,6 +198,7 @@ fun HomeworkTeacherScreen(
                 val statuses = listOf(
                     null to allLabel,
                     "PUBLISHED" to publishedLabel,
+                    "SCHEDULED" to scheduledLabel,
                     "DRAFT" to draftLabel,
                     "CLOSED" to closedLabel,
                     "ARCHIVED" to archivedLabel
@@ -204,7 +207,8 @@ fun HomeworkTeacherScreen(
                     FilterChip(
                         selected = selectedStatusFilter == key,
                         onClick = { selectedStatusFilter = key },
-                        label = { Text(label) }
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("hw_teacher_filter_${key?.lowercase() ?: "all"}")
                     )
                 }
             }
@@ -240,6 +244,7 @@ fun HomeworkTeacherScreen(
                 val kind = HomeworkV2Kind.fromApi(hw.kind)
                 val statusColor = when (hw.status.uppercase()) {
                     "PUBLISHED" -> EmeraldGreen
+                    "SCHEDULED" -> ElectricBlue
                     "DRAFT" -> WarmAmber
                     "CLOSED" -> ElectricBlue
                     else -> TextMuted
@@ -310,7 +315,22 @@ fun HomeworkTeacherScreen(
                             )
                         }
 
+                        if (hw.status == "SCHEDULED" && hw.scheduledPublishAt != null) {
+                            Text(
+                                text = stringResource(
+                                    R.string.hw_teacher_scheduled_at,
+                                    formatScheduledPublishTimestamp(hw.scheduledPublishAt)
+                                ),
+                                color = ElectricBlue,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = tanweerTextSize(11f),
+                                modifier = Modifier.testTag("teacher_hw_scheduled_at_${hw.id}")
+                            )
+                        }
+
                         val publishBtnText = stringResource(R.string.hw_teacher_publish_btn)
+                        val rescheduleBtnText = stringResource(R.string.hw_teacher_reschedule_btn)
+                        val cancelScheduleBtnText = stringResource(R.string.hw_teacher_cancel_schedule_btn)
                         val deleteBtnText = stringResource(R.string.common_delete)
                         val reviewsBtnText = stringResource(R.string.hw_teacher_reviews_btn, hw.submittedCount)
                         val analyticsBtnText = stringResource(R.string.hw_teacher_analytics_btn)
@@ -320,7 +340,7 @@ fun HomeworkTeacherScreen(
                         val closeBtnText = stringResource(R.string.hw_teacher_close_btn)
                         val archiveBtnText = stringResource(R.string.hw_teacher_archive_btn)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (hw.status == "DRAFT") {
+                            if (hw.status == "DRAFT" || hw.status == "SCHEDULED") {
                                 item {
                                     GlassButton(
                                         text = publishBtnText,
@@ -339,6 +359,39 @@ fun HomeworkTeacherScreen(
                                         }
                                     )
                                 }
+                            }
+                            if (hw.status == "SCHEDULED") {
+                                item {
+                                    GlassOutlinedButton(
+                                        text = rescheduleBtnText,
+                                        size = GlassButtonSize.COMPACT,
+                                        borderColor = ElectricBlue,
+                                        textColor = ElectricBlue,
+                                        onClick = { rescheduleCandidate = hw },
+                                        modifier = Modifier.testTag("teacher_reschedule_btn_${hw.id}")
+                                    )
+                                }
+                                item {
+                                    GlassOutlinedButton(
+                                        text = cancelScheduleBtnText,
+                                        size = GlassButtonSize.COMPACT,
+                                        borderColor = RubyRed,
+                                        textColor = RubyRed,
+                                        onClick = {
+                                            scope.launch {
+                                                viewModel.homeworkV2Repository.cancelHomeworkScheduleV2(hw.id)
+                                                    .onSuccess {
+                                                        Toast.makeText(context, context.getString(R.string.hw_teacher_schedule_cancelled_toast), Toast.LENGTH_SHORT).show()
+                                                        reloadTeacherHomeworks()
+                                                    }
+                                                    .onFailure { Toast.makeText(context, it.message, Toast.LENGTH_SHORT).show() }
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("teacher_cancel_schedule_btn_${hw.id}")
+                                    )
+                                }
+                            }
+                            if (hw.status == "DRAFT") {
                                 item {
                                     GlassOutlinedButton(
                                         text = deleteBtnText,
@@ -349,7 +402,7 @@ fun HomeworkTeacherScreen(
                                     )
                                 }
                             }
-                            if (hw.status != "DRAFT") {
+                            if (hw.status != "DRAFT" && hw.status != "SCHEDULED") {
                                 item {
                                     GlassButton(
                                         text = reviewsBtnText,
@@ -374,7 +427,7 @@ fun HomeworkTeacherScreen(
                                     onClick = { viewModel.openHomeworkComposer(editHomeworkId = hw.id) }
                                 )
                             }
-                            if (hw.status != "DRAFT") {
+                            if (hw.status != "DRAFT" && hw.status != "SCHEDULED") {
                                 item {
                                     GlassOutlinedButton(
                                         text = versionsBtnText,
@@ -544,6 +597,31 @@ fun HomeworkTeacherScreen(
                     onClick = { versionHistoryTitle = null }
                 ) {
                     Text(stringResource(R.string.common_close), color = CyanAccent)
+                }
+            }
+        )
+    }
+
+    if (rescheduleCandidate != null) {
+        val target = rescheduleCandidate!!
+        SchedulePublishDialog(
+            initialMillis = target.scheduledPublishAt,
+            onDismiss = { rescheduleCandidate = null },
+            onConfirm = { newMillis ->
+                rescheduleCandidate = null
+                scope.launch {
+                    viewModel.homeworkV2Repository.scheduleHomeworkV2(target.id, newMillis)
+                        .onSuccess {
+                            Toast.makeText(context, context.getString(R.string.hw_teacher_rescheduled_toast), Toast.LENGTH_SHORT).show()
+                            reloadTeacherHomeworks()
+                        }
+                        .onFailure {
+                            Toast.makeText(
+                                context,
+                                it.message ?: context.getString(R.string.hwv2_repo_schedule_hw_err),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                 }
             }
         )

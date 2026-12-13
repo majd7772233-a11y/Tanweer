@@ -103,6 +103,8 @@ export async function dispatchHomeworkNotifications(
     type: HomeworkNotificationType;
     title: string;
     body: string;
+    titleEn?: string;
+    bodyEn?: string;
     homeworkId: string;
     groupId: string;
     dedupeKey: string;
@@ -135,8 +137,8 @@ export async function dispatchHomeworkNotifications(
     notificationIdsByUser.set(userId, ntfId);
     return db.prepare(
       `INSERT OR IGNORE INTO user_notifications (
-         id, user_id, type, title, body, encrypted_payload, related_id, created_at, group_id, dedupe_key
-       ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+         id, user_id, type, title, body, encrypted_payload, related_id, created_at, group_id, dedupe_key, title_en, body_en
+       ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`
     ).bind(
       ntfId,
       userId,
@@ -146,7 +148,9 @@ export async function dispatchHomeworkNotifications(
       params.homeworkId,
       now,
       params.groupId,
-      params.dedupeKey
+      params.dedupeKey,
+      params.titleEn?.trim() || null,
+      params.bodyEn?.trim() || null
     );
   });
 
@@ -167,6 +171,8 @@ export async function dispatchHomeworkNotifications(
         userIds: targetUsers,
         title: params.title,
         body: params.body,
+        titleEn: params.titleEn,
+        bodyEn: params.bodyEn,
         eventType: params.type,
         homeworkId: params.homeworkId,
         groupId: params.groupId,
