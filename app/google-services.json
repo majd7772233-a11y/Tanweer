@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "868981502329",
+    "project_id": "tanweer-b2e3d",
+    "storage_bucket": "tanweer-b2e3d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:868981502329:android:114ab10f3c27f1eb283fa8",
+        "android_client_info": {
+          "package_name": "com.magd.tanweer"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAvo5eSxW-UXWNx4u17opOr7QwzsSZK9sA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
