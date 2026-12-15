@@ -5,7 +5,9 @@ import android.util.Log
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import com.magd.tanweer.BuildConfig
+import com.magd.tanweer.data.model.NotificationPreferencesDto
 import com.magd.tanweer.data.model.RegisterPushTokenRequest
+import com.magd.tanweer.data.model.UpdateNotificationPreferencesRequest
 import com.magd.tanweer.data.remote.NetworkModule
 import com.magd.tanweer.data.remote.TanweerApiService
 import com.magd.tanweer.data.remote.UpdateLanguageRequest
@@ -16,11 +18,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /**
  * Coordinates Firebase Cloud Messaging token retrieval and server registration,
- * along with persisting the active UI language to the backend for localized pushes.
+ * along with persisting the active UI language and notification preferences to the backend.
  * Safely degrades to a no-op when google-services.json / FirebaseApp is absent.
  */
 object PushTokenSyncManager {
@@ -30,6 +33,7 @@ object PushTokenSyncManager {
     private const val KEY_LAST_SYNCED_TOKEN = "fcm_last_synced_push_token"
     private const val KEY_LAST_SYNCED_LANG = "fcm_last_synced_language"
     private const val KEY_LAST_SYNCED_USER_ID = "fcm_last_synced_user_id"
+    private const val KEY_REMOTE_MESSAGES_DELETED_RESYNC = "fcm_deleted_messages_resync_pending"
 
     private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -54,25 +58,29 @@ object PushTokenSyncManager {
         }
 
         return try {
-            suspendCancellableCoroutine { continuation ->
-                FirebaseMessaging.getInstance().token
-                    .addOnCompleteListener { task ->
-                        if (!continuation.isActive) return@addOnCompleteListener
-                        val resolved = if (task.isSuccessful) {
-                            task.result?.trim()?.takeIf { it.isNotEmpty() }
-                        } else {
-                            Log.w(TAG, "Failed fetching FCM token: ${task.exception?.message}")
-                            null
+            val timeoutMs = if (cached != null) 1_000L else 3_000L
+            val fetched = withTimeoutOrNull(timeoutMs) {
+                suspendCancellableCoroutine<String?> { continuation ->
+                    FirebaseMessaging.getInstance().token
+                        .addOnCompleteListener { task ->
+                            if (!continuation.isActive) return@addOnCompleteListener
+                            val resolved = if (task.isSuccessful) {
+                                task.result?.trim()?.takeIf { it.isNotEmpty() }
+                            } else {
+                                Log.w(TAG, "Failed fetching FCM token: ${task.exception?.message}")
+                                null
+                            }
+                            if (!resolved.isNullOrBlank()) {
+                                appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                    .edit()
+                                    .putString(KEY_CACHED_FCM_TOKEN, resolved)
+                                    .apply()
+                            }
+                            continuation.resume(resolved)
                         }
-                        if (!resolved.isNullOrBlank()) {
-                            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                                .edit()
-                                .putString(KEY_CACHED_FCM_TOKEN, resolved)
-                                .apply()
-                        }
-                        continuation.resume(resolved ?: cached)
-                    }
+                }
             }
+            fetched ?: cached
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (t: Throwable) {
@@ -87,7 +95,8 @@ object PushTokenSyncManager {
         userId: String? = null,
         language: String = AppLocaleManager.getLanguage(context),
         appVersion: String = BuildConfig.VERSION_NAME,
-        forcePushTokenSync: Boolean = false
+        forcePushTokenSync: Boolean = false,
+        explicitPushToken: String? = null
     ) {
         if (NetworkModule.currentAuthToken().isNullOrBlank()) return
 
@@ -115,7 +124,8 @@ object PushTokenSyncManager {
             }
         }
 
-        val token = fetchCurrentTokenOrNull(appContext)
+        val token = explicitPushToken?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fetchCurrentTokenOrNull(appContext)
         if (!token.isNullOrBlank() &&
             (forcePushTokenSync || userChanged || token != lastToken || normalizedLang != lastLang)
         ) {
@@ -144,6 +154,60 @@ object PushTokenSyncManager {
         }
     }
 
+    suspend fun syncNotificationPreferencesToServer(
+        notifyHomework: Boolean? = null,
+        notifyExams: Boolean? = null,
+        notifySchedule: Boolean? = null,
+        api: TanweerApiService = NetworkModule.apiService
+    ): NotificationPreferencesDto? {
+        if (NetworkModule.currentAuthToken().isNullOrBlank()) return null
+        return try {
+            val res = api.updateMyNotificationPreferences(
+                UpdateNotificationPreferencesRequest(
+                    notifyHomework = notifyHomework,
+                    notifyExams = notifyExams,
+                    notifySchedule = notifySchedule
+                )
+            )
+            if (res.isSuccessful && res.body()?.success == true) {
+                res.body()?.preferences
+            } else {
+                null
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (t: Throwable) {
+            Log.w(TAG, "Notification preferences sync failed: ${t.message}")
+            null
+        }
+    }
+
+    suspend fun fetchAndApplyNotificationPreferencesFromServer(
+        context: Context,
+        api: TanweerApiService = NetworkModule.apiService
+    ): NotificationPreferencesDto? {
+        if (NetworkModule.currentAuthToken().isNullOrBlank()) return null
+        return try {
+            val res = api.getMyNotificationPreferences()
+            val prefsBody = if (res.isSuccessful && res.body()?.success == true) res.body()?.preferences else null
+            if (prefsBody != null) {
+                val appContext = context.applicationContext
+                appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("notify_homework", prefsBody.notifyHomework)
+                    .putBoolean("notify_exams", prefsBody.notifyExams)
+                    .putBoolean("notify_schedule", prefsBody.notifySchedule)
+                    .apply()
+            }
+            prefsBody
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (t: Throwable) {
+            Log.w(TAG, "Notification preferences fetch failed: ${t.message}")
+            null
+        }
+    }
+
     fun onNewTokenReceived(
         context: Context,
         token: String,
@@ -161,18 +225,45 @@ object PushTokenSyncManager {
                 context = appContext,
                 api = api,
                 language = AppLocaleManager.getLanguage(appContext),
-                forcePushTokenSync = true
+                forcePushTokenSync = true,
+                explicitPushToken = clean
             )
         }
     }
 
-    fun clearLocalSyncState(context: Context) {
+    fun markRemoteMessagesDeletedPendingResync(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_REMOTE_MESSAGES_DELETED_RESYNC, true)
+            .apply()
+    }
+
+    fun hasPendingRemoteMessagesResync(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_REMOTE_MESSAGES_DELETED_RESYNC, false)
+
+    fun consumeRemoteMessagesDeletedResync(context: Context): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val pending = prefs.getBoolean(KEY_REMOTE_MESSAGES_DELETED_RESYNC, false)
+        if (pending) {
+            prefs.edit().remove(KEY_REMOTE_MESSAGES_DELETED_RESYNC).apply()
+        }
+        return pending
+    }
+
+    fun clearLocalSyncState(context: Context, clearCachedToken: Boolean = false) {
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_LAST_SYNCED_TOKEN)
             .remove(KEY_LAST_SYNCED_LANG)
             .remove(KEY_LAST_SYNCED_USER_ID)
+            .remove(KEY_REMOTE_MESSAGES_DELETED_RESYNC)
+            .apply {
+                if (clearCachedToken) remove(KEY_CACHED_FCM_TOKEN)
+            }
             .apply()
     }
 }

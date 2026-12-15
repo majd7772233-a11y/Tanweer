@@ -10,16 +10,17 @@ export type LessonProgressStage = 'OPENED' | 'IN_PROGRESS' | 'ALL_PAGES_VIEWED' 
 
 const PAGE_VIEW_RECEIPT_TTL_MS = 30 * 60_000;
 
+const LESSON_PROGRESS_PROOF_VERSION = 2;
+
 const READING_VS_MASTERY_DISCLAIMER =
-  'يمثل هذا المؤشر تقدم فتح ومشاهدة صفحات الدرس فقط، ولا يُعد إتقاناً تعليمياً أو تقييماً للواجبات.';
+  'يمثل هذا المؤشر توثيق جلب وفتح ملفات صفحات الدرس من الخادم فقط، ولا يُعد إثباتاً للقراءة الفعلية أو الإتقان التعليمي أو تقييماً للواجبات.';
 
 function resolveReceiptSecret(env?: Partial<Env>): string {
-  return (
-    env?.JWT_SECRET?.trim() ||
-    env?.SESSION_PEPPER?.trim() ||
-    env?.PASSWORD_PEPPER?.trim() ||
-    'tanweer-lesson-page-proof-default-v1'
-  );
+  const secret = env?.LESSON_PROGRESS_RECEIPT_SECRET?.trim() || '';
+  if (!secret) {
+    throw new Error('LESSON_PROGRESS_RECEIPT_SECRET_MISSING');
+  }
+  return secret;
 }
 
 function toBase64Url(input: string | Uint8Array): string {
@@ -81,21 +82,108 @@ export async function issueLessonPageViewReceipt(params: {
     exp: expiresAt,
   };
   const payloadB64 = toBase64Url(JSON.stringify(payload));
-  const sigB64 = await signReceiptPayload(payloadB64, resolveReceiptSecret(params.env));
+  const secret = resolveReceiptSecret(params.env);
+  const sigB64 = await signReceiptPayload(payloadB64, secret);
   const viewReceipt = `${payloadB64}.${sigB64}`;
   const tokenHash = await hashString(viewReceipt, '');
 
-  try {
-    await params.db.prepare(
-      `INSERT INTO lesson_page_view_receipts (
-         receipt_id, content_id, page_id, student_id, token_hash, issued_at, expires_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).bind(receiptId, params.contentId, params.pageId, params.studentId, tokenHash, now, expiresAt).run();
-  } catch {
-    // Allow lightweight test doubles without lesson_page_view_receipts table to rely on HMAC verification.
+  const insertResult = await params.db.prepare(
+    `INSERT INTO lesson_page_view_receipts (
+       receipt_id, content_id, page_id, student_id, token_hash, issued_at, expires_at, consumed_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`
+  ).bind(receiptId, params.contentId, params.pageId, params.studentId, tokenHash, now, expiresAt).run();
+
+  if (insertResult.meta && typeof insertResult.meta.changes === 'number' && insertResult.meta.changes !== 1) {
+    throw new Error('LESSON_PAGE_VIEW_RECEIPT_PERSIST_FAILED');
   }
 
   return { receiptId, viewReceipt, expiresAt };
+}
+
+function extractInternalMediaIdFromUrl(value: string): string | null {
+  try {
+    const parsed = new URL(value, 'https://tanweer.invalid');
+    const match = parsed.pathname.match(/^\/api\/v1\/media\/([A-Za-z0-9_-]+)(?:\.[A-Za-z0-9]+)?\/?$/);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Issues a single-use page-view receipt ONLY after media authorization and blob
+ * lookup have succeeded in handleGetMedia for an active student viewing a non-archived lesson.
+ */
+export async function issueMediaPageReceiptIfApplicable(params: {
+  db: D1Database;
+  env: Env;
+  userId: string;
+  mediaId: string;
+  requestedContentId?: string | null;
+  now?: number;
+}): Promise<{ receiptId: string; viewReceipt: string; expiresAt: number; contentId: string; pageId: string } | null> {
+  const liveUser = await isLiveActiveUser(params.userId, params.db);
+  if (!liveUser.ok || liveUser.role !== Role.STUDENT) {
+    return null;
+  }
+
+  const candidateRows = (await params.db.prepare(
+    `SELECT cm.id AS page_id, cm.content_id, cm.object_key, cm.url, c.group_id, c.status
+     FROM content_media cm
+     JOIN contents c ON c.id = cm.content_id
+     WHERE cm.id = ? OR cm.object_key = ? OR cm.url LIKE ?`
+  ).bind(params.mediaId, params.mediaId, `%${params.mediaId}%`).all<{
+    page_id: string;
+    content_id: string;
+    object_key: string | null;
+    url: string | null;
+    group_id: string;
+    status: string | null;
+  }>()).results || [];
+
+  const reqContentId = params.requestedContentId?.trim() || '';
+  const exactMatches = candidateRows.filter(row => {
+    if (String(row.status || 'PUBLISHED').toUpperCase() === 'ARCHIVED') return false;
+    if (reqContentId && row.content_id !== reqContentId) return false;
+    return (
+      row.page_id === params.mediaId ||
+      row.object_key === params.mediaId ||
+      (!!row.url && extractInternalMediaIdFromUrl(row.url) === params.mediaId)
+    );
+  });
+
+  if (exactMatches.length === 0) {
+    return null;
+  }
+
+  let matched: (typeof exactMatches)[number] | null = null;
+  for (const candidate of exactMatches) {
+    const member = await params.db.prepare(
+      `SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ? AND status = 'ACTIVE' LIMIT 1`
+    ).bind(candidate.group_id, params.userId).first();
+    if (member) {
+      matched = candidate;
+      break;
+    }
+  }
+  if (!matched) {
+    return null;
+  }
+
+  const issued = await issueLessonPageViewReceipt({
+    db: params.db,
+    env: params.env,
+    contentId: matched.content_id,
+    pageId: matched.page_id,
+    studentId: params.userId,
+    now: params.now ?? Date.now(),
+  });
+
+  return {
+    ...issued,
+    contentId: matched.content_id,
+    pageId: matched.page_id,
+  };
 }
 
 async function verifyLessonPageViewReceipt(params: {
@@ -104,14 +192,16 @@ async function verifyLessonPageViewReceipt(params: {
   token: string;
   contentId: string;
   studentId: string;
+  expectedPageId?: string;
   now: number;
-}): Promise<{ ok: true; pageId: string } | { ok: false; reason: string }> {
+}): Promise<{ ok: true; pageId: string; receiptId: string } | { ok: false; reason: string }> {
   const parts = params.token.trim().split('.');
   if (parts.length !== 2 || !parts[0] || !parts[1]) {
     return { ok: false, reason: 'MALFORMED_RECEIPT' };
   }
   const [payloadB64, sigB64] = parts;
-  const expectedSig = await signReceiptPayload(payloadB64, resolveReceiptSecret(params.env));
+  const secret = resolveReceiptSecret(params.env);
+  const expectedSig = await signReceiptPayload(payloadB64, secret);
   if (!timingSafeEqualStr(sigB64, expectedSig)) {
     return { ok: false, reason: 'INVALID_SIGNATURE' };
   }
@@ -138,38 +228,47 @@ async function verifyLessonPageViewReceipt(params: {
   if (parsed.cid !== params.contentId || parsed.sid !== params.studentId) {
     return { ok: false, reason: 'SCOPE_MISMATCH' };
   }
+  if (params.expectedPageId && parsed.pid !== params.expectedPageId) {
+    return { ok: false, reason: 'PAGE_MISMATCH' };
+  }
   if (params.now > parsed.exp) {
     return { ok: false, reason: 'RECEIPT_EXPIRED' };
   }
 
   const tokenHash = await hashString(params.token.trim(), '');
-  try {
-    const dbRow = await params.db.prepare(
-      `SELECT receipt_id, token_hash, expires_at FROM lesson_page_view_receipts
-       WHERE receipt_id = ? AND content_id = ? AND page_id = ? AND student_id = ? LIMIT 1`
-    ).bind(parsed.rid, params.contentId, parsed.pid, params.studentId).first<{
-      receipt_id: string;
-      token_hash: string;
-      expires_at: number;
-    } | null>();
-    if (dbRow === null) {
-      // Distinguish "table exists, receipt missing" vs mock DB returning null unconditionally
-      const probe = await params.db.prepare(
-        `SELECT COUNT(*) AS cnt FROM lesson_page_view_receipts`
-      ).first<{ cnt: number } | null>().catch(() => null);
-      if (probe && typeof probe.cnt === 'number') {
-        return { ok: false, reason: 'RECEIPT_NOT_FOUND' };
-      }
-    } else {
-      if (dbRow.token_hash !== tokenHash || params.now > Number(dbRow.expires_at)) {
-        return { ok: false, reason: 'RECEIPT_INVALID_OR_EXPIRED' };
-      }
-    }
-  } catch {
-    // Minimal unit test DBs without lesson_page_view_receipts rely on HMAC + payload binding.
+  const dbRow = await params.db.prepare(
+    `SELECT receipt_id, token_hash, expires_at, consumed_at
+     FROM lesson_page_view_receipts
+     WHERE receipt_id = ? AND content_id = ? AND page_id = ? AND student_id = ?
+     LIMIT 1`
+  ).bind(parsed.rid, params.contentId, parsed.pid, params.studentId).first<{
+    receipt_id: string;
+    token_hash: string;
+    expires_at: number;
+    consumed_at?: number | null;
+  } | null>();
+
+  if (!dbRow) {
+    return { ok: false, reason: 'RECEIPT_NOT_FOUND' };
+  }
+  if (dbRow.token_hash !== tokenHash || params.now > Number(dbRow.expires_at)) {
+    return { ok: false, reason: 'RECEIPT_INVALID_OR_EXPIRED' };
+  }
+  if (dbRow.consumed_at != null) {
+    return { ok: false, reason: 'RECEIPT_ALREADY_CONSUMED' };
   }
 
-  return { ok: true, pageId: parsed.pid };
+  const consumeRes = await params.db.prepare(
+    `UPDATE lesson_page_view_receipts
+     SET consumed_at = ?
+     WHERE receipt_id = ? AND content_id = ? AND page_id = ? AND student_id = ? AND consumed_at IS NULL`
+  ).bind(params.now, parsed.rid, params.contentId, parsed.pid, params.studentId).run();
+
+  if (consumeRes.meta && typeof consumeRes.meta.changes === 'number' && consumeRes.meta.changes !== 1) {
+    return { ok: false, reason: 'RECEIPT_ALREADY_CONSUMED' };
+  }
+
+  return { ok: true, pageId: parsed.pid, receiptId: parsed.rid };
 }
 
 async function computeAndPersistVerifiedProgress(params: {
@@ -177,7 +276,7 @@ async function computeAndPersistVerifiedProgress(params: {
   contentId: string;
   studentId: string;
   groupId: string;
-  verifiedNewPageIds: string[];
+  verifiedNewPages: Array<{ pageId: string; receiptId: string }>;
   now: number;
 }): Promise<{
   contentId: string;
@@ -196,7 +295,7 @@ async function computeAndPersistVerifiedProgress(params: {
   verifiedPageIds: string[];
   disclaimer: string;
 }> {
-  const { db, contentId, studentId, groupId, verifiedNewPageIds, now } = params;
+  const { db, contentId, studentId, groupId, verifiedNewPages, now } = params;
 
   const existing = await db.prepare(
     `SELECT first_viewed_at, last_verified_page_id, is_completed, completed_at, completion_method
@@ -210,15 +309,17 @@ async function computeAndPersistVerifiedProgress(params: {
     completion_method: string | null;
   }>();
 
-  for (const pageId of verifiedNewPageIds) {
+  for (const page of verifiedNewPages) {
     await db.prepare(
       `INSERT INTO student_content_page_views (
-         content_id, student_id, page_id, group_id, first_viewed_at, last_viewed_at, view_count
-       ) VALUES (?, ?, ?, ?, ?, ?, 1)
+         content_id, student_id, page_id, group_id, first_viewed_at, last_viewed_at, view_count, receipt_id, proof_version
+       ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
        ON CONFLICT(content_id, student_id, page_id) DO UPDATE SET
          last_viewed_at = excluded.last_viewed_at,
-         view_count = student_content_page_views.view_count + 1`
-    ).bind(contentId, studentId, pageId, groupId, now, now).run();
+         view_count = student_content_page_views.view_count + 1,
+         receipt_id = excluded.receipt_id,
+         proof_version = excluded.proof_version`
+    ).bind(contentId, studentId, page.pageId, groupId, now, now, page.receiptId, LESSON_PROGRESS_PROOF_VERSION).run();
   }
 
   const totalRow = await db.prepare(
@@ -230,18 +331,22 @@ async function computeAndPersistVerifiedProgress(params: {
     `SELECT DISTINCT spv.page_id
      FROM student_content_page_views spv
      JOIN content_media cm ON cm.content_id = spv.content_id AND cm.id = spv.page_id
-     WHERE spv.content_id = ? AND spv.student_id = ?`
-  ).bind(contentId, studentId).all<{ page_id: string }>()).results || [];
+     WHERE spv.content_id = ?
+       AND spv.student_id = ?
+       AND COALESCE(spv.proof_version, 0) >= ?
+       AND spv.receipt_id IS NOT NULL`
+  ).bind(contentId, studentId, LESSON_PROGRESS_PROOF_VERSION).all<{ page_id: string }>()).results || [];
 
   const verifiedPageIds = viewedRows.map(r => r.page_id);
   const viewedPages = verifiedPageIds.length;
   const lastVerifiedPageId =
-    verifiedNewPageIds[verifiedNewPageIds.length - 1] ?? existing?.last_verified_page_id ?? null;
+    verifiedNewPages[verifiedNewPages.length - 1]?.pageId ??
+    (verifiedPageIds.length > 0 ? existing?.last_verified_page_id ?? verifiedPageIds[verifiedPageIds.length - 1] : null);
 
   let progressPercent = 0;
   let progressStage: LessonProgressStage = 'OPENED';
   let isCompleted = false;
-  let completionMethod: string | null = existing?.completion_method ?? null;
+  let completionMethod: string | null = null;
   let completionPolicy = 'SERVER_VERIFIED_PAGES';
 
   if (totalPages === 0) {
@@ -254,7 +359,7 @@ async function computeAndPersistVerifiedProgress(params: {
     progressPercent = 100;
     progressStage = 'COMPLETED';
     isCompleted = true;
-    completionMethod = 'SERVER_VERIFIED_ALL_PAGES';
+    completionMethod = 'CONTENT_MEDIA_FETCHED';
   } else if (viewedPages > 0) {
     progressPercent = Math.max(1, Math.min(99, Math.round((viewedPages / totalPages) * 100)));
     progressStage = 'IN_PROGRESS';
@@ -283,11 +388,11 @@ async function computeAndPersistVerifiedProgress(params: {
        viewed_pages_count = excluded.viewed_pages_count,
        total_pages_count = excluded.total_pages_count,
        is_completed = excluded.is_completed,
-       completed_at = COALESCE(student_content_progress.completed_at, excluded.completed_at),
+       completed_at = CASE WHEN excluded.is_completed = 1 THEN COALESCE(student_content_progress.completed_at, excluded.completed_at) ELSE NULL END,
        completion_method = excluded.completion_method,
        progress_stage = excluded.progress_stage,
        completion_policy = excluded.completion_policy,
-       last_verified_page_id = COALESCE(excluded.last_verified_page_id, student_content_progress.last_verified_page_id),
+       last_verified_page_id = excluded.last_verified_page_id,
        updated_at = excluded.updated_at`
   ).bind(
     contentId,
@@ -371,22 +476,11 @@ export async function handleOpenLessonPage(
     return errorResponse('CONTENT_PAGE_NOT_FOUND', 'الصفحة المحددة لا تنتمي إلى هذا الدرس.', 404);
   }
 
-  const issued = await issueLessonPageViewReceipt({
-    db: env.DB,
-    env,
-    contentId,
-    pageId: page.id,
-    studentId: user.userId,
-    now: Date.now(),
-  });
-
-  return jsonResponse({
-    success: true,
-    verifiedPageId: page.id,
-    receiptId: issued.receiptId,
-    viewReceipt: issued.viewReceipt,
-    expiresAt: issued.expiresAt,
-  });
+  return errorResponse(
+    'MEDIA_FETCH_REQUIRED',
+    'لم يعد مسار فتح الصفحة يُصدر إيصالاً؛ يجب جلب ملف الوسائط الفعلي للصفحة من الخادم (/api/v1/media/...) للحصول على إيصال موثق.',
+    403
+  );
 }
 
 export async function handleRecordLessonPageView(
@@ -444,24 +538,43 @@ export async function handleRecordLessonPageView(
   if (!receiptToken) {
     return errorResponse(
       'UNVERIFIED_PAGE_VIEW_PROOF',
-      'يتطلب تسجيل مشاهدة الصفحة إيصال فتح موثق صادر من الخادم.',
+      'يتطلب تسجيل مشاهدة الصفحة إيصال جلب وسائط موثق صادر من الخادم.',
       403
     );
   }
 
   const now = Date.now();
-  const verification = await verifyLessonPageViewReceipt({
-    db: env.DB,
-    env,
-    token: receiptToken,
-    contentId,
-    studentId: user.userId,
-    now,
-  });
+  let verification: { ok: true; pageId: string; receiptId: string } | { ok: false; reason: string };
+  try {
+    verification = await verifyLessonPageViewReceipt({
+      db: env.DB,
+      env,
+      token: receiptToken,
+      contentId,
+      studentId: user.userId,
+      expectedPageId: page.id,
+      now,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg === 'LESSON_PROGRESS_RECEIPT_SECRET_MISSING') {
+      return errorResponse(
+        'LESSON_PROGRESS_CONFIG_ERROR',
+        'خدمة توثيق صفحات الدروس غير مهيأة حالياً لعدم توفر سر التحقق على الخادم.',
+        503
+      );
+    }
+    console.error('Lesson page receipt D1 verification failure:', err);
+    return errorResponse(
+      'LESSON_PROGRESS_VERIFICATION_UNAVAILABLE',
+      'تعذر التحقق من إيصال صفحة الدرس في قاعدة البيانات حالياً. حاول مجدداً.',
+      503
+    );
+  }
   if (!verification.ok || verification.pageId !== page.id) {
     return errorResponse(
       'UNVERIFIED_PAGE_VIEW_PROOF',
-      'إيصال مشاهدة صفحة الدرس غير صالح أو لا يطابق هذه الصفحة.',
+      'إيصال مشاهدة صفحة الدرس غير صالح أو مستهلك أو لا يطابق هذه الصفحة.',
       403
     );
   }
@@ -471,7 +584,7 @@ export async function handleRecordLessonPageView(
     contentId,
     studentId: user.userId,
     groupId: content.group_id,
-    verifiedNewPageIds: [page.id],
+    verifiedNewPages: [{ pageId: page.id, receiptId: verification.receiptId }],
     now,
   });
 
@@ -539,43 +652,62 @@ export async function handleRecordStudentContentProgress(
   if (rawPageIdsClaimed && receiptTokens.length === 0) {
     return errorResponse(
       'UNVERIFIED_PAGE_VIEW_PROOF',
-      'يتطلب تسجيل تقدم صفحات الدرس إيصال فتح موثق صادر من الخادم ولا يقبل المعرفات الخام.',
+      'يتطلب تسجيل تقدم صفحات الدرس إيصال جلب وسائط موثق صادر من الخادم ولا يقبل المعرفات الخام.',
       403
     );
   }
 
   const now = Date.now();
-  const verifiedReceiptPageIds = new Set<string>();
+  const verifiedByPageId = new Map<string, string>();
   for (const token of receiptTokens) {
-    const verification = await verifyLessonPageViewReceipt({
-      db: env.DB,
-      env,
-      token,
-      contentId,
-      studentId: user.userId,
-      now,
-    });
+    let verification: { ok: true; pageId: string; receiptId: string } | { ok: false; reason: string };
+    try {
+      verification = await verifyLessonPageViewReceipt({
+        db: env.DB,
+        env,
+        token,
+        contentId,
+        studentId: user.userId,
+        now,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'LESSON_PROGRESS_RECEIPT_SECRET_MISSING') {
+        return errorResponse(
+          'LESSON_PROGRESS_CONFIG_ERROR',
+          'خدمة توثيق صفحات الدروس غير مهيأة حالياً لعدم توفر سر التحقق على الخادم.',
+          503
+        );
+      }
+      console.error('Lesson progress receipt D1 verification failure:', err);
+      return errorResponse(
+        'LESSON_PROGRESS_VERIFICATION_UNAVAILABLE',
+        'تعذر التحقق من إيصالات صفحة الدرس في قاعدة البيانات حالياً. حاول مجدداً.',
+        503
+      );
+    }
     if (!verification.ok) {
       return errorResponse(
         'UNVERIFIED_PAGE_VIEW_PROOF',
-        'إيصال مشاهدة صفحة الدرس غير صالح أو منتهي الصلاحية.',
+        'إيصال مشاهدة صفحة الدرس غير صالح أو مستهلك أو منتهي الصلاحية.',
         403
       );
     }
-    verifiedReceiptPageIds.add(verification.pageId);
+    verifiedByPageId.set(verification.pageId, verification.receiptId);
   }
 
-  const verifiedNewPageIds: string[] = [];
-  if (verifiedReceiptPageIds.size > 0) {
-    const reqList = Array.from(verifiedReceiptPageIds);
+  const verifiedNewPages: Array<{ pageId: string; receiptId: string }> = [];
+  if (verifiedByPageId.size > 0) {
+    const reqList = Array.from(verifiedByPageId.keys());
     const ph = reqList.map(() => '?').join(',');
     const matchedRows = (await env.DB.prepare(
       `SELECT id FROM content_media WHERE content_id = ? AND (id IN (${ph}) OR object_key IN (${ph}))`
     ).bind(contentId, ...reqList, ...reqList).all<{ id: string }>()).results || [];
     for (const r of matchedRows) {
-      verifiedNewPageIds.push(r.id);
+      const rid = verifiedByPageId.get(r.id);
+      if (rid) verifiedNewPages.push({ pageId: r.id, receiptId: rid });
     }
-    if (verifiedNewPageIds.length === 0) {
+    if (verifiedNewPages.length === 0) {
       return errorResponse(
         'UNVERIFIED_PAGE_VIEW_PROOF',
         'إيصال المشاهدة لا يطابق أي صفحة فعلية في هذا الدرس.',
@@ -589,7 +721,7 @@ export async function handleRecordStudentContentProgress(
     contentId,
     studentId: user.userId,
     groupId: content.group_id,
-    verifiedNewPageIds,
+    verifiedNewPages,
     now,
   });
 
@@ -634,34 +766,68 @@ export async function handleGetMyContentProgress(
   }>();
 
   const pageViewRows = (await env.DB.prepare(
-    `SELECT content_id, page_id FROM student_content_page_views WHERE group_id = ? AND student_id = ?`
-  ).bind(groupId, user.userId).all<{ content_id: string; page_id: string }>()).results || [];
+    `SELECT spv.content_id, spv.page_id
+     FROM student_content_page_views spv
+     JOIN content_media cm ON cm.content_id = spv.content_id AND cm.id = spv.page_id
+     WHERE spv.group_id = ? AND spv.student_id = ?
+       AND COALESCE(spv.proof_version, 0) >= ?
+       AND spv.receipt_id IS NOT NULL`
+  ).bind(groupId, user.userId, LESSON_PROGRESS_PROOF_VERSION).all<{ content_id: string; page_id: string }>()).results || [];
 
   const pageIdsByContent = new Map<string, string[]>();
   for (const pv of pageViewRows) {
     const arr = pageIdsByContent.get(pv.content_id) || [];
-    arr.push(pv.page_id);
+    if (!arr.includes(pv.page_id)) arr.push(pv.page_id);
     pageIdsByContent.set(pv.content_id, arr);
   }
 
   return jsonResponse({
     success: true,
     disclaimer: READING_VS_MASTERY_DISCLAIMER,
-    items: (rows.results || []).map(row => ({
-      contentId: row.content_id,
-      groupId: row.group_id,
-      firstViewedAt: row.first_viewed_at,
-      lastViewedAt: row.last_viewed_at,
-      progressPercent: Number(row.progress_percent || 0),
-      viewedPagesCount: Number(row.viewed_pages_count || 0),
-      totalPagesCount: Number(row.total_pages_count || 0),
-      isCompleted: row.is_completed === 1,
-      completedAt: row.completed_at ?? null,
-      completionMethod: row.completion_method ?? null,
-      progressStage: row.progress_stage || (row.is_completed === 1 ? 'COMPLETED' : 'OPENED'),
-      completionPolicy: row.completion_policy || 'SERVER_VERIFIED_PAGES',
-      lastVerifiedPageId: row.last_verified_page_id ?? null,
-      verifiedPageIds: pageIdsByContent.get(row.content_id) || [],
-    })),
+    items: (rows.results || []).map(row => {
+      const verifiedPageIds = pageIdsByContent.get(row.content_id) || [];
+      const totalPages = Math.max(0, Number(row.total_pages_count || 0));
+      const verifiedCount = verifiedPageIds.length;
+      const isReadingOnly = totalPages === 0 || row.completion_policy === 'READING_ONLY_NO_PAGES';
+      const hasLegacyMismatch = !isReadingOnly && verifiedCount === 0 && (row.is_completed === 1 || Number(row.viewed_pages_count || 0) > 0);
+      const effectiveCompleted = !isReadingOnly && totalPages > 0 && verifiedCount >= totalPages && row.is_completed === 1;
+      const effectiveProgressPercent = isReadingOnly
+        ? 0
+        : effectiveCompleted
+          ? 100
+          : verifiedCount > 0 && totalPages > 0
+            ? Math.max(1, Math.min(99, Math.round((verifiedCount / totalPages) * 100)))
+            : 0;
+      const effectiveStage = isReadingOnly
+        ? 'OPENED'
+        : effectiveCompleted
+          ? 'COMPLETED'
+          : verifiedCount > 0
+            ? 'IN_PROGRESS'
+            : hasLegacyMismatch || row.completion_policy === 'LEGACY_UNVERIFIED_PAGES'
+              ? 'LEGACY_UNVERIFIED'
+              : (row.progress_stage || 'OPENED');
+
+      return {
+        contentId: row.content_id,
+        groupId: row.group_id,
+        firstViewedAt: row.first_viewed_at,
+        lastViewedAt: row.last_viewed_at,
+        progressPercent: effectiveProgressPercent,
+        viewedPagesCount: isReadingOnly ? 0 : verifiedCount,
+        totalPagesCount: totalPages,
+        isCompleted: effectiveCompleted,
+        completedAt: effectiveCompleted ? (row.completed_at ?? null) : null,
+        completionMethod: effectiveCompleted ? (row.completion_method ?? 'CONTENT_MEDIA_FETCHED') : null,
+        progressStage: effectiveStage,
+        completionPolicy: isReadingOnly
+          ? 'READING_ONLY_NO_PAGES'
+          : (hasLegacyMismatch || row.completion_policy === 'LEGACY_UNVERIFIED_PAGES')
+            ? 'LEGACY_UNVERIFIED_PAGES'
+            : 'SERVER_VERIFIED_PAGES',
+        lastVerifiedPageId: verifiedCount > 0 ? (row.last_verified_page_id ?? verifiedPageIds[verifiedPageIds.length - 1] ?? null) : null,
+        verifiedPageIds,
+      };
+    }),
   });
 }

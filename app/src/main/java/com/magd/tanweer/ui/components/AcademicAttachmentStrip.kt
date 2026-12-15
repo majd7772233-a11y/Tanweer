@@ -90,12 +90,19 @@ import kotlin.math.min
 
 private const val MAX_ATTACHMENT_BYTES = 30L * 1024L * 1024L
 
+private data class DownloadedAttachmentResult(
+    val file: File,
+    val viewReceipt: String? = null
+)
+
 /** Horizontal, scrollable attachment rail. No item is downloaded until it is opened. */
 @Composable
 internal fun AcademicAttachmentStrip(
     attachments: List<AcademicAttachmentItem>,
     modifier: Modifier = Modifier,
-    onAttachmentOpened: ((AcademicAttachmentItem) -> Unit)? = null
+    lessonContentId: String? = null,
+    onAttachmentOpened: ((AcademicAttachmentItem) -> Unit)? = null,
+    onAttachmentOpenedWithReceipt: ((AcademicAttachmentItem, String?) -> Unit)? = null
 ) {
     if (attachments.isEmpty()) return
     var selected by remember(attachments) { mutableStateOf<AcademicAttachmentItem?>(null) }
@@ -117,8 +124,12 @@ internal fun AcademicAttachmentStrip(
     selected?.let { attachment ->
         AcademicAttachmentViewerDialog(
             attachment = attachment,
+            lessonContentId = lessonContentId,
             onDismiss = { selected = null },
-            onOpened = { onAttachmentOpened?.invoke(attachment) }
+            onOpened = { receipt ->
+                onAttachmentOpened?.invoke(attachment)
+                onAttachmentOpenedWithReceipt?.invoke(attachment, receipt)
+            }
         )
     }
 }
@@ -185,8 +196,9 @@ private fun AttachmentTile(
 @Composable
 private fun AcademicAttachmentViewerDialog(
     attachment: AcademicAttachmentItem,
+    lessonContentId: String? = null,
     onDismiss: () -> Unit,
-    onOpened: () -> Unit = {}
+    onOpened: (String?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -217,16 +229,16 @@ private fun AcademicAttachmentViewerDialog(
         }
     }
 
-    LaunchedEffect(attachment.id, retryIndex, attachment.kind) {
+    LaunchedEffect(attachment.id, retryIndex, attachment.kind, lessonContentId) {
         if (downloadedFile == null) {
             isDownloading = true
             downloadError = null
-            runCatching { downloadAttachment(context, attachment) }
-                .onSuccess {
-                    downloadedFile = it
+            runCatching { downloadAttachment(context, attachment, lessonContentId) }
+                .onSuccess { result ->
+                    downloadedFile = result.file
                     if (!notifiedOpened) {
                         notifiedOpened = true
-                        onOpened()
+                        onOpened(result.viewReceipt)
                     }
                 }
                 .onFailure { downloadError = it.message ?: context.getString(R.string.academic_attachment_download_failed) }
@@ -424,7 +436,19 @@ private fun renderPdfPage(file: File, pageIndex: Int): RenderedPdfPage {
     }
 }
 
-private suspend fun downloadAttachment(context: Context, attachment: AcademicAttachmentItem): File =
+private fun appendContentIdQueryIfNeeded(rawUrl: String, lessonContentId: String?): String {
+    val cleanContentId = lessonContentId?.trim()?.takeIf { it.isNotEmpty() } ?: return rawUrl
+    if (!rawUrl.contains("/api/v1/media/", ignoreCase = true)) return rawUrl
+    val parsed = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return rawUrl
+    if (!parsed.getQueryParameter("contentId").isNullOrBlank()) return rawUrl
+    return parsed.buildUpon().appendQueryParameter("contentId", cleanContentId).build().toString()
+}
+
+private suspend fun downloadAttachment(
+    context: Context,
+    attachment: AcademicAttachmentItem,
+    lessonContentId: String? = null
+): DownloadedAttachmentResult =
     withContext(Dispatchers.IO) {
         val directory = File(context.cacheDir, "academic_attachments").apply { mkdirs() }
         val digest = MessageDigest.getInstance("SHA-256")
@@ -438,9 +462,15 @@ private suspend fun downloadAttachment(context: Context, attachment: AcademicAtt
                 else -> "bin"
             }
         val target = File(directory, "$digest.$extension")
-        if (target.exists() && target.length() > 0L) return@withContext target
+        val requiresFreshLessonReceipt = !lessonContentId.isNullOrBlank() &&
+            attachment.requiresAuth &&
+            attachment.uri.contains("/api/v1/media/", ignoreCase = true)
+        if (!requiresFreshLessonReceipt && target.exists() && target.length() > 0L) {
+            return@withContext DownloadedAttachmentResult(file = target, viewReceipt = null)
+        }
 
         val temp = File(directory, "$digest.part")
+        var capturedReceipt: String? = null
         try {
             val parsedUri = Uri.parse(attachment.uri)
             when (parsedUri.scheme?.lowercase()) {
@@ -455,7 +485,8 @@ private suspend fun downloadAttachment(context: Context, attachment: AcademicAtt
                     } ?: throw IOException(context.getString(R.string.academic_attachment_missing))
                 }
                 else -> {
-                    val request = Request.Builder().url(attachment.uri).get().build()
+                    val requestUrl = appendContentIdQueryIfNeeded(attachment.uri, lessonContentId)
+                    val request = Request.Builder().url(requestUrl).get().build()
                     NetworkModule.okHttpClient.newCall(request).execute().use { response ->
                         if (!response.isSuccessful) throw IOException(
                             when (response.code) {
@@ -465,6 +496,7 @@ private suspend fun downloadAttachment(context: Context, attachment: AcademicAtt
                                 else -> context.getString(R.string.academic_attachment_http_error, response.code)
                             }
                         )
+                        capturedReceipt = response.header("X-Tanweer-Page-Receipt")?.trim()?.takeIf { it.isNotEmpty() }
                         val body = response.body ?: throw IOException(context.getString(R.string.academic_attachment_empty))
                         if (body.contentLength() > MAX_ATTACHMENT_BYTES) {
                             throw IOException(context.getString(R.string.academic_attachment_too_large))
@@ -482,10 +514,15 @@ private suspend fun downloadAttachment(context: Context, attachment: AcademicAtt
                     }
                 }
             }
+            if (target.exists()) target.delete()
             if (!temp.renameTo(target)) throw IOException(context.getString(R.string.academic_attachment_cache_failed))
-            target
+            DownloadedAttachmentResult(file = target, viewReceipt = capturedReceipt)
         } catch (error: Exception) {
             temp.delete()
+            if (requiresFreshLessonReceipt && target.exists() && target.length() > 0L) {
+                // Allow cached offline viewing if the network is unavailable, without forging a receipt.
+                return@withContext DownloadedAttachmentResult(file = target, viewReceipt = null)
+            }
             throw error
         }
     }

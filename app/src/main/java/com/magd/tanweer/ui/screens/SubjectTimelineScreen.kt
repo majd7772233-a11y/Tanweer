@@ -428,13 +428,15 @@ fun SubjectTimelineScreen(
         AcademicContentPreviewDialog(
             content = item,
             onDismiss = { previewContent = null },
-            onAttachmentOpened = { attachment ->
+            onAttachmentOpened = { attachment, viewReceipt ->
                 if (currentUser?.role.equals("STUDENT", ignoreCase = true)) {
                     viewModel.recordLessonPageView(
                         contentId = item.id,
                         pageId = attachment.id,
                         groupId = activeGroupId,
-                        totalPagesCountHint = item.media.size
+                        totalPagesCountHint = item.media.size,
+                        viewReceipt = viewReceipt,
+                        attachmentUrl = attachment.uri
                     )
                 }
             }

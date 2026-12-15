@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import org.json.JSONObject
 import java.io.File
@@ -20,7 +22,8 @@ import java.util.UUID
 
 class HomeworkV2Repository(
     private val db: TanweerDatabase,
-    private val api: TanweerApiService = NetworkModule.apiService
+    private val api: TanweerApiService = NetworkModule.apiService,
+    private val mediaHttpClient: OkHttpClient = NetworkModule.okHttpClient
 ) {
     private val dao: HomeworkV2Dao = db.homeworkV2Dao()
     private val stringListAdapter = NetworkModule.moshi.adapter<List<String>>(
@@ -1067,29 +1070,62 @@ class HomeworkV2Repository(
             }
         }
 
+    private fun fetchReceiptFromMediaUrl(
+        mediaUrl: String,
+        contentId: String
+    ): String? {
+        val resolvedBase = NetworkModule.resolveApiUrl(mediaUrl).trim()
+        if (!resolvedBase.startsWith("http://", ignoreCase = true) &&
+            !resolvedBase.startsWith("https://", ignoreCase = true)
+        ) {
+            return null
+        }
+        val finalUrl = if (resolvedBase.contains("/api/v1/media/", ignoreCase = true) &&
+            !resolvedBase.contains("contentId=", ignoreCase = true)
+        ) {
+            val sep = if ('?' in resolvedBase) "&" else "?"
+            "${resolvedBase}${sep}contentId=${java.net.URLEncoder.encode(contentId, "UTF-8")}"
+        } else {
+            resolvedBase
+        }
+        val request = Request.Builder().url(finalUrl).get().build()
+        mediaHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw parseApiException(
+                    response.body?.string(),
+                    AppLocaleManager.str(R.string.hwv2_repo_lesson_page_err, "تعذر توثيق مشاهدة صفحة الدرس على الخادم")
+                )
+            }
+            return response.header("X-Tanweer-Page-Receipt")?.trim()?.takeIf { it.isNotEmpty() }
+        }
+    }
+
     suspend fun recordLessonPageView(
         contentId: String,
         pageId: String,
         studentId: String,
         groupId: String,
-        totalPagesCountHint: Int = 0
+        totalPagesCountHint: Int = 0,
+        preIssuedViewReceipt: String? = null,
+        attachmentUrl: String? = null
     ): Result<ContentProgressItem> = withContext(Dispatchers.IO) {
         try {
-            val openRes = api.openLessonPage(contentId, pageId)
-            val openBody = openRes.body()
-            if (!openRes.isSuccessful || openBody?.success != true || openBody.viewReceipt.isBlank()) {
-                return@withContext Result.failure(
-                    parseApiException(
-                        openRes.errorBody()?.string(),
-                        AppLocaleManager.str(R.string.hwv2_repo_lesson_page_err, "تعذر توثيق مشاهدة صفحة الدرس على الخادم")
+            val resolvedReceipt = preIssuedViewReceipt?.trim()?.takeIf { it.isNotEmpty() }
+                ?: attachmentUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { fetchReceiptFromMediaUrl(it, contentId) }
+                ?: return@withContext Result.failure(
+                    HomeworkV2ApiException(
+                        errorCode = "MEDIA_FETCH_REQUIRED",
+                        message = AppLocaleManager.str(
+                            R.string.hwv2_repo_lesson_page_err,
+                            "تعذر توثيق مشاهدة صفحة الدرس على الخادم"
+                        )
                     )
                 )
-            }
 
             val res = api.recordLessonPageView(
                 contentId = contentId,
                 pageId = pageId,
-                req = LessonPageViewRequest(viewReceipt = openBody.viewReceipt)
+                req = LessonPageViewRequest(viewReceipt = resolvedReceipt)
             )
             val body = res.body()
             if (res.isSuccessful && body?.success == true && body.progress != null) {

@@ -5,6 +5,7 @@ plugins {
   alias(libs.plugins.kotlin.kapt)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.moshix)
+  alias(libs.plugins.google.services)
 }
 
 // Optional public-facing About details are supplied locally or by CI; never commit personal contacts.

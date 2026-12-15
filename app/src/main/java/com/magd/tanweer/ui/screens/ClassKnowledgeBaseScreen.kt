@@ -370,13 +370,15 @@ fun ClassKnowledgeBaseScreen(
                                         totalPagesCount = item.media.size
                                     )
                                 },
-                                onAttachmentOpened = { attachment ->
+                                onAttachmentOpened = { attachment, viewReceipt ->
                                     if (currentUser?.role.equals("STUDENT", ignoreCase = true)) {
                                         viewModel.recordLessonPageView(
                                             contentId = item.id,
                                             pageId = attachment.id,
                                             groupId = activeGroupId,
-                                            totalPagesCountHint = item.media.size
+                                            totalPagesCountHint = item.media.size,
+                                            viewReceipt = viewReceipt,
+                                            attachmentUrl = attachment.uri
                                         )
                                     }
                                 },
@@ -526,7 +528,7 @@ internal fun KnowledgeContentCard(
     item: ContentItem,
     progress: com.magd.tanweer.data.model.ContentProgressItem? = null,
     onMarkOpened: (() -> Unit)? = null,
-    onAttachmentOpened: ((com.magd.tanweer.util.AcademicAttachmentItem) -> Unit)? = null,
+    onAttachmentOpened: ((com.magd.tanweer.util.AcademicAttachmentItem, String?) -> Unit)? = null,
     onRequestCorrection: () -> Unit
 ) {
     val hasPages = item.media.isNotEmpty()
@@ -597,7 +599,8 @@ internal fun KnowledgeContentCard(
             }
             AcademicAttachmentStrip(
                 attachments = attachments,
-                onAttachmentOpened = onAttachmentOpened
+                lessonContentId = item.id,
+                onAttachmentOpenedWithReceipt = onAttachmentOpened
             )
 
         }

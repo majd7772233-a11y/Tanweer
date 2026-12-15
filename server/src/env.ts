@@ -8,6 +8,7 @@ export interface Env {
   ENVIRONMENT?: string;
   FCM_PROJECT_ID?: string;
   FCM_SERVICE_ACCOUNT_JSON?: string;
+  LESSON_PROGRESS_RECEIPT_SECRET?: string;
 }
 
 export interface UserContext {

@@ -58,7 +58,7 @@ import { handleUploadGroupChatAttachment, handleGetGroupChatAttachment } from '.
 import { handleGetGroupChatPolls, handleCreateGroupChatPoll, handleVoteGroupChatPoll, handleCloseGroupChatPoll } from './services/groupChatFeatures';
 import { handleGetGroupChatTopics, handleCreateGroupChatTopic, handleGetGroupChatTopicMessages, handleSendGroupChatTopicMessage, handleCloseGroupChatTopic } from './services/groupChatTopics';
 import { handleReportPrivateMessage, handleMarkPrivateMessageDelivered, handleListPrivateContacts, handleUploadPrivateChatAttachment, handleGetPrivateChatAttachment, handleDeletePrivateChatAttachment, handleListPrivateConversations, handleCreatePrivateConversation, handleGetPrivateMessages, handleSendPrivateMessage, handleMarkPrivateConversationRead, handleUpdatePrivateConversationSettings, handleBlockPrivateUser, handleUnblockPrivateUser, handleSearchPrivateMessages, handleMarkPrivateConversationUnread } from './services/privateChat';
-import { handleGetProfile, handleUpdateProfile, handleUpdateMyLanguage, handleUpdateSchoolStudentStatus, handleRemoveSchoolStudentFromClass } from './services/users';
+import { handleGetProfile, handleUpdateProfile, handleUpdateMyLanguage, handleGetNotificationPreferences, handleUpdateNotificationPreferences, handleUpdateSchoolStudentStatus, handleRemoveSchoolStudentFromClass } from './services/users';
 import { handleGetMedia, handleUploadMedia } from './services/media';
 import { handleGetMyDevices, handleRevokeMyDevice, handleLogoutCurrentDevice, handleUpdatePushToken } from './services/devices';
 import { handleCreateRoleRequest, handleGetMyRoleRequests, handleGetRoleMetadata, handleRedeemRoleCode } from './services/roleRequests';
@@ -336,6 +336,10 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
   }
 
   // User Profile & Language Preference
+  if (path === '/api/v1/me/notification-preferences') {
+    if (method === 'GET') return handleGetNotificationPreferences(user, env);
+    if (method === 'PATCH' || method === 'PUT' || method === 'POST') return handleUpdateNotificationPreferences(user, request, env);
+  }
   if (path === '/api/v1/me/language' && (method === 'PATCH' || method === 'PUT' || method === 'POST')) {
     return handleUpdateMyLanguage(user, request, env);
   }

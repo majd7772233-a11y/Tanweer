@@ -21,6 +21,7 @@ import {
   handleOpenLessonPage,
   handleRecordLessonPageView,
   handleRecordStudentContentProgress,
+  issueMediaPageReceiptIfApplicable,
 } from '../src/services/lessonProgress';
 import {
   handleGetGradingPolicies,
@@ -116,6 +117,7 @@ class HardeningTestDb {
   ];
   studentContentPageViews: any[] = [];
   studentContentProgress: any[] = [];
+  lessonPageViewReceipts: any[] = [];
   notifications: any[] = [];
   devices: Array<{ device_id: string; user_id: string; push_token: string | null; last_seen: number }> = [
     { device_id: 'dev_stu1_a', user_id: 'stu_1', push_token: 'fcm_tok_stu1_valid', last_seen: 100 },
@@ -240,6 +242,12 @@ class HardeningTestDb {
         if (upper.startsWith('SELECT COUNT(*) AS TOTAL FROM CONTENTS')) {
           return { total: this.contents.filter(c => c.group_id === String(values[0]) && c.status === 'PUBLISHED').length } as T;
         }
+        if (upper.includes('FROM LESSON_PAGE_VIEW_RECEIPTS WHERE RECEIPT_ID = ?')) {
+          const [rid, cid, pid, sid] = values.map(String);
+          return (this.lessonPageViewReceipts.find(
+            r => r.receipt_id === rid && r.content_id === cid && r.page_id === pid && r.student_id === sid
+          ) || null) as T | null;
+        }
         return null;
       },
       all: async <T = any>(): Promise<{ results: T[] }> => {
@@ -329,12 +337,34 @@ class HardeningTestDb {
             .filter(Boolean);
           return { results: rows as T[] };
         }
+        if (upper.includes('FROM CONTENT_MEDIA CM') && upper.includes('JOIN CONTENTS C')) {
+          const needle = String(values[0]);
+          const rows = this.contentMedia
+            .filter(m => m.id === needle || m.object_key === needle || (m.url && m.url.includes(needle)))
+            .map(m => {
+              const c = this.contents.find(x => x.id === m.content_id);
+              return {
+                page_id: m.id,
+                content_id: m.content_id,
+                object_key: m.object_key ?? null,
+                url: m.url ?? null,
+                group_id: c?.group_id || 'g_10a',
+                status: c?.status || 'PUBLISHED',
+              };
+            });
+          return { results: rows as T[] };
+        }
         if (upper.includes('FROM STUDENT_CONTENT_PAGE_VIEWS SPV JOIN CONTENT_MEDIA CM')) {
           const [cid, sid] = values.map(String);
           const valid = new Set(this.contentMedia.filter(m => m.content_id === cid).map(m => m.id));
           return {
             results: this.studentContentPageViews
-              .filter(v => v.content_id === cid && v.student_id === sid && valid.has(v.page_id))
+              .filter(v =>
+                v.content_id === cid &&
+                v.student_id === sid &&
+                valid.has(v.page_id) &&
+                (!upper.includes('PROOF_VERSION') || (Number(v.proof_version ?? 0) >= 2 && Boolean(v.receipt_id)))
+              )
               .map(v => ({ page_id: v.page_id })) as T[],
           };
         }
@@ -423,11 +453,45 @@ class HardeningTestDb {
             created_at: values[9],
             updated_at: values[10],
           });
+        } else if (upper.startsWith('INSERT INTO LESSON_PAGE_VIEW_RECEIPTS')) {
+          this.lessonPageViewReceipts.push({
+            receipt_id: String(values[0]),
+            content_id: String(values[1]),
+            page_id: String(values[2]),
+            student_id: String(values[3]),
+            token_hash: String(values[4]),
+            issued_at: Number(values[5]),
+            expires_at: Number(values[6]),
+            consumed_at: null,
+          });
+        } else if (upper.startsWith('UPDATE LESSON_PAGE_VIEW_RECEIPTS SET CONSUMED_AT = ?')) {
+          const [consumedAt, rid, cid, pid, sid] = [Number(values[0]), String(values[1]), String(values[2]), String(values[3]), String(values[4])];
+          const row = this.lessonPageViewReceipts.find(
+            r => r.receipt_id === rid && r.content_id === cid && r.page_id === pid && r.student_id === sid && r.consumed_at == null
+          );
+          if (!row) return { success: true, meta: { changes: 0 } };
+          row.consumed_at = consumedAt;
+          return { success: true, meta: { changes: 1 } };
         } else if (upper.startsWith('INSERT INTO STUDENT_CONTENT_PAGE_VIEWS')) {
           const [cid, sid, pid] = [String(values[0]), String(values[1]), String(values[2])];
           const existing = this.studentContentPageViews.find(v => v.content_id === cid && v.student_id === sid && v.page_id === pid);
-          if (existing) existing.view_count = (existing.view_count || 1) + 1;
-          else this.studentContentPageViews.push({ content_id: cid, student_id: sid, page_id: pid, group_id: values[3], first_viewed_at: values[4], last_viewed_at: values[5], view_count: 1 });
+          if (existing) {
+            existing.view_count = (existing.view_count || 1) + 1;
+            existing.receipt_id = values[6] ?? existing.receipt_id;
+            existing.proof_version = values[7] ?? existing.proof_version ?? 2;
+          } else {
+            this.studentContentPageViews.push({
+              content_id: cid,
+              student_id: sid,
+              page_id: pid,
+              group_id: values[3],
+              first_viewed_at: values[4],
+              last_viewed_at: values[5],
+              receipt_id: values[6] ?? null,
+              proof_version: values[7] ?? 2,
+              view_count: 1,
+            });
+          }
         } else if (upper.startsWith('INSERT INTO STUDENT_CONTENT_PROGRESS')) {
           const [cid, sid] = [String(values[0]), String(values[1])];
           const existing = this.studentContentProgress.find(p => p.content_id === cid && p.student_id === sid);
@@ -449,6 +513,30 @@ class HardeningTestDb {
           };
           if (existing) Object.assign(existing, row);
           else this.studentContentProgress.push(row);
+        } else if (upper.startsWith('UPDATE HOMEWORKS SET PUBLISH_LOCK_TOKEN = ?')) {
+          const lockToken = String(values[0]);
+          const lockExp = Number(values[1]);
+          const now = Number(values[2]);
+          const hwId = String(values[3]);
+          const hw = this.homeworks.find(h => h.id === hwId);
+          if (!hw) return { success: true, meta: { changes: 0 } };
+          if (upper.includes('AND STATUS = ?')) {
+            if (hw.status !== String(values[4])) return { success: true, meta: { changes: 0 } };
+          }
+          if (hw.publish_lock_token && Number(hw.publish_lock_expires_at || 0) > now) {
+            return { success: true, meta: { changes: 0 } };
+          }
+          hw.publish_lock_token = lockToken;
+          hw.publish_lock_expires_at = lockExp;
+          return { success: true, meta: { changes: 1 } };
+        } else if (upper.startsWith('UPDATE HOMEWORKS SET PUBLISH_LOCK_TOKEN = NULL')) {
+          const hwId = String(values[values.length - 2]);
+          const lockToken = String(values[values.length - 1]);
+          const hw = this.homeworks.find(h => h.id === hwId && h.publish_lock_token === lockToken);
+          if (hw) {
+            hw.publish_lock_token = null;
+            hw.publish_lock_expires_at = null;
+          }
         } else if (upper.startsWith('UPDATE DEVICES SET PUSH_TOKEN = NULL')) {
           for (const d of this.devices) {
             if (d.user_id === String(values[0]) && d.device_id === String(values[1]) && d.push_token === String(values[2])) {
@@ -536,6 +624,8 @@ class HardeningTestDb {
             hw.grading_policy_id = values[17];
             hw.total_points = values[18];
             hw.published_version_id = values[20];
+            hw.publish_lock_token = null;
+            hw.publish_lock_expires_at = null;
           }
         } else if (upper.startsWith('INSERT INTO HOMEWORK_ATTEMPTS')) {
           this.homeworkAttempts.push({
@@ -892,7 +982,7 @@ describe('Homework System v2 Hardening Guarantees', () => {
 
   it('prevents lesson progress spoofing, handles 0-page READING_ONLY_NO_PAGES, and returns null on zero-denominator analytics', async () => {
     const db = new HardeningTestDb();
-    const env = { DB: db as any } as Env;
+    const env = { DB: db as any, LESSON_PROGRESS_RECEIPT_SECRET: 'test-lesson-secret' } as Env;
 
     // 1. Spoofing blocked + nonexistent/wrong-content page rejected 404 + unverified view rejected 403
     const wrongPage = await handleRecordLessonPageView(
@@ -914,6 +1004,11 @@ describe('Homework System v2 Hardening Guarantees', () => {
     expect(unforgedReject.status).toBe(403);
     expect(await unforgedReject.text()).toContain('UNVERIFIED_PAGE_VIEW_PROOF');
 
+    // Deprecated /open endpoint must refuse to mint receipts directly
+    const openRefused = await handleOpenLessonPage('cnt_pages', 'pg_1', stu1, env);
+    expect(openRefused.status).toBe(403);
+    expect(await openRefused.text()).toContain('MEDIA_FETCH_REQUIRED');
+
     // 0-page content returns READING_ONLY_NO_PAGES and isCompleted: false
     const zeroPageRes = await handleRecordStudentContentProgress(
       'cnt_zero_pages',
@@ -924,23 +1019,52 @@ describe('Homework System v2 Hardening Guarantees', () => {
     const zeroPageJson = (await zeroPageRes.json()) as any;
     expect(zeroPageJson.progress.completionPolicy).toBe('READING_ONLY_NO_PAGES');
     expect(zeroPageJson.progress.isCompleted).toBe(false);
-    expect(zeroPageJson.progress.disclaimer).toContain('مشاهدة صفحات الدرس فقط');
+    expect(zeroPageJson.progress.disclaimer).toContain('توثيق جلب وفتح ملفات صفحات الدرس');
 
-    // Viewing pg_1 twice counts as 1 distinct page (50% of 2 pages)
-    const openPg1Res = await handleOpenLessonPage('cnt_pages', 'pg_1', stu1, env);
-    expect(openPg1Res.status).toBe(200);
-    const { viewReceipt: pg1Receipt } = (await openPg1Res.json()) as any;
-    await handleRecordLessonPageView(
+    // Viewing pg_1 issues receipt ONLY via media delivery; receipt is single-use and distinct-page deduplicated
+    const issuedFirst = await issueMediaPageReceiptIfApplicable({
+      db: db as any,
+      env,
+      userId: stu1.userId,
+      mediaId: 'pg_1',
+      requestedContentId: 'cnt_pages',
+    });
+    expect(issuedFirst?.viewReceipt).toBeTruthy();
+    const firstView = await handleRecordLessonPageView(
       'cnt_pages',
       'pg_1',
       stu1,
       new Request('https://example.test/v', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ viewReceipt: pg1Receipt }),
+        body: JSON.stringify({ viewReceipt: issuedFirst!.viewReceipt }),
       }),
       env
     );
+    expect(firstView.status).toBe(200);
+
+    // Replaying the exact same single-use receipt must be rejected
+    const replayReject = await handleRecordLessonPageView(
+      'cnt_pages',
+      'pg_1',
+      stu1,
+      new Request('https://example.test/v', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ viewReceipt: issuedFirst!.viewReceipt }),
+      }),
+      env
+    );
+    expect(replayReject.status).toBe(403);
+
+    // Re-fetching pg_1 media and recording view counts as 1 distinct page (50% of 2 pages)
+    const issuedSecond = await issueMediaPageReceiptIfApplicable({
+      db: db as any,
+      env,
+      userId: stu1.userId,
+      mediaId: 'pg_1',
+      requestedContentId: 'cnt_pages',
+    });
     const repeatPg1 = await (await handleRecordLessonPageView(
       'cnt_pages',
       'pg_1',
@@ -948,7 +1072,7 @@ describe('Homework System v2 Hardening Guarantees', () => {
       new Request('https://example.test/v', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ viewReceipt: pg1Receipt }),
+        body: JSON.stringify({ viewReceipt: issuedSecond!.viewReceipt }),
       }),
       env
     )).json() as any;

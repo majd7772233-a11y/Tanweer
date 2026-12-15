@@ -358,6 +358,11 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         val app = getApplication<Application>()
         com.magd.tanweer.data.notifications.TanweerNotificationManager
             .setHomeworkNotificationsEnabled(app, notify)
+        if (currentUser.value != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                PushTokenSyncManager.syncNotificationPreferencesToServer(notifyHomework = notify)
+            }
+        }
     }
 
     fun setNotifySchedule(notify: Boolean) {
@@ -365,6 +370,11 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         val app = getApplication<Application>()
         com.magd.tanweer.data.notifications.TanweerNotificationManager
             .setScheduleNotificationsEnabled(app, notify)
+        if (currentUser.value != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                PushTokenSyncManager.syncNotificationPreferencesToServer(notifySchedule = notify)
+            }
+        }
     }
 
     fun setNotifyExams(notify: Boolean) {
@@ -372,6 +382,11 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         val app = getApplication<Application>()
         com.magd.tanweer.data.notifications.TanweerNotificationManager
             .setExamNotificationsEnabled(app, notify)
+        if (currentUser.value != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                PushTokenSyncManager.syncNotificationPreferencesToServer(notifyExams = notify)
+            }
+        }
     }
 
     fun triggerHaptic(type: com.magd.tanweer.util.TanweerHapticManager.HapticType = com.magd.tanweer.util.TanweerHapticManager.HapticType.CLICK) {
@@ -944,6 +959,21 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 if (!purged && dataGenerationVerified && _autoSyncEnabled.value) {
                     repository.mutationQueue.triggerDrain()
                 }
+                if (!purged && PushTokenSyncManager.consumeRemoteMessagesDeletedResync(getApplication())) {
+                    val activeGroup = getActiveGroupId()
+                    if (activeGroup.isNotBlank()) {
+                        syncHomeworks(activeGroup, isRefresh = true)
+                        syncExams(activeGroup, isRefresh = true)
+                    }
+                    viewModelScope.launch(Dispatchers.IO) {
+                        PushTokenSyncManager.syncLanguageAndPushToken(
+                            context = getApplication(),
+                            userId = db.userDao().getUserSync()?.id,
+                            language = _appLanguage.value,
+                            forcePushTokenSync = true
+                        )
+                    }
+                }
             } catch (e: Exception) {
                 android.util.Log.w("TanweerViewModel", "Foreground data-generation verification failed", e)
             }
@@ -1129,6 +1159,15 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 userId = user.id,
                 language = _appLanguage.value
             )
+            PushTokenSyncManager.fetchAndApplyNotificationPreferencesFromServer(getApplication())?.let { synced ->
+                _notifyHomework.value = synced.notifyHomework
+                _notifyExams.value = synced.notifyExams
+                _notifySchedule.value = synced.notifySchedule
+            }
+            if (PushTokenSyncManager.consumeRemoteMessagesDeletedResync(getApplication()) && groupId.isNotBlank()) {
+                syncHomeworks(groupId, isRefresh = true)
+                syncExams(groupId, isRefresh = true)
+            }
         }
 
         // Pull recent chat history for every server-confirmed active membership.
@@ -1809,7 +1848,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         contentId: String,
         pageId: String,
         groupId: String,
-        totalPagesCountHint: Int = 0
+        totalPagesCountHint: Int = 0,
+        viewReceipt: String? = null,
+        attachmentUrl: String? = null
     ) {
         val studentId = currentUser.value?.id?.takeIf { it.isNotBlank() } ?: return
         viewModelScope.launch {
@@ -1818,7 +1859,9 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 pageId = pageId,
                 studentId = studentId,
                 groupId = groupId,
-                totalPagesCountHint = totalPagesCountHint
+                totalPagesCountHint = totalPagesCountHint,
+                preIssuedViewReceipt = viewReceipt,
+                attachmentUrl = attachmentUrl
             )
         }
     }

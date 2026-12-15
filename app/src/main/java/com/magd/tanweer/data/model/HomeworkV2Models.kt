@@ -1925,3 +1925,23 @@ data class RegisterPushTokenResponse(
     val remotePushProvisioned: Boolean = false,
     val message: String? = null
 )
+
+@JsonClass(generateAdapter = true)
+data class NotificationPreferencesDto(
+    val notifyHomework: Boolean = true,
+    val notifyExams: Boolean = true,
+    val notifySchedule: Boolean = true
+)
+
+@JsonClass(generateAdapter = true)
+data class NotificationPreferencesResponse(
+    val success: Boolean = true,
+    val preferences: NotificationPreferencesDto = NotificationPreferencesDto()
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateNotificationPreferencesRequest(
+    val notifyHomework: Boolean? = null,
+    val notifyExams: Boolean? = null,
+    val notifySchedule: Boolean? = null
+)

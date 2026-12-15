@@ -31,6 +31,7 @@ class TanweerFirebaseMessagingService : FirebaseMessagingService() {
         val groupId = data["groupId"]?.trim()?.takeIf { it.isNotEmpty() }
         val deepLink = data["deepLink"]?.trim()?.takeIf { it.isNotEmpty() }
         val notificationId = data["notificationId"]?.trim()?.takeIf { it.isNotEmpty() }
+        val channelId = data["channelId"]?.trim()?.takeIf { it.isNotEmpty() }
 
         TanweerNotificationManager.showRemotePushNotification(
             context = applicationContext,
@@ -40,8 +41,15 @@ class TanweerFirebaseMessagingService : FirebaseMessagingService() {
             homeworkId = homeworkId,
             groupId = groupId,
             deepLink = deepLink,
-            notificationId = notificationId
+            notificationId = notificationId,
+            channelIdOverride = channelId
         )
+    }
+
+    override fun onDeletedMessages() {
+        super.onDeletedMessages()
+        Log.w(TAG, "FCM deleted pending messages; marking state for full server resync")
+        PushTokenSyncManager.markRemoteMessagesDeletedPendingResync(applicationContext)
     }
 
     companion object {

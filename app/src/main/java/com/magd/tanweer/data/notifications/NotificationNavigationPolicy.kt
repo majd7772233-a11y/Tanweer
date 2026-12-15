@@ -92,6 +92,22 @@ internal object NotificationNavigationPolicy {
         }
     }
 
+    internal fun isSafeDeepLinkUri(uri: Uri?): Boolean {
+        if (uri == null) return false
+        if (!uri.scheme.equals("tanweer", ignoreCase = true)) return false
+        val host = uri.host?.trim()?.lowercase(Locale.ROOT) ?: return false
+        if (host != "homework") return false
+        val rawPath = uri.encodedPath.orEmpty()
+        if (rawPath.contains("..") || rawPath.contains('\\')) return false
+        val segments = uri.pathSegments.orEmpty()
+        if (segments.size > 1) return false
+        val hwSegment = segments.firstOrNull()?.trim()
+        if (!hwSegment.isNullOrEmpty() && !isSafeEntityId(hwSegment)) return false
+        val qGroup = uri.getQueryParameter("groupId")?.trim()
+        if (!qGroup.isNullOrEmpty() && !isSafeEntityId(qGroup)) return false
+        return true
+    }
+
     internal fun parseTargetFromIntent(intent: Intent?): NotificationLaunchTarget? {
         if (intent == null) return null
 
@@ -102,31 +118,28 @@ internal object NotificationNavigationPolicy {
         val safeExtraHw = rawExtraHw?.trim()?.takeIf { isSafeEntityId(it) }
         val safeExtraGroup = rawExtraGroup?.trim()?.takeIf { isSafeEntityId(it) }
 
-        val uri: Uri? = intent.data ?: intent.getStringExtra("deepLink")?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            runCatching { Uri.parse(it) }.getOrNull()
+        val rawDeepLinkExtra = intent.getStringExtra("deepLink")?.trim()?.takeIf { it.isNotEmpty() }
+        val uri: Uri? = intent.data ?: rawDeepLinkExtra?.let {
+            runCatching { Uri.parse(it) }.getOrNull() ?: return null
         }
 
-        if (uri != null && uri.scheme.equals("tanweer", ignoreCase = true)) {
-            val host = uri.host?.trim()?.lowercase(Locale.ROOT)
+        if (uri != null) {
+            if (!isSafeDeepLinkUri(uri)) {
+                return null
+            }
             val segments = uri.pathSegments.orEmpty()
             val uriGroupId = uri.getQueryParameter("groupId")?.trim()?.takeIf { isSafeEntityId(it) } ?: safeExtraGroup
-
-            if (host == "homework") {
-                val rawHwSegment = segments.firstOrNull()?.trim()
-                val hwId = when {
-                    rawHwSegment.isNullOrEmpty() -> safeExtraHw
-                    isSafeEntityId(rawHwSegment) -> rawHwSegment
-                    else -> null
-                }
-                if (rawHwSegment != null && rawHwSegment.isNotEmpty() && !isSafeEntityId(rawHwSegment)) {
-                    return null
-                }
-                return NotificationLaunchTarget(
-                    destination = NotificationDestination.HOMEWORK,
-                    homeworkId = hwId,
-                    groupId = uriGroupId
-                )
+            val rawHwSegment = segments.firstOrNull()?.trim()
+            val hwId = when {
+                rawHwSegment.isNullOrEmpty() -> safeExtraHw
+                isSafeEntityId(rawHwSegment) -> rawHwSegment
+                else -> return null
             }
+            return NotificationLaunchTarget(
+                destination = NotificationDestination.HOMEWORK,
+                homeworkId = hwId,
+                groupId = uriGroupId
+            )
         }
 
         val explicitDestination = NotificationDestination.parse(

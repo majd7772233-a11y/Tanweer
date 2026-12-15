@@ -8,6 +8,7 @@ import { getGroupChatSendPermission } from './services/chat';
 import { handleGetOwnerBugReports, handleUpdateOwnerBugReport } from './services/bugReports';
 import { publishDueScheduledHomeworks } from './services/homeworkV2Teacher';
 import { retryPendingPushDeliveries } from './services/push';
+import { generateId } from './lib/ids';
 import {
   renderLoginHtml,
   renderDashboardHtml,
@@ -68,7 +69,8 @@ export default {
         headers: {
           'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, PATCH, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Device-Id, X-App-Version, Idempotency-Key',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Device-Id, X-App-Version, Idempotency-Key, X-Tanweer-Page-Receipt',
+          'Access-Control-Expose-Headers': 'X-Tanweer-Page-Receipt, X-Tanweer-Receipt-Id, X-Tanweer-Receipt-Expires-At, X-Tanweer-Content-Id, X-Tanweer-Page-Id',
         },
       });
     }
@@ -332,11 +334,85 @@ export default {
   },
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(
-      Promise.allSettled([
-        publishDueScheduledHomeworks(env),
-        retryPendingPushDeliveries(env),
-      ])
-    );
+    ctx.waitUntil(runScheduledCronJobs(env));
   },
 };
+
+export async function runScheduledCronJobs(env: Env, now = Date.now()): Promise<{
+  homework: { status: 'OK' | 'FAILED'; summary?: Awaited<ReturnType<typeof publishDueScheduledHomeworks>>; error?: string };
+  pushRetry: { status: 'OK' | 'FAILED'; summary?: Awaited<ReturnType<typeof retryPendingPushDeliveries>>; error?: string };
+}> {
+  const [hwResult, pushResult] = await Promise.allSettled([
+    publishDueScheduledHomeworks(env),
+    retryPendingPushDeliveries(env),
+  ]);
+
+  const homeworkOutcome = hwResult.status === 'fulfilled'
+    ? { status: 'OK' as const, summary: hwResult.value }
+    : {
+        status: 'FAILED' as const,
+        error: hwResult.reason instanceof Error ? hwResult.reason.message : String(hwResult.reason),
+      };
+
+  const pushOutcome = pushResult.status === 'fulfilled'
+    ? { status: 'OK' as const, summary: pushResult.value }
+    : {
+        status: 'FAILED' as const,
+        error: pushResult.reason instanceof Error ? pushResult.reason.message : String(pushResult.reason),
+      };
+
+  if (homeworkOutcome.status === 'FAILED') {
+    console.error('[CRON][publishDueScheduledHomeworks] FAILED:', homeworkOutcome.error);
+  } else {
+    console.info('[CRON][publishDueScheduledHomeworks] SUMMARY:', JSON.stringify(homeworkOutcome.summary));
+  }
+
+  if (pushOutcome.status === 'FAILED') {
+    console.error('[CRON][retryPendingPushDeliveries] FAILED:', pushOutcome.error);
+  } else {
+    console.info('[CRON][retryPendingPushDeliveries] SUMMARY:', JSON.stringify(pushOutcome.summary));
+  }
+
+  const persistCronLog = async (jobName: string, status: string, details: unknown, errorMessage: string | null) => {
+    try {
+      await env.DB.prepare(
+        `INSERT INTO cron_execution_log (id, job_name, status, details_json, error_message, executed_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).bind(
+        generateId('cron'),
+        jobName,
+        status,
+        details == null ? null : JSON.stringify(details),
+        errorMessage ? errorMessage.slice(0, 500) : null,
+        now
+      ).run();
+    } catch (logErr) {
+      console.error(`[CRON][${jobName}] Failed to write cron_execution_log:`, logErr);
+    }
+  };
+
+  await Promise.all([
+    persistCronLog(
+      'publish_due_scheduled_homeworks',
+      homeworkOutcome.status,
+      homeworkOutcome.summary ?? null,
+      homeworkOutcome.error ?? null
+    ),
+    persistCronLog(
+      'retry_pending_push_deliveries',
+      pushOutcome.status,
+      pushOutcome.summary ?? null,
+      pushOutcome.error ?? null
+    ),
+  ]);
+
+  return { homework: homeworkOutcome, pushRetry: pushOutcome };
+}
+
+
+
+
+
+
+
+

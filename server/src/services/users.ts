@@ -26,6 +26,29 @@ export async function handleGetProfile(user: UserContext, env: Env): Promise<Res
     12: 'الثالث الثانوي',
   };
 
+  let notifyHomework = true;
+  let notifyExams = true;
+  let notifySchedule = true;
+  try {
+    const prefRow = await env.DB.prepare(
+      `SELECT COALESCE(notify_homework, 1) AS notify_homework,
+              COALESCE(notify_exams, 1) AS notify_exams,
+              COALESCE(notify_schedule, 1) AS notify_schedule
+       FROM users WHERE id = ? LIMIT 1`
+    ).bind(user.userId).first<{
+      notify_homework?: number;
+      notify_exams?: number;
+      notify_schedule?: number;
+    }>();
+    if (prefRow) {
+      notifyHomework = Number(prefRow.notify_homework ?? 1) === 1;
+      notifyExams = Number(prefRow.notify_exams ?? 1) === 1;
+      notifySchedule = Number(prefRow.notify_schedule ?? 1) === 1;
+    }
+  } catch {
+    // Allow legacy schema queries without preference columns during rolling migration
+  }
+
   return jsonResponse({
     success: true,
     user: {
@@ -43,7 +66,13 @@ export async function handleGetProfile(user: UserContext, env: Env): Promise<Res
         issuesCount: contributions?.issues_count || 0,
         photosCount: contributions?.photos_count || 0,
       },
+      notificationPreferences: {
+        notifyHomework,
+        notifyExams,
+        notifySchedule,
+      },
     },
+
   });
 }
 
@@ -286,5 +315,100 @@ export async function handleUpdateMyLanguage(
     success: true,
     language: rawLang,
     message: rawLang === 'en' ? 'Language preference saved.' : 'تم حفظ تفضيل اللغة بنجاح.',
+  });
+}
+
+export async function handleGetNotificationPreferences(
+  user: UserContext,
+  env: Env
+): Promise<Response> {
+  const row = await env.DB.prepare(
+    `SELECT COALESCE(notify_homework, 1) AS notify_homework,
+            COALESCE(notify_exams, 1) AS notify_exams,
+            COALESCE(notify_schedule, 1) AS notify_schedule
+     FROM users WHERE id = ? LIMIT 1`
+  ).bind(user.userId).first<{
+    notify_homework: number;
+    notify_exams: number;
+    notify_schedule: number;
+  }>();
+
+  if (!row) {
+    return errorResponse('USER_NOT_FOUND', 'تعذر العثور على المستخدم.', 404);
+  }
+
+  return jsonResponse({
+    success: true,
+    preferences: {
+      notifyHomework: Number(row.notify_homework ?? 1) === 1,
+      notifyExams: Number(row.notify_exams ?? 1) === 1,
+      notifySchedule: Number(row.notify_schedule ?? 1) === 1,
+    },
+  });
+}
+
+export async function handleUpdateNotificationPreferences(
+  user: UserContext,
+  request: Request,
+  env: Env
+): Promise<Response> {
+  let body: { notifyHomework?: unknown; notifyExams?: unknown; notifySchedule?: unknown } = {};
+  try {
+    body = await request.json() as typeof body;
+  } catch {
+    return errorResponse('INVALID_INPUT', 'صيغة طلب تحديث تفضيلات الإشعارات غير صالحة.', 400);
+  }
+
+  const hasHomework = typeof body.notifyHomework === 'boolean';
+  const hasExams = typeof body.notifyExams === 'boolean';
+  const hasSchedule = typeof body.notifySchedule === 'boolean';
+  if (!hasHomework && !hasExams && !hasSchedule) {
+    return errorResponse('INVALID_PREFERENCES', 'يجب تحديد خيار واحد على الأقل لتفضيلات الإشعارات.', 422);
+  }
+
+  const current = await env.DB.prepare(
+    `SELECT COALESCE(notify_homework, 1) AS notify_homework,
+            COALESCE(notify_exams, 1) AS notify_exams,
+            COALESCE(notify_schedule, 1) AS notify_schedule
+     FROM users WHERE id = ? LIMIT 1`
+  ).bind(user.userId).first<{
+    notify_homework: number;
+    notify_exams: number;
+    notify_schedule: number;
+  }>();
+
+  if (!current) {
+    return errorResponse('USER_NOT_FOUND', 'تعذر العثور على المستخدم.', 404);
+  }
+
+  const notifyHomework = hasHomework ? Boolean(body.notifyHomework) : Number(current.notify_homework ?? 1) === 1;
+  const notifyExams = hasExams ? Boolean(body.notifyExams) : Number(current.notify_exams ?? 1) === 1;
+  const notifySchedule = hasSchedule ? Boolean(body.notifySchedule) : Number(current.notify_schedule ?? 1) === 1;
+  const now = Date.now();
+
+  const res = await env.DB.prepare(
+    `UPDATE users
+     SET notify_homework = ?, notify_exams = ?, notify_schedule = ?, updated_at = ?
+     WHERE id = ?`
+  ).bind(
+    notifyHomework ? 1 : 0,
+    notifyExams ? 1 : 0,
+    notifySchedule ? 1 : 0,
+    now,
+    user.userId
+  ).run();
+
+  if (res.meta && typeof res.meta.changes === 'number' && res.meta.changes !== 1) {
+    return errorResponse('PREFERENCES_UPDATE_FAILED', 'لم يؤكد الخادم حفظ تفضيلات الإشعارات.', 503);
+  }
+
+  return jsonResponse({
+    success: true,
+    preferences: {
+      notifyHomework,
+      notifyExams,
+      notifySchedule,
+    },
+    message: 'تم حفظ تفضيلات الإشعارات على الخادم بنجاح.',
   });
 }

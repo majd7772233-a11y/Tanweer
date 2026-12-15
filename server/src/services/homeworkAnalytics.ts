@@ -598,37 +598,44 @@ export async function handleGetTeacherHomeworkAnalytics(
   if (!auth.authorized) return auth.response!;
 
   let thresholds = await loadGradingThresholds(env.DB, hw.group_id);
-  let gradingPolicySource: 'VERSION_SNAPSHOT' | 'ACTIVE_POLICY' = 'ACTIVE_POLICY';
+  let gradingPolicySource: 'VERSION_SNAPSHOT' | 'LEGACY_INCOMPLETE_FALLBACK' | 'ACTIVE_POLICY' = 'ACTIVE_POLICY';
+  let snapshotCompleteness: 'COMPLETE' | 'LEGACY_INCOMPLETE' | 'UNVERSIONED_LEGACY' = hw.published_version_id
+    ? 'LEGACY_INCOMPLETE'
+    : 'UNVERSIONED_LEGACY';
   let versionNumber: number | null = null;
   if (hw.published_version_id) {
-    try {
-      const ver = await env.DB.prepare(
-        `SELECT version_number, grading_policy_snapshot_json FROM homework_versions WHERE id = ? LIMIT 1`
-      ).bind(hw.published_version_id).first<{
-        version_number: number | null;
-        grading_policy_snapshot_json: string | null;
-      }>();
-      if (ver?.version_number != null) versionNumber = Number(ver.version_number);
-      if (ver?.grading_policy_snapshot_json) {
-        const snapPolicy = JSON.parse(ver.grading_policy_snapshot_json) as Partial<GradingThresholds>;
-        if (
-          typeof snapPolicy.excellentMin === 'number' &&
-          typeof snapPolicy.veryGoodMin === 'number' &&
-          typeof snapPolicy.goodMin === 'number' &&
-          typeof snapPolicy.passMin === 'number'
-        ) {
-          thresholds = {
-            id: String(snapPolicy.id || 'snapshot'),
-            name: String(snapPolicy.name || DEFAULT_GRADING_THRESHOLDS.name),
-            excellentMin: Number(snapPolicy.excellentMin),
-            veryGoodMin: Number(snapPolicy.veryGoodMin),
-            goodMin: Number(snapPolicy.goodMin),
-            passMin: Number(snapPolicy.passMin),
-          };
-          gradingPolicySource = 'VERSION_SNAPSHOT';
-        }
+    const ver = await env.DB.prepare(
+      `SELECT version_number, grading_policy_snapshot_json, snapshot_completeness
+       FROM homework_versions WHERE id = ? LIMIT 1`
+    ).bind(hw.published_version_id).first<{
+      version_number: number | null;
+      grading_policy_snapshot_json: string | null;
+      snapshot_completeness?: string | null;
+    }>();
+    if (ver?.version_number != null) versionNumber = Number(ver.version_number);
+    if (ver?.grading_policy_snapshot_json) {
+      const snapPolicy = JSON.parse(ver.grading_policy_snapshot_json) as Partial<GradingThresholds>;
+      if (
+        typeof snapPolicy.excellentMin === 'number' &&
+        typeof snapPolicy.veryGoodMin === 'number' &&
+        typeof snapPolicy.goodMin === 'number' &&
+        typeof snapPolicy.passMin === 'number'
+      ) {
+        thresholds = {
+          id: String(snapPolicy.id || 'snapshot'),
+          name: String(snapPolicy.name || DEFAULT_GRADING_THRESHOLDS.name),
+          excellentMin: Number(snapPolicy.excellentMin),
+          veryGoodMin: Number(snapPolicy.veryGoodMin),
+          goodMin: Number(snapPolicy.goodMin),
+          passMin: Number(snapPolicy.passMin),
+        };
+        gradingPolicySource = 'VERSION_SNAPSHOT';
+        snapshotCompleteness = ver.snapshot_completeness === 'LEGACY_INCOMPLETE' ? 'LEGACY_INCOMPLETE' : 'COMPLETE';
       }
-    } catch {}
+    } else if (ver) {
+      gradingPolicySource = 'LEGACY_INCOMPLETE_FALLBACK';
+      snapshotCompleteness = 'LEGACY_INCOMPLETE';
+    }
   }
   const roster = (await env.DB.prepare(
     `SELECT u.id, u.full_name
@@ -745,6 +752,7 @@ export async function handleGetTeacherHomeworkAnalytics(
       totalPoints: Number(hw.total_points || 0),
       publishedVersionId: hw.published_version_id ?? null,
       versionNumber,
+      snapshotCompleteness,
     },
     thresholds,
     gradingPolicySource,

@@ -44,6 +44,8 @@ object TanweerNotificationManager {
     private const val PREF_NOTIFY_SCHEDULE = "notify_schedule"
     private const val PREF_HOMEWORK_REMINDER_IDS = "scheduled_homework_reminder_ids"
     private const val PREF_EXAM_REMINDER_IDS = "scheduled_exam_reminder_ids"
+    private const val PREF_SEEN_REMOTE_NOTIFICATION_IDS = "seen_remote_notification_ids"
+    private const val MAX_SEEN_REMOTE_IDS = 150
 
     private val notificationStateLock = Any()
     private val homeworkNotificationGeneration = AtomicLong(0L)
@@ -646,39 +648,98 @@ object TanweerNotificationManager {
         homeworkId: String? = null,
         groupId: String? = null,
         deepLink: String? = null,
-        notificationId: String? = null
+        notificationId: String? = null,
+        channelIdOverride: String? = null
     ) {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return
-        val prefs = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean(PREF_NOTIFY_HOMEWORK, true)) return
+
+        val normalizedType = type?.trim()?.uppercase(Locale.ROOT).orEmpty()
+        val preferenceKey = when {
+            normalizedType.startsWith("EXAM") -> PREF_NOTIFY_EXAMS
+            normalizedType.startsWith("SCHEDULE") -> PREF_NOTIFY_SCHEDULE
+            else -> PREF_NOTIFY_HOMEWORK
+        }
+        val destination = when {
+            normalizedType.startsWith("EXAM") -> NotificationDestination.EXAMS
+            normalizedType.startsWith("SCHEDULE") -> NotificationDestination.SCHEDULE
+            normalizedType.startsWith("CHAT") -> NotificationDestination.CHAT
+            else -> NotificationDestination.HOMEWORK
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val hasPermission = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!hasPermission) {
+                Log.w("TanweerNotifications", "Skipped remote push notification without POST_NOTIFICATIONS permission")
+                return
+            }
+        }
+
+        val cleanNotificationId = notificationId?.trim()?.takeIf { it.isNotEmpty() }
+        synchronized(notificationStateLock) {
+            val prefs = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean(preferenceKey, true)) return
+
+            if (cleanNotificationId != null) {
+                val existing = prefs.getString(PREF_SEEN_REMOTE_NOTIFICATION_IDS, "")
+                    .orEmpty()
+                    .split('\n')
+                    .filterTo(mutableListOf()) { it.isNotBlank() }
+                if (cleanNotificationId in existing) {
+                    return
+                }
+                existing.add(cleanNotificationId)
+                while (existing.size > MAX_SEEN_REMOTE_IDS) {
+                    existing.removeAt(0)
+                }
+                prefs.edit()
+                    .putString(PREF_SEEN_REMOTE_NOTIFICATION_IDS, existing.joinToString("\n"))
+                    .apply()
+            }
+        }
 
         initChannel(context)
-        val normalizedType = type?.trim()?.uppercase(Locale.ROOT).orEmpty()
-        val channelId = when {
+        val allowlistedChannels = setOf(
+            CHANNEL_ID,
+            CHANNEL_HOMEWORK_UPDATES,
+            CHANNEL_HOMEWORK_REMINDERS,
+            CHANNEL_HOMEWORK_REVIEWS
+        )
+        val channelId = channelIdOverride?.trim()?.takeIf { it in allowlistedChannels } ?: when {
             normalizedType == "HOMEWORK_REMINDER" || normalizedType.contains("REMINDER") -> CHANNEL_HOMEWORK_REMINDERS
             normalizedType == "HOMEWORK_RETURNED" ||
                 normalizedType.contains("GRADED") ||
                 normalizedType.contains("TEACHER_NOTE") ||
                 normalizedType.contains("REVIEW") -> CHANNEL_HOMEWORK_REVIEWS
-            else -> CHANNEL_HOMEWORK_UPDATES
+            destination == NotificationDestination.HOMEWORK -> CHANNEL_HOMEWORK_UPDATES
+            else -> CHANNEL_ID
         }
 
         val cleanHwId = homeworkId?.trim()?.takeIf { NotificationNavigationPolicy.isSafeEntityId(it) }
         val cleanGroupId = groupId?.trim()?.takeIf { NotificationNavigationPolicy.isSafeEntityId(it) }
-        val parsedUri = deepLink?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
-            runCatching { Uri.parse(raw) }.getOrNull()?.takeIf { it.scheme.equals("tanweer", ignoreCase = true) }
-        } ?: cleanHwId?.let { Uri.parse("tanweer://homework/$it") }
+        val safeDeepLinkUri = deepLink?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            runCatching { Uri.parse(raw) }.getOrNull()?.takeIf { NotificationNavigationPolicy.isSafeDeepLinkUri(it) }
+        }
+        val parsedUri = safeDeepLinkUri ?: if (destination == NotificationDestination.HOMEWORK) {
+            cleanHwId?.let { Uri.parse("tanweer://homework/$it") }
+        } else {
+            null
+        }
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = NotificationNavigationPolicy.activityLaunchFlags()
             data = parsedUri
-            putExtra(EXTRA_NAVIGATE_TO, NotificationDestination.HOMEWORK.extraValue)
-            if (cleanHwId != null) putExtra(EXTRA_HOMEWORK_ID, cleanHwId)
+            putExtra(EXTRA_NAVIGATE_TO, destination.extraValue)
+            if (cleanHwId != null && destination == NotificationDestination.HOMEWORK) {
+                putExtra(EXTRA_HOMEWORK_ID, cleanHwId)
+            }
             if (cleanGroupId != null) putExtra(EXTRA_GROUP_ID, cleanGroupId)
             if (normalizedType.isNotEmpty()) putExtra("type", normalizedType)
         }
-        val stableKey = notificationId?.takeIf { it.isNotBlank() }
+        val stableKey = cleanNotificationId
             ?: cleanHwId
             ?: "${normalizedType}_${cleanTitle}"
         val requestCode = (stableKey.hashCode() and 0x7FFFFFFF).let { if (it == 0) 3001 else it }
@@ -1070,6 +1131,7 @@ object TanweerNotificationManager {
                 .edit()
                 .remove(PREF_HOMEWORK_REMINDER_IDS)
                 .remove(PREF_EXAM_REMINDER_IDS)
+                .remove(PREF_SEEN_REMOTE_NOTIFICATION_IDS)
                 .apply()
         } catch (e: Exception) {
             Log.w("TanweerNotifications", "Could not cancel every account reminder during local reset", e)

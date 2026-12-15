@@ -343,9 +343,33 @@ async function computeDraftVersionHash(draftRow: any, draftQuestions: unknown[])
 }
 
 const PREVIEW_RECEIPT_TTL_MS = 30 * 60 * 1000;
+const PUBLISH_IDEMPOTENCY_LEASE_MS = 60 * 1000;
+const PUBLISH_LOCK_LEASE_MS = 60 * 1000;
 
+function extractDb(dbOrEnv: D1Database | Env): D1Database {
+  return 'DB' in dbOrEnv ? dbOrEnv.DB : dbOrEnv;
+}
+
+function isProductionEnv(dbOrEnv: D1Database | Env): boolean {
+  if (!('DB' in dbOrEnv)) return true;
+  const mode = String(dbOrEnv.ENVIRONMENT || '').trim().toLowerCase();
+  return mode !== 'test' && mode !== 'development';
+}
+
+function isMissingTableError(err: unknown): boolean {
+  return String((err as Error)?.message || '').toLowerCase().includes('no such table');
+}
+
+/**
+ * Publish idempotency state machine stored in `homework_publish_idempotency`
+ * with PRIMARY KEY(homework_id, version_id, idempotency_key):
+ *   - RESERVED (in memory after atomic claim) -> row holds status = 'PROCESSING' with updated_at lease
+ *   - PROCESSING (persisted active lease: now - COALESCE(updated_at, created_at) < PUBLISH_IDEMPOTENCY_LEASE_MS)
+ *     -> returns IN_PROGRESS; expired leases are atomically stolen via updated_at CAS
+ *   - COMPLETED -> row holds status = 'COMPLETED' and cached response_json
+ */
 async function reservePublishIdempotency(
-  db: D1Database,
+  dbOrEnv: D1Database | Env,
   homeworkId: string,
   versionId: string,
   idempotencyKey: string | null,
@@ -357,43 +381,87 @@ async function reservePublishIdempotency(
   | { state: 'IN_PROGRESS' }
 > {
   if (!idempotencyKey) return { state: 'NONE' };
+  const db = extractDb(dbOrEnv);
+  const scopeVersionId = versionId || 'INITIAL';
   try {
     const existing = await db.prepare(
-      `SELECT status, response_json FROM homework_publish_idempotency
-       WHERE homework_id = ? AND idempotency_key = ? LIMIT 1`
+      `SELECT status, response_json, created_at, updated_at
+       FROM homework_publish_idempotency
+       WHERE homework_id = ? AND version_id = ? AND idempotency_key = ?
+       LIMIT 1`
     )
-      .bind(homeworkId, idempotencyKey)
-      .first<{ status?: string; response_json?: string }>();
+      .bind(homeworkId, scopeVersionId, idempotencyKey)
+      .first<{ status?: string; response_json?: string; created_at?: number; updated_at?: number | null }>();
+
     if (existing) {
       if (existing.status === 'PROCESSING') {
-        return { state: 'IN_PROGRESS' };
-      }
-      if (existing.response_json && existing.response_json !== '{}') {
+        const leaseTs = Number(existing.updated_at ?? existing.created_at ?? 0);
+        if (now - leaseTs < PUBLISH_IDEMPOTENCY_LEASE_MS) {
+          return { state: 'IN_PROGRESS' };
+        }
+        // Stale orphaned PROCESSING lease -> atomic lease takeover using updated_at guard
+        const staleBefore = now - PUBLISH_IDEMPOTENCY_LEASE_MS;
+        const takeover = await db
+          .prepare(
+            `UPDATE homework_publish_idempotency
+             SET updated_at = ?, response_json = '{}'
+             WHERE homework_id = ? AND version_id = ? AND idempotency_key = ?
+               AND status = 'PROCESSING'
+               AND COALESCE(updated_at, created_at, 0) <= ?`
+          )
+          .bind(now, homeworkId, scopeVersionId, idempotencyKey, staleBefore)
+          .run();
+        if ((takeover.meta?.changes || 0) === 1) {
+          return { state: 'RESERVED' };
+        }
+      } else if (existing.status === 'COMPLETED' || (existing.response_json && existing.response_json !== '{}')) {
         return {
           state: 'COMPLETED',
           cachedResponse: parseJsonSafe<Record<string, unknown>>(existing.response_json, {}),
         };
       }
     }
+
     const ins = await db
       .prepare(
         `INSERT OR IGNORE INTO homework_publish_idempotency (
            homework_id, version_id, idempotency_key, response_json, status, created_at, updated_at
          ) VALUES (?, ?, ?, '{}', 'PROCESSING', ?, ?)`
       )
-      .bind(homeworkId, versionId, idempotencyKey, now, now)
+      .bind(homeworkId, scopeVersionId, idempotencyKey, now, now)
       .run();
     if (ins.meta?.changes === 1) {
       return { state: 'RESERVED' };
     }
+
     const raced = await db
       .prepare(
-        `SELECT status, response_json FROM homework_publish_idempotency
-         WHERE homework_id = ? AND idempotency_key = ? LIMIT 1`
+        `SELECT status, response_json, created_at, updated_at
+         FROM homework_publish_idempotency
+         WHERE homework_id = ? AND version_id = ? AND idempotency_key = ?
+         LIMIT 1`
       )
-      .bind(homeworkId, idempotencyKey)
-      .first<{ status?: string; response_json?: string }>();
+      .bind(homeworkId, scopeVersionId, idempotencyKey)
+      .first<{ status?: string; response_json?: string; created_at?: number; updated_at?: number | null }>();
+
     if (raced?.status === 'PROCESSING') {
+      const leaseTs = Number(raced.updated_at ?? raced.created_at ?? 0);
+      if (now - leaseTs >= PUBLISH_IDEMPOTENCY_LEASE_MS) {
+        const staleBefore = now - PUBLISH_IDEMPOTENCY_LEASE_MS;
+        const takeover = await db
+          .prepare(
+            `UPDATE homework_publish_idempotency
+             SET updated_at = ?, response_json = '{}'
+             WHERE homework_id = ? AND version_id = ? AND idempotency_key = ?
+               AND status = 'PROCESSING'
+               AND COALESCE(updated_at, created_at, 0) <= ?`
+          )
+          .bind(now, homeworkId, scopeVersionId, idempotencyKey, staleBefore)
+          .run();
+        if ((takeover.meta?.changes || 0) === 1) {
+          return { state: 'RESERVED' };
+        }
+      }
       return { state: 'IN_PROGRESS' };
     }
     if (raced?.response_json && raced.response_json !== '{}') {
@@ -403,14 +471,16 @@ async function reservePublishIdempotency(
       };
     }
     return { state: 'IN_PROGRESS' };
-  } catch {
-    // Fallback if idempotency table or columns absent in lightweight unit test doubles
-    return { state: 'NONE' };
+  } catch (err) {
+    if (!isProductionEnv(dbOrEnv) && isMissingTableError(err)) {
+      return { state: 'NONE' };
+    }
+    throw err;
   }
 }
 
 async function finalizePublishIdempotency(
-  db: D1Database,
+  dbOrEnv: D1Database | Env,
   homeworkId: string,
   versionId: string,
   idempotencyKey: string | null,
@@ -418,52 +488,69 @@ async function finalizePublishIdempotency(
   now: number
 ): Promise<void> {
   if (!idempotencyKey) return;
+  const db = extractDb(dbOrEnv);
+  const scopeVersionId = versionId || 'INITIAL';
+  const payloadJson = JSON.stringify(responsePayload);
   try {
     const upd = await db
       .prepare(
         `UPDATE homework_publish_idempotency
-         SET version_id = ?, response_json = ?, status = 'COMPLETED', updated_at = ?
-         WHERE homework_id = ? AND idempotency_key = ?`
+         SET response_json = ?, status = 'COMPLETED', updated_at = ?
+         WHERE homework_id = ? AND version_id = ? AND idempotency_key = ?`
       )
-      .bind(versionId, JSON.stringify(responsePayload), now, homeworkId, idempotencyKey)
+      .bind(payloadJson, now, homeworkId, scopeVersionId, idempotencyKey)
       .run();
     if ((upd.meta?.changes || 0) === 0) {
-      await db
+      const ins = await db
         .prepare(
           `INSERT OR IGNORE INTO homework_publish_idempotency (
-             homework_id, version_id, idempotency_key, response_json, created_at
-           ) VALUES (?, ?, ?, ?, ?)`
+             homework_id, version_id, idempotency_key, response_json, status, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, 'COMPLETED', ?, ?)`
         )
-        .bind(homeworkId, versionId, idempotencyKey, JSON.stringify(responsePayload), now)
+        .bind(homeworkId, scopeVersionId, idempotencyKey, payloadJson, now, now)
         .run();
+      if ((ins.meta?.changes || 0) === 0 && isProductionEnv(dbOrEnv)) {
+        throw new Error(`Failed to finalize publish idempotency record for ${homeworkId}:${scopeVersionId}`);
+      }
     }
-  } catch {
-    // Ignore in minimal mock DBs
+  } catch (err) {
+    if (!isProductionEnv(dbOrEnv) && isMissingTableError(err)) {
+      return;
+    }
+    throw err;
   }
 }
 
 async function releasePublishIdempotency(
-  db: D1Database,
+  dbOrEnv: D1Database | Env,
   homeworkId: string,
+  versionId: string,
   idempotencyKey: string | null
 ): Promise<void> {
   if (!idempotencyKey) return;
+  const db = extractDb(dbOrEnv);
+  const scopeVersionId = versionId || 'INITIAL';
   try {
     await db
       .prepare(
         `DELETE FROM homework_publish_idempotency
-         WHERE homework_id = ? AND idempotency_key = ? AND status = 'PROCESSING'`
+         WHERE homework_id = ? AND version_id = ? AND idempotency_key = ? AND status = 'PROCESSING'`
       )
-      .bind(homeworkId, idempotencyKey)
+      .bind(homeworkId, scopeVersionId, idempotencyKey)
       .run();
-  } catch {}
+  } catch (err) {
+    if (!isProductionEnv(dbOrEnv) && isMissingTableError(err)) {
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function validateAndPersistQuestions(params: {
   db: D1Database;
   user: UserContext;
   homeworkId: string;
-  versionId: string;
+  versionId: string | null;
   subjectId: string;
   questions: QuestionInput[];
   replaceExistingInDraft: boolean;
@@ -864,16 +951,19 @@ async function publishHomeworkInternal(
     publishReason?: string | null;
     notificationType?: 'HOMEWORK_PUBLISHED' | 'HOMEWORK_UPDATED';
     idempotencyKey?: string | null;
+    idempotencyVersionId?: string | null;
     isExistingDraftVersion?: boolean;
+    assignUnversionedQuestions?: boolean;
     expectedCurrentStatus?: 'DRAFT' | 'SCHEDULED' | null;
     skipIdempotencyReserve?: boolean;
   }
 ): Promise<{ alreadyProcessed: boolean; inProgress?: boolean; statusConflict?: boolean; cachedResponse?: Record<string, unknown> }> {
-  const db: D1Database = 'DB' in dbOrEnv ? dbOrEnv.DB : dbOrEnv;
+  const db = extractDb(dbOrEnv);
+  const idempotencyScopeVersionId = data.idempotencyVersionId || (data.isExistingDraftVersion ? data.versionId : 'INITIAL');
 
   let reservedHere = false;
   if (data.idempotencyKey && !data.skipIdempotencyReserve) {
-    const reservation = await reservePublishIdempotency(db, data.homeworkId, data.versionId, data.idempotencyKey, data.now);
+    const reservation = await reservePublishIdempotency(dbOrEnv, data.homeworkId, idempotencyScopeVersionId, data.idempotencyKey, data.now);
     if (reservation.state === 'IN_PROGRESS') {
       return { alreadyProcessed: false, inProgress: true };
     }
@@ -883,21 +973,37 @@ async function publishHomeworkInternal(
     reservedHere = reservation.state === 'RESERVED';
   }
 
+  const lockToken = generateId('publock');
+  const lockExpiresAt = data.now + PUBLISH_LOCK_LEASE_MS;
+  let lockClaimed = false;
+
   try {
-    if (data.expectedCurrentStatus) {
-      const claim = await db
-        .prepare(
-          `UPDATE homeworks
-           SET status = 'PUBLISHED', updated_at = ?
-           WHERE id = ? AND status = ?`
-        )
-        .bind(data.now, data.homeworkId, data.expectedCurrentStatus)
-        .run();
-      if ((claim.meta?.changes || 0) !== 1) {
-        if (reservedHere) await releasePublishIdempotency(db, data.homeworkId, data.idempotencyKey ?? null);
-        return { alreadyProcessed: false, statusConflict: true };
-      }
+    // Atomically acquire exclusive publish lock on homeworks BEFORE mutating questions, version rows, or status.
+    // Status NEVER changes to PUBLISHED until the atomic batch below commits!
+    const claimStmt = data.expectedCurrentStatus
+      ? db
+          .prepare(
+            `UPDATE homeworks
+             SET publish_lock_token = ?, publish_lock_expires_at = ?, updated_at = ?
+             WHERE id = ? AND status = ?
+               AND (publish_lock_token IS NULL OR COALESCE(publish_lock_expires_at, 0) <= ?)`
+          )
+          .bind(lockToken, lockExpiresAt, data.now, data.homeworkId, data.expectedCurrentStatus, data.now)
+      : db
+          .prepare(
+            `UPDATE homeworks
+             SET publish_lock_token = ?, publish_lock_expires_at = ?, updated_at = ?
+             WHERE id = ?
+               AND (publish_lock_token IS NULL OR COALESCE(publish_lock_expires_at, 0) <= ?)`
+          )
+          .bind(lockToken, lockExpiresAt, data.now, data.homeworkId, data.now);
+
+    const claim = await claimStmt.run();
+    if ((claim.meta?.changes || 0) !== 1) {
+      if (reservedHere) await releasePublishIdempotency(dbOrEnv, data.homeworkId, idempotencyScopeVersionId, data.idempotencyKey ?? null);
+      return { alreadyProcessed: false, statusConflict: true };
     }
+    lockClaimed = true;
 
     const gradingPolicy = await loadGradingThresholds(db, data.groupId);
     const policySnapshotJson = JSON.stringify(gradingPolicy);
@@ -930,6 +1036,16 @@ async function publishHomeworkInternal(
     });
 
     const stmts: D1PreparedStatement[] = [];
+
+    // Bind unversioned draft questions to this version INSIDE the atomic batch
+    if (data.assignUnversionedQuestions) {
+      stmts.push(
+        db.prepare(
+          `UPDATE homework_questions SET version_id = ?, updated_at = ?
+           WHERE homework_id = ? AND (version_id IS NULL OR version_id = '')`
+        ).bind(data.versionId, data.now, data.homeworkId)
+      );
+    }
 
     // Mark previously published versions as SUPERSEDED without ever mutating their snapshots
     stmts.push(
@@ -1030,7 +1146,7 @@ async function publishHomeworkInternal(
       );
     }
 
-    // Keep parameter indices [0..22] stable for test adapters; clear scheduled_* with literals.
+    // Keep parameter indices [0..22] stable for test adapters; clear scheduled & lock fields with literals.
     stmts.push(
       db.prepare(
         `UPDATE homeworks
@@ -1055,6 +1171,10 @@ async function publishHomeworkInternal(
              status = 'PUBLISHED',
              scheduled_publish_at = NULL,
              scheduled_by = NULL,
+             publish_lock_token = NULL,
+             publish_lock_expires_at = NULL,
+             publish_failure_reason = NULL,
+             publish_failed_at = NULL,
              is_official = 1,
              total_points = ?,
              published_at = COALESCE(published_at, ?),
@@ -1095,6 +1215,7 @@ async function publishHomeworkInternal(
       for (const s of stmts) await s.run();
     }
 
+    // Notifications ONLY run after atomic D1 batch commit succeeds!
     const notifType = data.notificationType ?? 'HOMEWORK_PUBLISHED';
     const studentRows = (await db.prepare(
       `SELECT gm.user_id
@@ -1131,9 +1252,9 @@ async function publishHomeworkInternal(
       gradingPolicySnapshot: gradingPolicy,
     };
     await finalizePublishIdempotency(
-      db,
+      dbOrEnv,
       data.homeworkId,
-      data.versionId,
+      idempotencyScopeVersionId,
       data.idempotencyKey ?? null,
       responsePayload,
       data.now
@@ -1141,8 +1262,26 @@ async function publishHomeworkInternal(
 
     return { alreadyProcessed: false };
   } catch (err) {
+    if (lockClaimed) {
+      const reason = String((err as Error)?.message || 'PUBLISH_BATCH_FAILED').slice(0, 300);
+      try {
+        await db.prepare(
+          `UPDATE homeworks
+           SET publish_lock_token = NULL,
+               publish_lock_expires_at = NULL,
+               publish_failure_reason = ?,
+               publish_failed_at = ?,
+               updated_at = ?
+           WHERE id = ? AND publish_lock_token = ?`
+        ).bind(reason, data.now, data.now, data.homeworkId, lockToken).run();
+      } catch (unlockErr) {
+        console.error('Failed to release homework publish lock after error:', data.homeworkId, unlockErr);
+      }
+    }
     if (reservedHere) {
-      await releasePublishIdempotency(db, data.homeworkId, data.idempotencyKey ?? null);
+      await releasePublishIdempotency(dbOrEnv, data.homeworkId, idempotencyScopeVersionId, data.idempotencyKey ?? null).catch(
+        relErr => console.error('Failed to release publish idempotency lock:', data.homeworkId, relErr)
+      );
     }
     throw err;
   }
@@ -1402,7 +1541,7 @@ export async function handleCreateHomeworkV2(
 
   let reservationState: 'NONE' | 'RESERVED' | 'COMPLETED' | 'IN_PROGRESS' = 'NONE';
   if (requestedPublish && idempotencyKey) {
-    const resv = await reservePublishIdempotency(env.DB, hwId, versionId, idempotencyKey, now);
+    const resv = await reservePublishIdempotency(env, hwId, 'INITIAL', idempotencyKey, now);
     if (resv.state === 'IN_PROGRESS') {
       return errorResponse('PUBLISH_IN_PROGRESS', 'عملية نشر هذا الواجب قيد التنفيذ حالياً، يرجى الانتظار لحظات.', 409);
     }
@@ -1465,14 +1604,14 @@ export async function handleCreateHomeworkV2(
       db: env.DB,
       user,
       homeworkId: hwId,
-      versionId,
+      versionId: requestedPublish ? versionId : null,
       subjectId,
       questions,
       replaceExistingInDraft: true,
     });
     if (!persisted.ok) {
       await env.DB.prepare(`DELETE FROM homeworks WHERE id = ?`).bind(hwId).run();
-      if (reservationState === 'RESERVED') await releasePublishIdempotency(env.DB, hwId, idempotencyKey);
+      if (reservationState === 'RESERVED') await releasePublishIdempotency(env, hwId, 'INITIAL', idempotencyKey);
       return persisted.response;
     }
     totalPoints = persisted.totalPoints;
@@ -1511,10 +1650,11 @@ export async function handleCreateHomeworkV2(
         publishReason: publishReason || 'النشر الأول للواجب',
         notificationType: 'HOMEWORK_PUBLISHED',
         idempotencyKey,
+        idempotencyVersionId: 'INITIAL',
         skipIdempotencyReserve: reservationState === 'RESERVED',
       });
     } catch (err) {
-      if (reservationState === 'RESERVED') await releasePublishIdempotency(env.DB, hwId, idempotencyKey);
+      if (reservationState === 'RESERVED') await releasePublishIdempotency(env, hwId, 'INITIAL', idempotencyKey);
       throw err;
     }
   } else if (requestedSchedule) {
@@ -1576,24 +1716,26 @@ export async function handleGetTeacherHomeworkDetail(
 
   const versionsRows = (await env.DB.prepare(
     `SELECT hv.id, hv.version_number, hv.title, hv.total_points, hv.version_status,
+            hv.snapshot_completeness, hv.snapshot_json, hv.grading_policy_snapshot_json,
             hv.publish_reason, hv.published_by, hv.published_at, hv.created_by, hv.created_at, hv.updated_at,
             COALESCE(u.full_name, hv.published_by, hv.created_by) AS actor_name
      FROM homework_versions hv
      LEFT JOIN users u ON u.id = COALESCE(hv.published_by, hv.created_by)
      WHERE hv.homework_id = ?
      ORDER BY hv.version_number DESC`
-  ).bind(homeworkId).all<any>().catch(() => ({ results: [] }))).results || [];
+  ).bind(homeworkId).all<any>()).results || [];
 
   let draftVersionPayload: unknown = null;
   if (hw.draft_version_id) {
     const dv = await env.DB.prepare(`SELECT * FROM homework_versions WHERE id = ? LIMIT 1`)
-      .bind(hw.draft_version_id).first<any>().catch(() => null);
+      .bind(hw.draft_version_id).first<any>();
     if (dv) {
       const dvSnap = parseJsonSafe<Record<string, unknown>>(dv.snapshot_json, {});
       draftVersionPayload = {
         id: dv.id,
         versionNumber: Number(dv.version_number),
         versionStatus: dv.version_status || 'DRAFT',
+        snapshotCompleteness: dv.snapshot_completeness || 'COMPLETE',
         title: dv.title,
         details: dv.details ?? null,
         kind: dv.kind,
@@ -1664,6 +1806,8 @@ export async function handleGetTeacherHomeworkDetail(
       id: v.id,
       versionNumber: Number(v.version_number),
       versionStatus: v.version_status || 'PUBLISHED',
+      snapshotCompleteness: v.snapshot_completeness ||
+        (v.snapshot_json && v.grading_policy_snapshot_json ? 'COMPLETE' : 'LEGACY_INCOMPLETE'),
       title: v.title,
       totalPoints: Number(v.total_points ?? 0),
       publishedBy: v.published_by ?? v.created_by,
@@ -2121,13 +2265,7 @@ export async function handlePreviewDraftVersionV2(
       in_progress_count: number;
       submissions_count: number;
       active_students_count: number;
-    }>()
-    .catch(() => ({
-      attempts_count: 0,
-      in_progress_count: 0,
-      submissions_count: 0,
-      active_students_count: 0,
-    }));
+    }>();
 
   const attemptsCount = Number(impactRow?.attempts_count || 0);
   const inProgressAttemptsCount = Number(impactRow?.in_progress_count || 0);
@@ -2141,7 +2279,7 @@ export async function handlePreviewDraftVersionV2(
   const previewExpiresAt = now + PREVIEW_RECEIPT_TTL_MS;
 
   try {
-    await env.DB.prepare(
+    const persistRes = await env.DB.prepare(
       `INSERT INTO homework_version_previews (
          homework_id, version_id, draft_hash, preview_token, previewed_by, previewed_at, expires_at
        ) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -2153,8 +2291,15 @@ export async function handlePreviewDraftVersionV2(
     )
       .bind(homeworkId, draftRow.id, draftHash, previewToken, user.userId, now, previewExpiresAt)
       .run();
-  } catch {
-    // Ignore if table absent in minimal test doubles
+    if (isProductionEnv(env) && (persistRes.meta?.changes ?? 1) < 1) {
+      throw new Error('Failed to persist draft preview receipt in database.');
+    }
+  } catch (err) {
+    if (!isProductionEnv(env) && isMissingTableError(err)) {
+      // Allow minimal non-production unit test doubles that omit preview schema
+    } else {
+      throw err;
+    }
   }
 
   return jsonResponse({
@@ -2265,8 +2410,8 @@ export async function handlePublishDraftVersionV2(
     null;
 
   if (!hw.draft_version_id) {
-    if (idempotencyKey) {
-      const earlyResv = await reservePublishIdempotency(env.DB, homeworkId, 'DRAFT_CHECK', idempotencyKey, Date.now());
+    if (idempotencyKey && hw.published_version_id) {
+      const earlyResv = await reservePublishIdempotency(env, homeworkId, hw.published_version_id, idempotencyKey, Date.now());
       if (earlyResv.state === 'COMPLETED') {
         return jsonResponse({
           ...earlyResv.cachedResponse,
@@ -2275,7 +2420,7 @@ export async function handlePublishDraftVersionV2(
         });
       }
       if (earlyResv.state === 'RESERVED') {
-        await releasePublishIdempotency(env.DB, homeworkId, idempotencyKey);
+        await releasePublishIdempotency(env, homeworkId, hw.published_version_id, idempotencyKey);
       } else if (earlyResv.state === 'IN_PROGRESS') {
         return errorResponse('PUBLISH_IN_PROGRESS', 'عملية نشر هذه النسخة قيد التنفيذ حالياً.', 409);
       }
@@ -2290,109 +2435,150 @@ export async function handlePublishDraftVersionV2(
     return errorResponse('DRAFT_VERSION_NOT_FOUND', 'مسودة الإصدار المطلوبة غير موجودة أو تم نشرها بالفعل.', 409);
   }
 
-  const draftSnap = parseJsonSafe<Record<string, any>>(draftRow.snapshot_json, {});
-  const draftQuestions = Array.isArray(draftSnap.questions)
-    ? draftSnap.questions
-    : await loadVersionQuestionsForSnapshot(env.DB, homeworkId, draftRow.id);
-  const mediaUrls = parseJsonSafe<string[]>(draftRow.media_urls_json, []);
-  const kind = String(draftRow.kind || hw.kind || 'NOTEBOOK').toUpperCase();
-
-  if ((kind === 'INTERACTIVE' || kind === 'HYBRID') && draftQuestions.length === 0) {
-    return errorResponse('EMPTY_QUESTIONS', 'لا يمكن نشر واجب تفاعلي أو هجين بدون أسئلة.', 422);
-  }
-  if (kind === 'IMAGE' && mediaUrls.length === 0) {
-    return errorResponse('EMPTY_MEDIA', 'الواجب المعتمد على الصور يتطلب صورة مرفقة واحدة على الأقل.', 422);
-  }
-
   const now = Date.now();
-  const impactCountRow = await env.DB.prepare(
-    `SELECT
-       (SELECT COUNT(*) FROM homework_attempts WHERE homework_id = ?) +
-       (SELECT COUNT(*) FROM homework_handwritten_submissions WHERE homework_id = ?) AS total`
-  )
-    .bind(homeworkId, homeworkId)
-    .first<{ total: number }>()
-    .catch(() => ({ total: 0 }));
+  // Reserve or replay idempotency BEFORE preview consumption/validation so retries of an already-completed draft publish return cleanly
+  let draftReservationState: 'NONE' | 'RESERVED' | 'COMPLETED' | 'IN_PROGRESS' = 'NONE';
+  if (idempotencyKey) {
+    const resv = await reservePublishIdempotency(env, homeworkId, draftRow.id, idempotencyKey, now);
+    if (resv.state === 'COMPLETED') {
+      return jsonResponse({ ...resv.cachedResponse, idempotentReplay: true });
+    }
+    if (resv.state === 'IN_PROGRESS') {
+      return errorResponse('PUBLISH_IN_PROGRESS', 'عملية نشر هذه النسخة قيد التنفيذ حالياً، يرجى الانتظار لحظات.', 409);
+    }
+    draftReservationState = resv.state;
+  }
 
-  if (Number(impactCountRow?.total || 0) > 0) {
-    const draftHash = await computeDraftVersionHash(draftRow, draftQuestions);
-    const suppliedPreviewToken =
-      (typeof body.previewToken === 'string' ? body.previewToken.trim() : '') ||
-      request.headers.get('X-Preview-Token')?.trim() ||
-      null;
-    try {
-      const previewRow = await env.DB.prepare(
-        `SELECT preview_token, previewed_at, expires_at
-         FROM homework_version_previews
-         WHERE homework_id = ? AND version_id = ? AND draft_hash = ? AND expires_at > ?
-         LIMIT 1`
-      )
-        .bind(homeworkId, draftRow.id, draftHash, now)
-        .first<{ preview_token: string; previewed_at: number; expires_at: number }>();
+  try {
+    const draftSnap = parseJsonSafe<Record<string, any>>(draftRow.snapshot_json, {});
+    const draftQuestions = Array.isArray(draftSnap.questions)
+      ? draftSnap.questions
+      : await loadVersionQuestionsForSnapshot(env.DB, homeworkId, draftRow.id);
+    const mediaUrls = parseJsonSafe<string[]>(draftRow.media_urls_json, []);
+    const kind = String(draftRow.kind || hw.kind || 'NOTEBOOK').toUpperCase();
 
-      if (!previewRow || (suppliedPreviewToken && previewRow.preview_token !== suppliedPreviewToken)) {
+    if ((kind === 'INTERACTIVE' || kind === 'HYBRID') && draftQuestions.length === 0) {
+      if (draftReservationState === 'RESERVED') await releasePublishIdempotency(env, homeworkId, draftRow.id, idempotencyKey);
+      return errorResponse('EMPTY_QUESTIONS', 'لا يمكن نشر واجب تفاعلي أو هجين بدون أسئلة.', 422);
+    }
+    if (kind === 'IMAGE' && mediaUrls.length === 0) {
+      if (draftReservationState === 'RESERVED') await releasePublishIdempotency(env, homeworkId, draftRow.id, idempotencyKey);
+      return errorResponse('EMPTY_MEDIA', 'الواجب المعتمد على الصور يتطلب صورة مرفقة واحدة على الأقل.', 422);
+    }
+
+    const impactCountRow = await env.DB.prepare(
+      `SELECT
+         (SELECT COUNT(*) FROM homework_attempts WHERE homework_id = ?) +
+         (SELECT COUNT(*) FROM homework_handwritten_submissions WHERE homework_id = ?) AS total`
+    )
+      .bind(homeworkId, homeworkId)
+      .first<{ total: number }>();
+
+    if (Number(impactCountRow?.total || 0) > 0) {
+      const draftHash = await computeDraftVersionHash(draftRow, draftQuestions);
+      const suppliedPreviewToken =
+        (typeof body.previewToken === 'string' ? body.previewToken.trim() : '') ||
+        request.headers.get('X-Preview-Token')?.trim() ||
+        null;
+
+      if (!suppliedPreviewToken) {
+        if (draftReservationState === 'RESERVED') await releasePublishIdempotency(env, homeworkId, draftRow.id, idempotencyKey);
         return errorResponse(
           'PREVIEW_REQUIRED_BEFORE_PUBLISH',
-          'يجب معاينة مسودة الإصدار الجديد ومراجعة الفروقات وتأثيرها على الطلاب قبل النشر.',
+          'يجب إرسال رمز المعاينة الصالح بعد مراجعة الفروقات وتأثيرها على الطلاب قبل النشر.',
           409
         );
       }
-    } catch (previewErr: any) {
-      const msg = String(previewErr?.message || '').toLowerCase();
-      if (!msg.includes('no such table')) {
-        throw previewErr;
+
+      try {
+        const previewRow = await env.DB.prepare(
+          `SELECT preview_token, previewed_by, previewed_at, expires_at
+           FROM homework_version_previews
+           WHERE homework_id = ? AND version_id = ? AND draft_hash = ? AND previewed_by = ? AND expires_at > ?
+           LIMIT 1`
+        )
+          .bind(homeworkId, draftRow.id, draftHash, user.userId, now)
+          .first<{ preview_token: string; previewed_by: string; previewed_at: number; expires_at: number }>();
+
+        if (
+          !previewRow ||
+          previewRow.previewed_by !== user.userId ||
+          previewRow.preview_token !== suppliedPreviewToken ||
+          Number(previewRow.expires_at) <= now
+        ) {
+          if (draftReservationState === 'RESERVED') await releasePublishIdempotency(env, homeworkId, draftRow.id, idempotencyKey);
+          return errorResponse(
+            'PREVIEW_REQUIRED_BEFORE_PUBLISH',
+            'يجب معاينة مسودة الإصدار الجديد بنفس المعلم والحصول على رمز معاينة صالح لمحتوى المسودة الحالي قبل النشر.',
+            409
+          );
+        }
+      } catch (previewErr: any) {
+        if (!isProductionEnv(env) && isMissingTableError(previewErr)) {
+          // Only tolerate missing preview table in explicit non-production mock environment
+        } else {
+          throw previewErr;
+        }
       }
     }
-  }
 
-  const result = await publishHomeworkInternal(env, {
-    homeworkId,
-    versionId: draftRow.id,
-    versionNumber: Number(draftRow.version_number),
-    title: draftRow.title,
-    details: draftRow.details ?? null,
-    kind,
-    dueDate: draftRow.due_date,
-    dueAt: draftRow.due_at ?? null,
-    availableFrom: draftRow.available_from ?? null,
-    durationMinutes: draftRow.duration_minutes ?? null,
-    maxAttempts: Number(draftRow.max_attempts ?? 1),
-    allowRetry: draftRow.allow_retry === 1 ? 1 : 0,
-    allowLateSubmission: draftRow.allow_late_submission !== 0 ? 1 : 0,
-    shuffleQuestions: draftRow.shuffle_questions !== 0 ? 1 : 0,
-    shuffleOptions: draftRow.shuffle_options !== 0 ? 1 : 0,
-    resultVisibility: draftRow.result_visibility || 'AFTER_REVIEW',
-    showCorrectAnswersAfterClose: draftRow.show_correct_answers_after_close === 1 ? 1 : 0,
-    allowResubmission: draftRow.allow_resubmission !== 0 ? 1 : 0,
-    allowMultipleFiles: draftRow.allow_multiple_files !== 0 ? 1 : 0,
-    totalPoints: Number(draftRow.total_points ?? 0),
-    mediaUrls,
-    snapshotQuestions: draftQuestions,
-    groupId: hw.group_id,
-    subjectId: hw.subject_id,
-    actorId: user.userId,
-    now,
-    publishReason: (typeof body.publishReason === 'string' ? body.publishReason.trim() : '') || draftRow.publish_reason || 'نشر نسخة محدثة من الواجب',
-    notificationType: 'HOMEWORK_UPDATED',
-    idempotencyKey,
-    isExistingDraftVersion: true,
-  });
+    const result = await publishHomeworkInternal(env, {
+      homeworkId,
+      versionId: draftRow.id,
+      versionNumber: Number(draftRow.version_number),
+      title: draftRow.title,
+      details: draftRow.details ?? null,
+      kind,
+      dueDate: draftRow.due_date,
+      dueAt: draftRow.due_at ?? null,
+      availableFrom: draftRow.available_from ?? null,
+      durationMinutes: draftRow.duration_minutes ?? null,
+      maxAttempts: Number(draftRow.max_attempts ?? 1),
+      allowRetry: draftRow.allow_retry === 1 ? 1 : 0,
+      allowLateSubmission: draftRow.allow_late_submission !== 0 ? 1 : 0,
+      shuffleQuestions: draftRow.shuffle_questions !== 0 ? 1 : 0,
+      shuffleOptions: draftRow.shuffle_options !== 0 ? 1 : 0,
+      resultVisibility: draftRow.result_visibility || 'AFTER_REVIEW',
+      showCorrectAnswersAfterClose: draftRow.show_correct_answers_after_close === 1 ? 1 : 0,
+      allowResubmission: draftRow.allow_resubmission !== 0 ? 1 : 0,
+      allowMultipleFiles: draftRow.allow_multiple_files !== 0 ? 1 : 0,
+      totalPoints: Number(draftRow.total_points ?? 0),
+      mediaUrls,
+      snapshotQuestions: draftQuestions,
+      groupId: hw.group_id,
+      subjectId: hw.subject_id,
+      actorId: user.userId,
+      now,
+      publishReason: (typeof body.publishReason === 'string' ? body.publishReason.trim() : '') || draftRow.publish_reason || 'نشر نسخة محدثة من الواجب',
+      notificationType: 'HOMEWORK_UPDATED',
+      idempotencyKey,
+      idempotencyVersionId: draftRow.id,
+      isExistingDraftVersion: true,
+      skipIdempotencyReserve: draftReservationState === 'RESERVED',
+    });
 
-  if (result.inProgress) {
-    return errorResponse('PUBLISH_IN_PROGRESS', 'عملية نشر هذه النسخة قيد التنفيذ حالياً، يرجى الانتظار لحظات.', 409);
-  }
-  if (result.alreadyProcessed && result.cachedResponse) {
-    return jsonResponse({ ...result.cachedResponse, idempotentReplay: true });
-  }
+    if (result.inProgress || result.statusConflict) {
+      if (draftReservationState === 'RESERVED') await releasePublishIdempotency(env, homeworkId, draftRow.id, idempotencyKey);
+      return errorResponse('PUBLISH_IN_PROGRESS', 'عملية نشر هذه النسخة قيد التنفيذ حالياً، يرجى الانتظار لحظات.', 409);
+    }
+    if (result.alreadyProcessed && result.cachedResponse) {
+      return jsonResponse({ ...result.cachedResponse, idempotentReplay: true });
+    }
 
-  return jsonResponse({
-    success: true,
-    homeworkId,
-    status: 'PUBLISHED',
-    publishedVersionId: draftRow.id,
-    versionNumber: Number(draftRow.version_number),
-    message: `تم اعتماد ونشر الإصدار رقم ${draftRow.version_number} للطلبة مع حفظ المحاولات السابقة على إصداراتها الأصلية.`,
-  });
+    return jsonResponse({
+      success: true,
+      homeworkId,
+      status: 'PUBLISHED',
+      publishedVersionId: draftRow.id,
+      versionNumber: Number(draftRow.version_number),
+      message: `تم اعتماد ونشر الإصدار رقم ${draftRow.version_number} للطلبة مع حفظ المحاولات السابقة على إصداراتها الأصلية.`,
+    });
+  } catch (err) {
+    if (draftReservationState === 'RESERVED') {
+      await releasePublishIdempotency(env, homeworkId, draftRow.id, idempotencyKey).catch(() => {});
+    }
+    throw err;
+  }
 }
 
 export async function handleGetHomeworkVersionsV2(
@@ -2428,15 +2614,22 @@ export async function handleGetHomeworkVersionsV2(
     draftVersionId: hw.draft_version_id ?? null,
     versions: rows.map(v => {
       const snap = parseJsonSafe<Record<string, any>>(v.snapshot_json, {});
+      const completeness =
+        v.snapshot_completeness ||
+        (v.snapshot_json && v.grading_policy_snapshot_json ? 'COMPLETE' : 'LEGACY_INCOMPLETE');
       return {
         id: v.id,
         versionNumber: Number(v.version_number),
         versionStatus: v.version_status || (v.id === hw.published_version_id ? 'PUBLISHED' : 'SUPERSEDED'),
+        snapshotCompleteness: completeness,
         title: v.title,
         dueDate: v.due_date,
+        dueAt: v.due_at ?? null,
+        availableFrom: v.available_from ?? null,
         kind: v.kind,
         totalPoints: Number(v.total_points ?? 0),
         questionsCount: Array.isArray(snap.questions) ? snap.questions.length : 0,
+        mediaUrls: parseJsonSafe<string[]>(v.media_urls_json, Array.isArray(snap.mediaUrls) ? snap.mediaUrls : []),
         publishedBy: v.published_by ?? v.created_by,
         publishedByName: v.actor_name ?? null,
         publishedAt: v.published_at ?? null,
@@ -2478,10 +2671,11 @@ export async function handleUpdateHomeworkV2(
     if (body.confirmPublishNewVersion === true) {
       const stagedRes = await saveStagedDraftVersionInternal({ hw, user, body, env });
       if (!stagedRes.ok) return stagedRes;
-      const stagedJson = (await stagedRes.json()) as { draftVersionId: string; draftVersionNumber: number };
+      await stagedRes.json();
       const refreshedHw = await env.DB.prepare(`SELECT * FROM homeworks WHERE id = ? LIMIT 1`).bind(homeworkId).first<any>();
       if (!refreshedHw) return errorResponse('HOMEWORK_NOT_FOUND', 'الواجب غير موجود', 404);
       const idempotencyKey = request.headers.get('Idempotency-Key')?.trim() || body.idempotencyKey?.trim() || null;
+      const previewToken = request.headers.get('X-Preview-Token')?.trim() || (typeof body.previewToken === 'string' ? body.previewToken.trim() : '') || undefined;
       return handlePublishDraftVersionV2(
         homeworkId,
         user,
@@ -2490,8 +2684,12 @@ export async function handleUpdateHomeworkV2(
           headers: {
             'Content-Type': 'application/json',
             ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+            ...(previewToken ? { 'X-Preview-Token': previewToken } : {}),
           },
-          body: JSON.stringify({ publishReason: body.publishReason || 'تحديث ونشر إصدار جديد' }),
+          body: JSON.stringify({
+            publishReason: body.publishReason || 'تحديث ونشر إصدار جديد',
+            ...(previewToken ? { previewToken } : {}),
+          }),
         }),
         env
       );
@@ -2647,8 +2845,10 @@ export async function handlePublishHomeworkV2(
     return handlePublishDraftVersionV2(homeworkId, user, request, env);
   }
 
+  const now = Date.now();
+  let manualResvState: 'NONE' | 'RESERVED' | 'COMPLETED' | 'IN_PROGRESS' = 'NONE';
   if (idempotencyKey) {
-    const preCheck = await reservePublishIdempotency(env.DB, homeworkId, hw.published_version_id || 'INITIAL', idempotencyKey, Date.now());
+    const preCheck = await reservePublishIdempotency(env, homeworkId, 'INITIAL', idempotencyKey, now);
     if (preCheck.state === 'COMPLETED') {
       return jsonResponse({
         ...preCheck.cachedResponse,
@@ -2659,112 +2859,122 @@ export async function handlePublishHomeworkV2(
     if (preCheck.state === 'IN_PROGRESS') {
       return errorResponse('PUBLISH_IN_PROGRESS', 'عملية نشر هذا الواجب قيد التنفيذ حالياً، يرجى الانتظار لحظات.', 409);
     }
-    if (preCheck.state === 'RESERVED') {
-      // Released below if validation fails or handed to publishHomeworkInternal cleanly
-      await releasePublishIdempotency(env.DB, homeworkId, idempotencyKey);
-    }
+    manualResvState = preCheck.state;
   }
 
-  if (hw.status === 'PUBLISHED' && hw.published_version_id) {
-    const activeVer = await env.DB.prepare(
-      `SELECT version_number FROM homework_versions WHERE id = ? LIMIT 1`
-    ).bind(hw.published_version_id).first<{ version_number: number }>();
+  try {
+    if (hw.status === 'PUBLISHED' && hw.published_version_id) {
+      if (manualResvState === 'RESERVED') {
+        await releasePublishIdempotency(env, homeworkId, 'INITIAL', idempotencyKey);
+      }
+      const activeVer = await env.DB.prepare(
+        `SELECT version_number FROM homework_versions WHERE id = ? LIMIT 1`
+      ).bind(hw.published_version_id).first<{ version_number: number }>();
+      return jsonResponse({
+        success: true,
+        duplicate: true,
+        idempotentReplay: true,
+        homeworkId,
+        status: 'PUBLISHED',
+        publishedVersionId: hw.published_version_id,
+        versionNumber: activeVer ? Number(activeVer.version_number) : 1,
+      });
+    }
+
+    if (hw.status !== 'DRAFT' && hw.status !== 'SCHEDULED') {
+      if (manualResvState === 'RESERVED') {
+        await releasePublishIdempotency(env, homeworkId, 'INITIAL', idempotencyKey);
+      }
+      return errorResponse('HOMEWORK_STATUS_CONFLICT', 'لا يمكن نشر الواجب من حالته الحالية.', 409);
+    }
+
+    const qRows = (await env.DB.prepare(
+      `SELECT * FROM homework_questions WHERE homework_id = ? ORDER BY sort_order ASC`
+    ).bind(homeworkId).all<any>()).results || [];
+
+    const kind = String(hw.kind || 'NOTEBOOK').toUpperCase();
+    const mediaUrls = parseJsonSafe<string[]>(hw.media_urls, []);
+
+    if ((kind === 'INTERACTIVE' || kind === 'HYBRID') && qRows.length === 0) {
+      if (manualResvState === 'RESERVED') await releasePublishIdempotency(env, homeworkId, 'INITIAL', idempotencyKey);
+      return errorResponse('EMPTY_QUESTIONS', 'لا يمكن نشر واجب تفاعلي أو هجين بدون أسئلة.', 422);
+    }
+    if (kind === 'IMAGE' && mediaUrls.length === 0) {
+      if (manualResvState === 'RESERVED') await releasePublishIdempotency(env, homeworkId, 'INITIAL', idempotencyKey);
+      return errorResponse('EMPTY_MEDIA', 'الواجب المعتمد على الصور يتطلب صورة مرفقة واحدة على الأقل.', 422);
+    }
+
+    const verRow = await env.DB.prepare(
+      `SELECT COALESCE(MAX(version_number), 0) AS max_ver FROM homework_versions WHERE homework_id = ?`
+    ).bind(homeworkId).first<{ max_ver: number }>();
+
+    const versionNumber = Number(verRow?.max_ver || 0) + 1;
+    const versionId = generateId('hwv');
+    const totalPoints = qRows.reduce((s, q) => s + Number(q.points || 0), 0);
+    const snapshotQuestions = await loadVersionQuestionsForSnapshot(env.DB, homeworkId, null);
+
+    const pubRes = await publishHomeworkInternal(env, {
+      homeworkId,
+      versionId,
+      versionNumber,
+      title: hw.title,
+      details: hw.details ?? null,
+      kind,
+      dueDate: hw.due_date,
+      dueAt: hw.due_at ?? null,
+      availableFrom: hw.available_from ?? null,
+      durationMinutes: hw.duration_minutes ?? null,
+      maxAttempts: Number(hw.max_attempts ?? 1),
+      allowRetry: hw.allow_retry === 1 ? 1 : 0,
+      allowLateSubmission: hw.allow_late_submission !== 0 ? 1 : 0,
+      shuffleQuestions: hw.shuffle_questions !== 0 ? 1 : 0,
+      shuffleOptions: hw.shuffle_options !== 0 ? 1 : 0,
+      resultVisibility: hw.result_visibility || 'AFTER_REVIEW',
+      showCorrectAnswersAfterClose: hw.show_correct_answers_after_close === 1 ? 1 : 0,
+      allowResubmission: hw.allow_resubmission !== 0 ? 1 : 0,
+      allowMultipleFiles: hw.allow_multiple_files !== 0 ? 1 : 0,
+      totalPoints,
+      mediaUrls,
+      snapshotQuestions,
+      groupId: hw.group_id,
+      subjectId: hw.subject_id,
+      actorId: user.userId,
+      now,
+      publishReason: (typeof body.publishReason === 'string' ? body.publishReason.trim() : '') || 'نشر رسمي للواجب',
+      notificationType: 'HOMEWORK_PUBLISHED',
+      idempotencyKey,
+      idempotencyVersionId: 'INITIAL',
+      assignUnversionedQuestions: qRows.length > 0,
+      expectedCurrentStatus: hw.status === 'SCHEDULED' ? 'SCHEDULED' : 'DRAFT',
+      skipIdempotencyReserve: manualResvState === 'RESERVED',
+    });
+
+    if (pubRes.inProgress) {
+      if (manualResvState === 'RESERVED') await releasePublishIdempotency(env, homeworkId, 'INITIAL', idempotencyKey);
+      return errorResponse('PUBLISH_IN_PROGRESS', 'عملية نشر هذا الواجب قيد التنفيذ حالياً، يرجى الانتظار لحظات.', 409);
+    }
+    if (pubRes.alreadyProcessed && pubRes.cachedResponse) {
+      return jsonResponse({ ...pubRes.cachedResponse, duplicate: true, idempotentReplay: true });
+    }
+    if (pubRes.statusConflict) {
+      if (manualResvState === 'RESERVED') await releasePublishIdempotency(env, homeworkId, 'INITIAL', idempotencyKey);
+      return errorResponse('HOMEWORK_STATUS_CONFLICT', 'تغيرت حالة الواجب أثناء النشر أو توجد عملية نشر جارية.', 409);
+    }
+
     return jsonResponse({
       success: true,
-      duplicate: true,
-      idempotentReplay: true,
       homeworkId,
       status: 'PUBLISHED',
-      publishedVersionId: hw.published_version_id,
-      versionNumber: activeVer ? Number(activeVer.version_number) : 1,
+      publishedVersionId: versionId,
+      versionNumber,
+      message: 'تم اعتماد ونشر الواجب وإشعار طلبة الشعبة بنجاح',
     });
+  } catch (err) {
+    if (manualResvState === 'RESERVED') {
+      await releasePublishIdempotency(env, homeworkId, 'INITIAL', idempotencyKey).catch(() => {});
+    }
+    throw err;
   }
-
-  if (hw.status !== 'DRAFT' && hw.status !== 'SCHEDULED') {
-    return errorResponse('HOMEWORK_STATUS_CONFLICT', 'لا يمكن نشر الواجب من حالته الحالية.', 409);
-  }
-
-  const qRows = (await env.DB.prepare(
-    `SELECT * FROM homework_questions WHERE homework_id = ? ORDER BY sort_order ASC`
-  ).bind(homeworkId).all<any>()).results || [];
-
-  const kind = String(hw.kind || 'NOTEBOOK').toUpperCase();
-  const mediaUrls = parseJsonSafe<string[]>(hw.media_urls, []);
-
-  if ((kind === 'INTERACTIVE' || kind === 'HYBRID') && qRows.length === 0) {
-    return errorResponse('EMPTY_QUESTIONS', 'لا يمكن نشر واجب تفاعلي أو هجين بدون أسئلة.', 422);
-  }
-  if (kind === 'IMAGE' && mediaUrls.length === 0) {
-    return errorResponse('EMPTY_MEDIA', 'الواجب المعتمد على الصور يتطلب صورة مرفقة واحدة على الأقل.', 422);
-  }
-
-  const verRow = await env.DB.prepare(
-    `SELECT COALESCE(MAX(version_number), 0) AS max_ver FROM homework_versions WHERE homework_id = ?`
-  ).bind(homeworkId).first<{ max_ver: number }>();
-
-  const versionNumber = Number(verRow?.max_ver || 0) + 1;
-  const versionId = generateId('hwv');
-  const now = Date.now();
-  const totalPoints = qRows.reduce((s, q) => s + Number(q.points || 0), 0);
-
-  if (qRows.length > 0) {
-    await env.DB.prepare(
-      `UPDATE homework_questions SET version_id = ? WHERE homework_id = ?`
-    ).bind(versionId, homeworkId).run();
-  }
-
-  const snapshotQuestions = await loadVersionQuestionsForSnapshot(env.DB, homeworkId, versionId);
-
-  const pubRes = await publishHomeworkInternal(env, {
-    homeworkId,
-    versionId,
-    versionNumber,
-    title: hw.title,
-    details: hw.details ?? null,
-    kind,
-    dueDate: hw.due_date,
-    dueAt: hw.due_at ?? null,
-    availableFrom: hw.available_from ?? null,
-    durationMinutes: hw.duration_minutes ?? null,
-    maxAttempts: Number(hw.max_attempts ?? 1),
-    allowRetry: hw.allow_retry === 1 ? 1 : 0,
-    allowLateSubmission: hw.allow_late_submission !== 0 ? 1 : 0,
-    shuffleQuestions: hw.shuffle_questions !== 0 ? 1 : 0,
-    shuffleOptions: hw.shuffle_options !== 0 ? 1 : 0,
-    resultVisibility: hw.result_visibility || 'AFTER_REVIEW',
-    showCorrectAnswersAfterClose: hw.show_correct_answers_after_close === 1 ? 1 : 0,
-    allowResubmission: hw.allow_resubmission !== 0 ? 1 : 0,
-    allowMultipleFiles: hw.allow_multiple_files !== 0 ? 1 : 0,
-    totalPoints,
-    mediaUrls,
-    snapshotQuestions,
-    groupId: hw.group_id,
-    subjectId: hw.subject_id,
-    actorId: user.userId,
-    now,
-    publishReason: (typeof body.publishReason === 'string' ? body.publishReason.trim() : '') || 'نشر رسمي للواجب',
-    notificationType: 'HOMEWORK_PUBLISHED',
-    idempotencyKey,
-  });
-
-  if (pubRes.inProgress) {
-    return errorResponse('PUBLISH_IN_PROGRESS', 'عملية نشر هذا الواجب قيد التنفيذ حالياً، يرجى الانتظار لحظات.', 409);
-  }
-  if (pubRes.alreadyProcessed && pubRes.cachedResponse) {
-    return jsonResponse({ ...pubRes.cachedResponse, duplicate: true, idempotentReplay: true });
-  }
-  if (pubRes.statusConflict) {
-    return errorResponse('HOMEWORK_STATUS_CONFLICT', 'تغيرت حالة الواجب أثناء النشر.', 409);
-  }
-
-  return jsonResponse({
-    success: true,
-    homeworkId,
-    status: 'PUBLISHED',
-    publishedVersionId: versionId,
-    versionNumber,
-    message: 'تم اعتماد ونشر الواجب وإشعار طلبة الشعبة بنجاح',
-  });
 }
 
 export async function handleScheduleHomeworkV2(
@@ -2878,26 +3088,31 @@ export async function handleCancelHomeworkScheduleV2(
 export async function publishDueScheduledHomeworks(
   env: Env,
   limit = 25
-): Promise<{ processed: number; publishedCount: number; skippedCount: number }> {
+): Promise<{
+  processed: number;
+  publishedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  failures: Array<{ homeworkId: string; reason: string }>;
+}> {
   const now = Date.now();
-  let dueRows: any[] = [];
-  try {
-    const res = await env.DB.prepare(
-      `SELECT *
-       FROM homeworks
-       WHERE status = 'SCHEDULED'
-         AND scheduled_publish_at IS NOT NULL
-         AND scheduled_publish_at <= ?
-       ORDER BY scheduled_publish_at ASC
-       LIMIT ?`
-    ).bind(now, limit).all<any>();
-    dueRows = res.results || [];
-  } catch {
-    return { processed: 0, publishedCount: 0, skippedCount: 0 };
-  }
+  const res = await env.DB.prepare(
+    `SELECT *
+     FROM homeworks
+     WHERE status = 'SCHEDULED'
+       AND scheduled_publish_at IS NOT NULL
+       AND scheduled_publish_at <= ?
+       AND (publish_lock_token IS NULL OR COALESCE(publish_lock_expires_at, 0) <= ?)
+     ORDER BY scheduled_publish_at ASC
+     LIMIT ?`
+  ).bind(now, now, limit).all<any>();
+  const dueRows = res.results || [];
 
   let publishedCount = 0;
   let skippedCount = 0;
+  let failedCount = 0;
+  const failures: Array<{ homeworkId: string; reason: string }> = [];
+
   for (const hw of dueRows) {
     try {
       const qRows = (await env.DB.prepare(
@@ -2916,12 +3131,7 @@ export async function publishDueScheduledHomeworks(
       const versionNumber = Number(verRow?.max_ver || 0) + 1;
       const versionId = generateId('hwv');
       const totalPoints = qRows.reduce((s, q) => s + Number(q.points || 0), 0);
-
-      if (qRows.length > 0) {
-        await env.DB.prepare(`UPDATE homework_questions SET version_id = ? WHERE homework_id = ?`)
-          .bind(versionId, hw.id).run();
-      }
-      const snapshotQuestions = await loadVersionQuestionsForSnapshot(env.DB, hw.id, versionId);
+      const snapshotQuestions = await loadVersionQuestionsForSnapshot(env.DB, hw.id, null);
 
       const pubRes = await publishHomeworkInternal(env, {
         homeworkId: hw.id,
@@ -2952,16 +3162,20 @@ export async function publishDueScheduledHomeworks(
         now,
         publishReason: 'نشر مجدول تلقائي في الموعد المحدد',
         notificationType: 'HOMEWORK_PUBLISHED',
+        assignUnversionedQuestions: qRows.length > 0,
         expectedCurrentStatus: 'SCHEDULED',
       });
-      if (pubRes.statusConflict) {
+      if (pubRes.statusConflict || pubRes.inProgress) {
         skippedCount++;
       } else {
         publishedCount++;
       }
     } catch (err) {
+      const reason = String((err as Error)?.message || 'SCHEDULED_PUBLISH_ERROR');
       console.error('Failed to auto-publish scheduled homework:', hw.id, err);
+      failedCount++;
       skippedCount++;
+      failures.push({ homeworkId: String(hw.id), reason });
     }
   }
 
@@ -2969,6 +3183,8 @@ export async function publishDueScheduledHomeworks(
     processed: dueRows.length,
     publishedCount,
     skippedCount,
+    failedCount,
+    failures,
   };
 }
 

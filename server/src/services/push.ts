@@ -125,6 +125,52 @@ export function clearPushTokenCacheForTests(): void {
   cachedToken = null;
 }
 
+export type NotificationPrefCategory = 'HOMEWORK' | 'EXAMS' | 'SCHEDULE';
+
+export function resolveNotificationPrefCategory(eventType: string): NotificationPrefCategory {
+  const upper = eventType.toUpperCase();
+  if (upper.startsWith('EXAM_')) return 'EXAMS';
+  if (upper.startsWith('SCHEDULE_')) return 'SCHEDULE';
+  return 'HOMEWORK';
+}
+
+function buildPrefSqlPredicate(category: NotificationPrefCategory): string {
+  switch (category) {
+    case 'EXAMS':
+      return 'COALESCE(u.notify_exams, 1) = 1';
+    case 'SCHEDULE':
+      return 'COALESCE(u.notify_schedule, 1) = 1';
+    case 'HOMEWORK':
+    default:
+      return 'COALESCE(u.notify_homework, 1) = 1';
+  }
+}
+
+function isUserPrefEnabledForCategory(
+  row: { notify_homework?: number | null; notify_exams?: number | null; notify_schedule?: number | null },
+  category: NotificationPrefCategory
+): boolean {
+  switch (category) {
+    case 'EXAMS':
+      return Number(row.notify_exams ?? 1) === 1;
+    case 'SCHEDULE':
+      return Number(row.notify_schedule ?? 1) === 1;
+    case 'HOMEWORK':
+    default:
+      return Number(row.notify_homework ?? 1) === 1;
+  }
+}
+
+function isProductionEnv(env?: Partial<Env>): boolean {
+  const mode = (env?.ENVIRONMENT || '').trim().toLowerCase();
+  return mode !== 'test' && mode !== 'development';
+}
+
+function isMissingTableError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return msg.toLowerCase().includes('no such table');
+}
+
 export function resolveAndroidChannelForEvent(eventType: string): string {
   switch (eventType.toUpperCase()) {
     case 'HOMEWORK_REMINDER':
@@ -184,8 +230,9 @@ async function recordPushLog(
     attempts?: number;
     nextRetryAt?: number | null;
     now: number;
-  }
-): Promise<void> {
+  },
+  env?: Partial<Env>
+): Promise<boolean> {
   try {
     await db.prepare(
       `INSERT INTO push_delivery_log (
@@ -216,8 +263,13 @@ async function recordPushLog(
       entry.now,
       entry.now
     ).run();
-  } catch {
-    // Ignore when push_delivery_log is absent in lightweight unit test doubles
+    return true;
+  } catch (err) {
+    console.error('Failed to persist push_delivery_log entry:', entry.id, err);
+    if (!isProductionEnv(env) && isMissingTableError(err)) {
+      return false;
+    }
+    throw err;
   }
 }
 
@@ -261,6 +313,7 @@ export async function sendPushToUsers(
   failedCount: number;
   invalidatedCount: number;
   retryScheduledCount: number;
+  deviceQueryFailed: boolean;
 }> {
   const uniqueUsers = Array.from(new Set(params.userIds.filter(Boolean)));
   if (uniqueUsers.length === 0) {
@@ -270,6 +323,7 @@ export async function sendPushToUsers(
       failedCount: 0,
       invalidatedCount: 0,
       retryScheduledCount: 0,
+      deviceQueryFailed: false,
     };
   }
 
@@ -281,6 +335,7 @@ export async function sendPushToUsers(
       failedCount: 0,
       invalidatedCount: 0,
       retryScheduledCount: 0,
+      deviceQueryFailed: false,
     };
   }
 
@@ -289,6 +344,7 @@ export async function sendPushToUsers(
     accessToken = await getFcmAccessToken(env);
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : 'OAuth2 token error';
+    console.error('FCM OAuth2 token acquisition failed:', errMsg);
     for (const uid of uniqueUsers) {
       await recordPushLog(env.DB, {
         id: generateId('plog'),
@@ -302,7 +358,7 @@ export async function sendPushToUsers(
         attempts: 1,
         nextRetryAt: now + 60_000,
         now,
-      });
+      }, env);
     }
     return {
       provisioned: true,
@@ -310,6 +366,7 @@ export async function sendPushToUsers(
       failedCount: uniqueUsers.length,
       invalidatedCount: 0,
       retryScheduledCount: uniqueUsers.length,
+      deviceQueryFailed: false,
     };
   }
 
@@ -320,12 +377,15 @@ export async function sendPushToUsers(
       failedCount: 0,
       invalidatedCount: 0,
       retryScheduledCount: 0,
+      deviceQueryFailed: false,
     };
   }
 
   const projectId = env.FCM_PROJECT_ID!.trim();
   const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`;
   const channelId = resolveAndroidChannelForEvent(params.eventType);
+  const prefCategory = resolveNotificationPrefCategory(params.eventType);
+  const prefPredicate = buildPrefSqlPredicate(prefCategory);
 
   let sentCount = 0;
   let failedCount = 0;
@@ -348,6 +408,7 @@ export async function sendPushToUsers(
        JOIN group_members gm ON gm.user_id = d.user_id AND gm.group_id = ? AND gm.status = 'ACTIVE'
        WHERE d.user_id IN (${placeholders})
          AND COALESCE(u.status, 'ACTIVE') = 'ACTIVE'
+         AND ${prefPredicate}
          AND d.push_token IS NOT NULL
          AND TRIM(d.push_token) != ''`
     ).bind(params.groupId, ...uniqueUsers).all<{
@@ -357,8 +418,32 @@ export async function sendPushToUsers(
       effective_lang?: string | null;
     }>();
     deviceRows = res.results || [];
-  } catch {
-    deviceRows = [];
+  } catch (queryErr) {
+    const errMsg = queryErr instanceof Error ? queryErr.message : String(queryErr);
+    console.error('FCM D1 device query failed; scheduling user-level retries:', errMsg);
+    for (const uid of uniqueUsers) {
+      await recordPushLog(env.DB, {
+        id: generateId('plog'),
+        notificationId: params.notificationIdsByUser?.get(uid) ?? null,
+        userId: uid,
+        deviceId: null,
+        eventType: params.eventType,
+        status: 'RETRY_SCHEDULED',
+        errorCode: 'DEVICE_QUERY_ERROR',
+        errorMessage: errMsg.slice(0, 240),
+        attempts: 1,
+        nextRetryAt: now + 60_000,
+        now,
+      }, env);
+    }
+    return {
+      provisioned: true,
+      sentCount: 0,
+      failedCount: uniqueUsers.length,
+      invalidatedCount: 0,
+      retryScheduledCount: uniqueUsers.length,
+      deviceQueryFailed: true,
+    };
   }
 
   for (const device of deviceRows) {
@@ -381,11 +466,10 @@ export async function sendPushToUsers(
         body: JSON.stringify({
           message: {
             token: device.push_token,
-            notification: {
+            data: {
               title: localized.title,
               body: localized.body,
-            },
-            data: {
+              channelId,
               type: params.eventType,
               homeworkId: params.homeworkId,
               groupId: params.groupId,
@@ -395,10 +479,6 @@ export async function sendPushToUsers(
             },
             android: {
               priority: 'HIGH',
-              notification: {
-                channel_id: channelId,
-                sound: 'default',
-              },
             },
           },
         }),
@@ -416,7 +496,7 @@ export async function sendPushToUsers(
           status: 'SENT',
           providerMessageId: resJson.name ?? null,
           now,
-        });
+        }, env);
       } else {
         const errBody = await fcmRes.text().catch(() => '');
         const classified = classifyFcmHttpError(fcmRes.status, errBody);
@@ -446,7 +526,7 @@ export async function sendPushToUsers(
           attempts: 1,
           nextRetryAt: classified.isRetryable ? now + 60_000 : null,
           now,
-        });
+        }, env);
       }
     } catch (networkErr) {
       failedCount++;
@@ -463,7 +543,7 @@ export async function sendPushToUsers(
         attempts: 1,
         nextRetryAt: now + 60_000,
         now,
-      });
+      }, env);
     }
   }
 
@@ -473,6 +553,7 @@ export async function sendPushToUsers(
     failedCount,
     invalidatedCount,
     retryScheduledCount,
+    deviceQueryFailed: false,
   };
 }
 
@@ -529,11 +610,10 @@ async function deliverSingleRetryAttempt(opts: {
       body: JSON.stringify({
         message: {
           token: pushToken,
-          notification: {
+          data: {
             title: localized.title,
             body: localized.body,
-          },
-          data: {
+            channelId: resolveAndroidChannelForEvent(eventType),
             type: eventType,
             homeworkId: homeworkId || '',
             groupId: groupId || '',
@@ -543,10 +623,6 @@ async function deliverSingleRetryAttempt(opts: {
           },
           android: {
             priority: 'HIGH',
-            notification: {
-              channel_id: resolveAndroidChannelForEvent(eventType),
-              sound: 'default',
-            },
           },
         },
       }),
@@ -565,7 +641,7 @@ async function deliverSingleRetryAttempt(opts: {
         attempts,
         nextRetryAt: null,
         now,
-      });
+      }, env);
       return { sent: true, invalidated: false };
     }
 
@@ -593,7 +669,7 @@ async function deliverSingleRetryAttempt(opts: {
       attempts,
       nextRetryAt: classified.isRetryable && attempts < 5 ? now + backoffMs : null,
       now,
-    });
+    }, env);
     return { sent: false, invalidated: classified.isInvalidToken };
   } catch (err) {
     const backoffMs = 60_000 * Math.pow(2, Math.min(attempts - 1, 5));
@@ -609,7 +685,7 @@ async function deliverSingleRetryAttempt(opts: {
       attempts,
       nextRetryAt: attempts < 5 ? now + backoffMs : null,
       now,
-    });
+    }, env);
     return { sent: false, invalidated: false };
   }
 }
@@ -617,19 +693,26 @@ async function deliverSingleRetryAttempt(opts: {
 export async function retryPendingPushDeliveries(
   env: Env,
   limit = 25
-): Promise<{ processed: number; sentCount: number; invalidatedCount: number }> {
+): Promise<{
+  processed: number;
+  sentCount: number;
+  invalidatedCount: number;
+  failedCount: number;
+  skippedByPreferenceCount: number;
+}> {
   if (!isPushProvisioned(env)) {
-    return { processed: 0, sentCount: 0, invalidatedCount: 0 };
+    return { processed: 0, sentCount: 0, invalidatedCount: 0, failedCount: 0, skippedByPreferenceCount: 0 };
   }
 
   let accessToken: string | null = null;
   try {
     accessToken = await getFcmAccessToken(env);
-  } catch {
-    return { processed: 0, sentCount: 0, invalidatedCount: 0 };
+  } catch (err) {
+    console.error('retryPendingPushDeliveries OAuth2 token acquisition failed:', err);
+    throw err;
   }
   if (!accessToken) {
-    return { processed: 0, sentCount: 0, invalidatedCount: 0 };
+    return { processed: 0, sentCount: 0, invalidatedCount: 0, failedCount: 0, skippedByPreferenceCount: 0 };
   }
 
   const now = Date.now();
@@ -638,6 +721,9 @@ export async function retryPendingPushDeliveries(
             n.title, n.body, n.title_en, n.body_en, n.related_id AS homework_id, n.group_id,
             d.push_token,
             COALESCE(u.status, 'ACTIVE') AS user_status,
+            COALESCE(u.notify_homework, 1) AS notify_homework,
+            COALESCE(u.notify_exams, 1) AS notify_exams,
+            COALESCE(u.notify_schedule, 1) AS notify_schedule,
             COALESCE(NULLIF(TRIM(d.language), ''), NULLIF(TRIM(u.preferred_language), ''), 'ar') AS effective_lang
      FROM push_delivery_log p
      JOIN user_notifications n ON n.id = p.notification_id
@@ -655,11 +741,14 @@ export async function retryPendingPushDeliveries(
 
   let sentCount = 0;
   let invalidatedCount = 0;
+  let failedCount = 0;
+  let skippedByPreferenceCount = 0;
 
   for (const row of rows) {
     const nextAttempts = Number(row.attempts || 1) + 1;
     const userActive = String(row.user_status || 'ACTIVE').toUpperCase() === 'ACTIVE';
     if (!userActive) {
+      failedCount++;
       await recordPushLog(env.DB, {
         id: row.id,
         notificationId: row.notification_id,
@@ -672,7 +761,26 @@ export async function retryPendingPushDeliveries(
         attempts: nextAttempts,
         nextRetryAt: null,
         now,
-      });
+      }, env);
+      continue;
+    }
+
+    const prefCategory = resolveNotificationPrefCategory(row.event_type || '');
+    if (!isUserPrefEnabledForCategory(row, prefCategory)) {
+      skippedByPreferenceCount++;
+      await recordPushLog(env.DB, {
+        id: row.id,
+        notificationId: row.notification_id,
+        userId: row.user_id,
+        deviceId: row.device_id,
+        eventType: row.event_type,
+        status: 'SKIPPED_PREFERENCE',
+        errorCode: 'NOTIFICATION_PREFERENCE_DISABLED',
+        errorMessage: `User disabled ${prefCategory} notifications.`,
+        attempts: nextAttempts,
+        nextRetryAt: null,
+        now,
+      }, env);
       continue;
     }
 
@@ -681,6 +789,7 @@ export async function retryPendingPushDeliveries(
         `SELECT 1 AS ok FROM group_members WHERE user_id = ? AND group_id = ? AND status = 'ACTIVE' LIMIT 1`
       ).bind(row.user_id, row.group_id).first<{ ok: number }>();
       if (!member) {
+        failedCount++;
         await recordPushLog(env.DB, {
           id: row.id,
           notificationId: row.notification_id,
@@ -693,7 +802,7 @@ export async function retryPendingPushDeliveries(
           attempts: nextAttempts,
           nextRetryAt: null,
           now,
-        });
+        }, env);
         continue;
       }
     }
@@ -710,6 +819,7 @@ export async function retryPendingPushDeliveries(
       ).bind(row.user_id).all<{ device_id: string; push_token: string; effective_lang?: string | null }>()).results || [];
 
       if (activeDevices.length === 0) {
+        failedCount++;
         await recordPushLog(env.DB, {
           id: row.id,
           notificationId: row.notification_id,
@@ -722,7 +832,7 @@ export async function retryPendingPushDeliveries(
           attempts: nextAttempts,
           nextRetryAt: null,
           now,
-        });
+        }, env);
         continue;
       }
 
@@ -751,6 +861,8 @@ export async function retryPendingPushDeliveries(
         if (outcome.sent) {
           sentCount++;
           fannedSent++;
+        } else if (!outcome.invalidated) {
+          failedCount++;
         }
         if (outcome.invalidated) invalidatedCount++;
       }
@@ -767,11 +879,12 @@ export async function retryPendingPushDeliveries(
         attempts: nextAttempts,
         nextRetryAt: null,
         now,
-      });
+      }, env);
       continue;
     }
 
     if (!row.push_token || !String(row.push_token).trim()) {
+      failedCount++;
       await recordPushLog(env.DB, {
         id: row.id,
         notificationId: row.notification_id,
@@ -784,7 +897,7 @@ export async function retryPendingPushDeliveries(
         attempts: nextAttempts,
         nextRetryAt: null,
         now,
-      });
+      }, env);
       continue;
     }
 
@@ -808,7 +921,11 @@ export async function retryPendingPushDeliveries(
       attempts: nextAttempts,
       now,
     });
-    if (outcome.sent) sentCount++;
+    if (outcome.sent) {
+      sentCount++;
+    } else if (!outcome.invalidated) {
+      failedCount++;
+    }
     if (outcome.invalidated) invalidatedCount++;
   }
 
@@ -816,5 +933,7 @@ export async function retryPendingPushDeliveries(
     processed: rows.length,
     sentCount,
     invalidatedCount,
+    failedCount,
+    skippedByPreferenceCount,
   };
 }

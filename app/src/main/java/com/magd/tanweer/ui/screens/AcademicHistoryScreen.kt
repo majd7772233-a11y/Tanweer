@@ -798,13 +798,15 @@ fun AcademicHistoryScreen(
         AcademicContentPreviewDialog(
             content = content,
             onDismiss = { previewContent = null },
-            onAttachmentOpened = { attachment ->
+            onAttachmentOpened = { attachment, viewReceipt ->
                 if (currentUser?.role.equals("STUDENT", ignoreCase = true)) {
                     viewModel.recordLessonPageView(
                         contentId = content.id,
                         pageId = attachment.id,
                         groupId = content.groupId.ifBlank { activeGroupId },
-                        totalPagesCountHint = content.media.size
+                        totalPagesCountHint = content.media.size,
+                        viewReceipt = viewReceipt,
+                        attachmentUrl = attachment.uri
                     )
                 }
             }
@@ -830,7 +832,7 @@ fun AcademicHistoryScreen(
 internal fun AcademicContentPreviewDialog(
     content: com.magd.tanweer.data.model.ContentItem,
     onDismiss: () -> Unit,
-    onAttachmentOpened: ((com.magd.tanweer.util.AcademicAttachmentItem) -> Unit)? = null
+    onAttachmentOpened: ((com.magd.tanweer.util.AcademicAttachmentItem, String?) -> Unit)? = null
 ) {
     val attachments = remember(content.media) {
         AcademicAttachmentPolicy.fromMedia(content.media, NetworkModule.apiBaseUrl)
@@ -910,7 +912,8 @@ internal fun AcademicContentPreviewDialog(
                 if (attachments.isNotEmpty()) {
                     AcademicAttachmentStrip(
                         attachments = attachments,
-                        onAttachmentOpened = onAttachmentOpened
+                        lessonContentId = content.id,
+                        onAttachmentOpenedWithReceipt = onAttachmentOpened
                     )
                 }
 

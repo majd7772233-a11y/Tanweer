@@ -3,6 +3,7 @@ package com.magd.tanweer.data.repository
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.google.firebase.FirebaseApp
 import com.magd.tanweer.data.local.HomeworkAttemptDraftEntity
 import com.magd.tanweer.data.local.TanweerDatabase
 import com.magd.tanweer.data.model.HomeworkV2ApiException
@@ -33,7 +34,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class HomeworkV2ProductionReadinessTest {
 
     private lateinit var context: Context
@@ -42,17 +43,23 @@ class HomeworkV2ProductionReadinessTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
         db = Room.inMemoryDatabaseBuilder(context, TanweerDatabase::class.java)
             .allowMainThreadQueries()
             .build()
         NetworkModule.setAuthToken(null)
-        PushTokenSyncManager.clearLocalSyncState(context)
+        PushTokenSyncManager.clearLocalSyncState(context, clearCachedToken = true)
     }
 
     @After
     fun tearDown() {
         NetworkModule.setAuthToken(null)
-        PushTokenSyncManager.clearLocalSyncState(context)
+        PushTokenSyncManager.clearLocalSyncState(context, clearCachedToken = true)
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
         db.close()
     }
 
@@ -85,36 +92,92 @@ class HomeworkV2ProductionReadinessTest {
             .create(TanweerApiService::class.java)
     }
 
+    private fun buildMockMediaHttpClient(
+        handler: (url: String) -> Pair<Int, Map<String, String>>
+    ): OkHttpClient {
+        val interceptor = Interceptor { chain: Interceptor.Chain ->
+            val request = chain.request()
+            val (code, headers) = handler(request.url.toString())
+            val builder = Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(code)
+                .message(if (code in 200..299) "OK" else "Error")
+                .body(ByteArray(4).toResponseBody("image/png".toMediaType()))
+            headers.forEach { (k, v) -> builder.header(k, v) }
+            builder.build()
+        }
+        return OkHttpClient.Builder().addInterceptor(interceptor).build()
+    }
+
     @Test
-    fun recordLessonPageViewRequiresOpenReceiptAndNeverSpoofsRoomOnFailure() = runBlocking {
-        val seenRequests = mutableListOf<Triple<String, String, String>>()
+    fun recordLessonPageViewRequiresMediaFetchReceiptAndNeverSpoofsRoomOnFailure() = runBlocking {
+        val seenApiRequests = mutableListOf<Triple<String, String, String>>()
+        val seenMediaUrls = mutableListOf<String>()
         val api = buildMockApi { method, path, body ->
-            seenRequests.add(Triple(method, path, body))
+            seenApiRequests.add(Triple(method, path, body))
             when {
-                path.endsWith("/open") -> 200 to """
-                    {"success":true,"verifiedPageId":"page_1","receiptId":"rcpt_1","viewReceipt":"tok.page1","expiresAt":9999999999999}
-                """.trimIndent()
                 path.endsWith("/view") -> 403 to """
                     {"success":false,"error":{"code":"INVALID_VIEW_RECEIPT","message":"إيصال المشاهدة غير صالح أو منتهي"}}
                 """.trimIndent()
                 else -> 404 to """{"success":false}"""
             }
         }
-        val repo = HomeworkV2Repository(db, api)
+        var mediaReceiptHeader: String? = null
+        val mediaClient = buildMockMediaHttpClient { url ->
+            seenMediaUrls.add(url)
+            val hdrs = if (mediaReceiptHeader != null) {
+                mapOf("X-Tanweer-Page-Receipt" to mediaReceiptHeader!!)
+            } else {
+                emptyMap()
+            }
+            200 to hdrs
+        }
+        val repo = HomeworkV2Repository(db, api, mediaClient)
 
-        val result = repo.recordLessonPageView(
+        // 1. Missing both receipt and attachmentUrl fails closed with MEDIA_FETCH_REQUIRED without calling /view
+        val missingMediaResult = repo.recordLessonPageView(
             contentId = "lesson_1",
             pageId = "page_1",
             studentId = "stu_1",
             groupId = "grp_1",
             totalPagesCountHint = 5
         )
+        assertTrue(missingMediaResult.isFailure)
+        assertEquals("MEDIA_FETCH_REQUIRED", (missingMediaResult.exceptionOrNull() as? HomeworkV2ApiException)?.errorCode)
+        assertTrue(seenApiRequests.isEmpty())
 
-        assertTrue(result.isFailure)
-        assertEquals(2, seenRequests.size)
-        assertTrue(seenRequests[0].second.endsWith("/api/v1/contents/lesson_1/pages/page_1/open"))
-        assertTrue(seenRequests[1].second.endsWith("/api/v1/contents/lesson_1/pages/page_1/view"))
-        assertTrue(seenRequests[1].third.contains("tok.page1"))
+        // 2. Media response without X-Tanweer-Page-Receipt header also fails closed without calling /view
+        val headerlessMediaResult = repo.recordLessonPageView(
+            contentId = "lesson_1",
+            pageId = "page_1",
+            studentId = "stu_1",
+            groupId = "grp_1",
+            totalPagesCountHint = 5,
+            attachmentUrl = "/api/v1/media/med_1"
+        )
+        assertTrue(headerlessMediaResult.isFailure)
+        assertEquals("MEDIA_FETCH_REQUIRED", (headerlessMediaResult.exceptionOrNull() as? HomeworkV2ApiException)?.errorCode)
+        assertEquals(1, seenMediaUrls.size)
+        assertTrue(seenMediaUrls[0].contains("/api/v1/media/med_1"))
+        assertTrue(seenMediaUrls[0].contains("contentId=lesson_1"))
+        assertTrue(seenApiRequests.isEmpty())
+
+        // 3. Real media response with X-Tanweer-Page-Receipt forwards receipt to /view (never calls /open)
+        mediaReceiptHeader = "tok.page1"
+        val rejectedReceiptResult = repo.recordLessonPageView(
+            contentId = "lesson_1",
+            pageId = "page_1",
+            studentId = "stu_1",
+            groupId = "grp_1",
+            totalPagesCountHint = 5,
+            attachmentUrl = "/api/v1/media/med_1"
+        )
+        assertTrue(rejectedReceiptResult.isFailure)
+        assertEquals(1, seenApiRequests.size)
+        assertFalse(seenApiRequests.any { it.second.endsWith("/open") })
+        assertTrue(seenApiRequests[0].second.endsWith("/api/v1/contents/lesson_1/pages/page_1/view"))
+        assertTrue(seenApiRequests[0].third.contains("tok.page1"))
 
         val storedProgress = db.homeworkV2Dao().getContentProgressSync("lesson_1", "stu_1")
         assertNull(storedProgress)
@@ -122,37 +185,50 @@ class HomeworkV2ProductionReadinessTest {
 
     @Test
     fun recordLessonPageViewPersistsOnlyServerConfirmedProgress() = runBlocking {
-        val api = buildMockApi { _, path, _ ->
+        val seenMediaUrls = mutableListOf<String>()
+        val api = buildMockApi { _, path, body ->
             when {
-                path.endsWith("/open") -> 200 to """
-                    {"success":true,"verifiedPageId":"page_2","receiptId":"rcpt_2","viewReceipt":"tok.page2","expiresAt":9999999999999}
-                """.trimIndent()
-                path.endsWith("/view") -> 200 to """
-                    {
-                      "success":true,
-                      "progress":{
-                        "contentId":"lesson_2",
-                        "studentId":"stu_1",
-                        "groupId":"grp_1",
-                        "progressPercent":50.0,
-                        "viewedPagesCount":1,
-                        "totalPagesCount":2,
-                        "isCompleted":false,
-                        "progressStage":"IN_PROGRESS",
-                        "completionPolicy":"SERVER_VERIFIED_PAGES",
-                        "lastVerifiedPageId":"page_2",
-                        "verifiedPageIds":["page_2"],
-                        "updatedAt":1700000000000
-                      }
-                    }
-                """.trimIndent()
+                path.endsWith("/view") -> {
+                    assertTrue(body.contains("tok.page2"))
+                    200 to """
+                        {
+                          "success":true,
+                          "progress":{
+                            "contentId":"lesson_2",
+                            "studentId":"stu_1",
+                            "groupId":"grp_1",
+                            "progressPercent":50.0,
+                            "viewedPagesCount":1,
+                            "totalPagesCount":2,
+                            "isCompleted":false,
+                            "progressStage":"IN_PROGRESS",
+                            "completionPolicy":"SERVER_VERIFIED_PAGES",
+                            "lastVerifiedPageId":"page_2",
+                            "verifiedPageIds":["page_2"],
+                            "updatedAt":1700000000000
+                          }
+                        }
+                    """.trimIndent()
+                }
                 else -> 404 to """{"success":false}"""
             }
         }
-        val repo = HomeworkV2Repository(db, api)
+        val mediaClient = buildMockMediaHttpClient { url ->
+            seenMediaUrls.add(url)
+            200 to mapOf("X-Tanweer-Page-Receipt" to "tok.page2")
+        }
+        val repo = HomeworkV2Repository(db, api, mediaClient)
 
-        val res = repo.recordLessonPageView("lesson_2", "page_2", "stu_1", "grp_1", 2)
+        val res = repo.recordLessonPageView(
+            contentId = "lesson_2",
+            pageId = "page_2",
+            studentId = "stu_1",
+            groupId = "grp_1",
+            totalPagesCountHint = 2,
+            attachmentUrl = "/api/v1/media/med_2"
+        )
         assertTrue(res.isSuccess)
+        assertEquals(1, seenMediaUrls.size)
         assertEquals(50.0, res.getOrThrow().progressPercent, 0.01)
 
         val stored = db.homeworkV2Dao().getContentProgressSync("lesson_2", "stu_1")
@@ -229,13 +305,18 @@ class HomeworkV2ProductionReadinessTest {
     }
 
     @Test
-    fun pushTokenSyncManagerDegradesSafelyAndSyncsLanguageAndCachedTokenWhenAuthenticated() = runBlocking {
+    fun pushTokenSyncManagerInitializesFromGoogleServicesDegradesWhenClearedAndSyncsWhenAuthenticated() = runBlocking {
+        assertTrue(PushTokenSyncManager.hasFirebaseInitialized(context))
+        assertEquals("tanweer-b2e3d", FirebaseApp.getInstance().options.projectId)
+
+        // Verify graceful degradation if FirebaseApp is unavailable on an unconfigured host
+        FirebaseApp.getApps(context).toList().forEach { it.delete() }
         assertFalse(PushTokenSyncManager.hasFirebaseInitialized(context))
 
         val calledPaths = mutableListOf<Pair<String, String>>()
-        val api = buildMockApi { method, path, body ->
+        val api = buildMockApi { _, path, body ->
             calledPaths.add(path to body)
-            200 to """{"success":true,"registered":true,"remotePushProvisioned":false}"""
+            200 to """{"success":true,"registered":true,"remotePushProvisioned":true}"""
         }
 
         // Cache a token locally via onNewTokenReceived before login -> should not call network yet

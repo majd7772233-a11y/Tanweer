@@ -1278,6 +1278,14 @@ interface TanweerApiService {
         @Body req: com.magd.tanweer.data.model.RegisterPushTokenRequest
     ): Response<com.magd.tanweer.data.model.RegisterPushTokenResponse>
 
+    @GET("api/v1/me/notification-preferences")
+    suspend fun getMyNotificationPreferences(): Response<com.magd.tanweer.data.model.NotificationPreferencesResponse>
+
+    @PATCH("api/v1/me/notification-preferences")
+    suspend fun updateMyNotificationPreferences(
+        @Body req: com.magd.tanweer.data.model.UpdateNotificationPreferencesRequest
+    ): Response<com.magd.tanweer.data.model.NotificationPreferencesResponse>
+
     @GET("api/v1/system/version")
     suspend fun getSystemVersion(): Response<SystemVersionResponse>
 

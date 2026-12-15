@@ -4,7 +4,7 @@ import { errorResponse, jsonResponse } from '../lib/response';
 import { getUserFromToken } from '../middleware/auth';
 import { normalizeRole, Role } from '../lib/roles';
 import { authorizeTeacherForSubject, isLiveActiveUser } from './homeworkAuth';
-import { issueLessonPageViewReceipt } from './lessonProgress';
+import { issueMediaPageReceiptIfApplicable } from './lessonProgress';
 
 function detectImageMimeType(buffer: ArrayBuffer): string | null {
   if (buffer.byteLength < 12) return null;
@@ -557,14 +557,43 @@ export async function handleGetMedia(mediaId: string, request: Request, env: Env
     bodyData = rawData;
   }
 
+  const requestedContentId = new URL(request.url).searchParams.get('contentId');
+  const responseHeaders: Record<string, string> = {
+    'Content-Type': row.mime_type || 'image/jpeg',
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Expose-Headers':
+      'X-Tanweer-Page-Receipt, X-Tanweer-Receipt-Id, X-Tanweer-Receipt-Expires-At, X-Tanweer-Content-Id, X-Tanweer-Page-Id, X-Tanweer-Receipt-Unavailable',
+  };
+  try {
+    const issued = await issueMediaPageReceiptIfApplicable({
+      db: env.DB,
+      env,
+      userId: user.userId,
+      mediaId: cleanId,
+      requestedContentId,
+      now: Date.now(),
+    });
+    if (issued) {
+      responseHeaders['X-Tanweer-Page-Receipt'] = issued.viewReceipt;
+      responseHeaders['X-Tanweer-Receipt-Id'] = issued.receiptId;
+      responseHeaders['X-Tanweer-Receipt-Expires-At'] = String(issued.expiresAt);
+      responseHeaders['X-Tanweer-Content-Id'] = issued.contentId;
+      responseHeaders['X-Tanweer-Page-Id'] = issued.pageId;
+    }
+  } catch (receiptErr) {
+    console.error('Lesson page media receipt issuance failed:', receiptErr);
+    responseHeaders['X-Tanweer-Receipt-Unavailable'] = '1';
+  }
   return new Response(bodyData, {
     status: 200,
-    headers: {
-      'Content-Type': row.mime_type || 'image/jpeg',
-      'Cache-Control': 'private, no-store',
-      'X-Content-Type-Options': 'nosniff',
-      'Access-Control-Allow-Origin': '*',
-    },
+    headers: responseHeaders,
+
+
+
+
+
   });
 }
 

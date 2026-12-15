@@ -65,6 +65,28 @@ jobs:
           java -version
           ./gradlew --version
 
+      - name: Validate Firebase google-services.json
+        run: |
+          set -euo pipefail
+          test -s app/google-services.json || { echo "::error::app/google-services.json is missing."; exit 1; }
+          python3 - <<'PY'
+          import json, sys
+          with open("app/google-services.json", "r", encoding="utf-8") as fh:
+              data = json.load(fh)
+          project_id = data.get("project_info", {}).get("project_id")
+          package_names = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for c in data.get("client", [])
+          ]
+          if project_id != "tanweer-b2e3d":
+              print(f"::error::Expected Firebase project_id tanweer-b2e3d, found {project_id}", file=sys.stderr)
+              sys.exit(1)
+          if "com.magd.tanweer" not in package_names:
+              print(f"::error::Expected package com.magd.tanweer in google-services.json, found {package_names}", file=sys.stderr)
+              sys.exit(1)
+          print("Verified google-services.json for tanweer-b2e3d / com.magd.tanweer")
+          PY
+
       - name: Run Android unit tests
         run: ./gradlew testDebugUnitTest --stacktrace --no-daemon
 
