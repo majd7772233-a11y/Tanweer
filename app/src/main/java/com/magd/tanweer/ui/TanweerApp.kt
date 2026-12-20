@@ -214,7 +214,7 @@ fun TanweerApp(
                 }
             },
             bottomBar = {
-                if (subScreen != SubScreen.PDF_VIEWER) {
+                if (subScreen != SubScreen.PDF_VIEWER && subScreen != SubScreen.TANBOARD) {
                     GlassBottomNavigationBar(
                         currentTab = currentTab,
                         subScreen = subScreen,
@@ -273,6 +273,11 @@ fun TanweerApp(
                         book = activeReadingBook!!,
                         initialPageIndex = activeReadingInitialPage,
                         onBack = { viewModel.closePdfReader() }
+                    )
+                } else if (subScreen == SubScreen.TANBOARD) {
+                    com.magd.tanweer.ui.screens.tanboard.TanBoardScreen(
+                        viewModel = viewModel,
+                        onBack = { viewModel.navigateBack() }
                     )
                 } else if (subScreen != SubScreen.NONE) {
                     BackHandler {
@@ -520,6 +525,7 @@ fun GlassBottomNavigationBar(
         SubScreen.VERSION_CHECK -> stringResource(R.string.nav_more_updates) to Icons.Default.SystemUpdate
         SubScreen.STORAGE_MANAGER -> stringResource(R.string.nav_more_storage) to Icons.Default.SdCard
         SubScreen.SIMULATIONS -> stringResource(R.string.nav_more_simulations) to Icons.Default.Science
+        SubScreen.TANBOARD -> stringResource(R.string.tanboard_nav_label) to Icons.Default.Draw
         SubScreen.CONNECTION_HELP -> stringResource(R.string.conn_help_nav_label) to Icons.Default.NetworkCheck
         SubScreen.EXTRA_SECTIONS_HUB, SubScreen.NONE, SubScreen.PDF_VIEWER -> stringResource(R.string.nav_tab_sections) to Icons.Default.DashboardCustomize
         else -> stringResource(R.string.nav_tab_sections) to Icons.Default.DashboardCustomize

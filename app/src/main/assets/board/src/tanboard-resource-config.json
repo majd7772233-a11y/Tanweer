@@ -1,0 +1,11 @@
+{
+  "packId": "tanboard-resources",
+  "version": "1.0.0",
+  "manifestUrl": "https://raw.githubusercontent.com/majd7772233-a11y/Tanweer-Board/main/manifest.json",
+  "resourceBaseUrl": "https://raw.githubusercontent.com/majd7772233-a11y/Tanweer-Board/main/resources/",
+  "defaultNetworkPolicy": "wifi-only",
+  "cellularRequiresExplicitConsent": true,
+  "integrityAlgorithm": "SHA-256",
+  "installMode": "atomic-versioned-private-storage",
+  "retainPreviousVersion": true
+}

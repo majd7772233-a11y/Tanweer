@@ -110,6 +110,21 @@ import {
   handleSubmitAttemptV2,
   handleSubmitHandwrittenNotebookV2,
 } from './services/homeworkV2Student';
+import {
+  handleListTanBoards,
+  handleCreateTanBoard,
+  handleGetTanBoard,
+  handleUpdateTanBoard,
+  handleDeleteTanBoard,
+  handleCreateShareSession,
+  handleListGroupShareSessions,
+  handleGetShareSession,
+  handleJoinShareSession,
+  handleUpdateShareSessionMode,
+  handleCloseShareSession,
+  handlePostSessionOps,
+  handleGetSessionOps,
+} from './services/tanboard';
 
 async function handleUnifiedScheduleProposalVote(
   proposalId: string,
@@ -970,6 +985,51 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
   }
   if (path === '/api/v1/dashboards/admin' && method === 'GET') {
     return handleGetAdminDashboardData(user, env);
+  }
+
+  // TanBoard integrated whiteboard: boards, live share sessions & ordered ops sync
+  if (path === '/api/v1/tanboard/boards' && method === 'GET') {
+    return handleListTanBoards(user, request, env);
+  }
+  if (path === '/api/v1/tanboard/boards' && method === 'POST') {
+    return handleCreateTanBoard(user, request, env);
+  }
+  const tanBoardShareMatch = path.match(/^\/api\/v1\/tanboard\/boards\/([^/]+)\/share$/);
+  if (tanBoardShareMatch && method === 'POST') {
+    return handleCreateShareSession(decodeURIComponent(tanBoardShareMatch[1]), user, request, env);
+  }
+  const tanBoardMatch = path.match(/^\/api\/v1\/tanboard\/boards\/([^/]+)$/);
+  if (tanBoardMatch) {
+    const boardId = decodeURIComponent(tanBoardMatch[1]);
+    if (method === 'GET') return handleGetTanBoard(boardId, user, env);
+    if (method === 'PATCH' || method === 'PUT') return handleUpdateTanBoard(boardId, user, request, env);
+    if (method === 'DELETE') return handleDeleteTanBoard(boardId, user, env);
+  }
+  const tanBoardGroupSessionsMatch = path.match(/^\/api\/v1\/tanboard\/groups\/([^/]+)\/sessions$/);
+  if (tanBoardGroupSessionsMatch && method === 'GET') {
+    return handleListGroupShareSessions(decodeURIComponent(tanBoardGroupSessionsMatch[1]), user, env);
+  }
+  const tanBoardSessionJoinMatch = path.match(/^\/api\/v1\/tanboard\/sessions\/([^/]+)\/join$/);
+  if (tanBoardSessionJoinMatch && method === 'POST') {
+    return handleJoinShareSession(decodeURIComponent(tanBoardSessionJoinMatch[1]), user, env);
+  }
+  const tanBoardSessionModeMatch = path.match(/^\/api\/v1\/tanboard\/sessions\/([^/]+)\/mode$/);
+  if (tanBoardSessionModeMatch && method === 'PATCH') {
+    return handleUpdateShareSessionMode(decodeURIComponent(tanBoardSessionModeMatch[1]), user, request, env);
+  }
+  const tanBoardSessionCloseMatch = path.match(/^\/api\/v1\/tanboard\/sessions\/([^/]+)\/close$/);
+  if (tanBoardSessionCloseMatch && method === 'POST') {
+    return handleCloseShareSession(decodeURIComponent(tanBoardSessionCloseMatch[1]), user, env);
+  }
+  const tanBoardSessionOpsMatch = path.match(/^\/api\/v1\/tanboard\/sessions\/([^/]+)\/ops$/);
+  if (tanBoardSessionOpsMatch) {
+    const sessionId = decodeURIComponent(tanBoardSessionOpsMatch[1]);
+    if (method === 'GET') return handleGetSessionOps(sessionId, user, request, env);
+    if (method === 'POST') return handlePostSessionOps(sessionId, user, request, env);
+  }
+  const tanBoardSessionMatch = path.match(/^\/api\/v1\/tanboard\/sessions\/([^/]+)$/);
+  if (tanBoardSessionMatch && method === 'GET') {
+    return handleGetShareSession(decodeURIComponent(tanBoardSessionMatch[1]), user, env);
   }
 
   return errorResponse('NOT_FOUND', 'المسار المطلوب غير موجود', 404);

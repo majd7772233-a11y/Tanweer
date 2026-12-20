@@ -83,6 +83,19 @@ fun SettingsScreen(
     var pendingNotifToggleAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var syncReportDialog by remember { mutableStateOf<ComprehensiveSyncReport?>(null) }
     var isSyncingComprehensive by remember { mutableStateOf(false) }
+    var showTanBoardResourcesSheet by remember { mutableStateOf(false) }
+    var tanBoardBoardsCount by remember { mutableIntStateOf(0) }
+    val tanBoardResourceManager = remember(context) {
+        com.magd.tanweer.data.tanboard.TanBoardResourceManager(context.applicationContext)
+    }
+    LaunchedEffect(showTanBoardResourcesSheet) {
+        tanBoardBoardsCount = withContext(Dispatchers.IO) {
+            runCatching {
+                com.magd.tanweer.data.local.TanweerDatabase.getInstance(context.applicationContext)
+                    .tanBoardDao().countBoards()
+            }.getOrDefault(0)
+        }
+    }
 
     var registeredDevices by remember {
         mutableStateOf<List<com.magd.tanweer.data.remote.RegisteredDevice>>(emptyList())
@@ -1217,6 +1230,45 @@ fun SettingsScreen(
         }
 
         // -------------------------------------------------------------
+        // TANBOARD OFFLINE RESOURCES & STORAGE
+        // -------------------------------------------------------------
+        item {
+            SettingsSectionHeader(
+                title = stringResource(R.string.tanboard_settings_section_title),
+                subtitle = stringResource(R.string.tanboard_settings_section_subtitle)
+            )
+        }
+
+        item {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { showTanBoardResourcesSheet = true }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.Draw, contentDescription = null, tint = EmeraldGreen)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.tanboard_settings_open_btn),
+                            fontSize = tanweerTextSize(13f),
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.tanboard_resources_subtitle),
+                            fontSize = tanweerTextSize(11f),
+                            color = TextSecondary
+                        )
+                    }
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = TextSecondary)
+                }
+            }
+        }
+
+        // -------------------------------------------------------------
         // ABOUT TANWEER AND PRIVACY
         // -------------------------------------------------------------
         item {
@@ -1241,6 +1293,14 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showTanBoardResourcesSheet) {
+        com.magd.tanweer.ui.screens.tanboard.TanBoardResourceSheet(
+            resourceManager = tanBoardResourceManager,
+            userBoardsCount = tanBoardBoardsCount,
+            onDismiss = { showTanBoardResourcesSheet = false }
+        )
     }
 
     if (deviceToRemove != null) {

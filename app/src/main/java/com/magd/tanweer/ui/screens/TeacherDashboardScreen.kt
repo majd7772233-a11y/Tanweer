@@ -60,6 +60,44 @@ fun TeacherDashboardScreen(
             }
         }
 
+        item {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                borderColor = EmeraldGreen.copy(alpha = 0.55f),
+                onClick = { viewModel.setSubScreen(SubScreen.TANBOARD) }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(EmeraldGreen.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Draw, contentDescription = null, tint = EmeraldGreen)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.tanboard_teacher_card_title),
+                            fontSize = tanweerTextSize(14f),
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.tanboard_teacher_card_subtitle),
+                            fontSize = tanweerTextSize(11f),
+                            color = TextSecondary
+                        )
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = EmeraldGreen)
+                }
+            }
+        }
+
         // Teacher Hero Header
         item {
             GlassCard(

@@ -1354,6 +1354,80 @@ interface TanweerApiService {
 
     @GET("api/v1/books")
     suspend fun getBooks(@Query("gradeId") gradeId: Int): Response<BooksResponse>
+
+    // ---------- TanBoard Integrated Whiteboard ----------
+    @GET("api/v1/tanboard/boards")
+    suspend fun listTanBoards(
+        @Query("groupId") groupId: String? = null
+    ): Response<com.magd.tanweer.data.tanboard.TanBoardListResponse>
+
+    @POST("api/v1/tanboard/boards")
+    suspend fun createTanBoard(
+        @Body req: com.magd.tanweer.data.tanboard.TanBoardCreateRequest
+    ): Response<com.magd.tanweer.data.tanboard.TanBoardDetailResponse>
+
+    @GET("api/v1/tanboard/boards/{boardId}")
+    suspend fun getTanBoard(
+        @Path("boardId") boardId: String
+    ): Response<com.magd.tanweer.data.tanboard.TanBoardDetailResponse>
+
+    @PATCH("api/v1/tanboard/boards/{boardId}")
+    suspend fun updateTanBoard(
+        @Path("boardId") boardId: String,
+        @Body req: com.magd.tanweer.data.tanboard.TanBoardUpdateRequest
+    ): Response<com.magd.tanweer.data.tanboard.TanBoardDetailResponse>
+
+    @DELETE("api/v1/tanboard/boards/{boardId}")
+    suspend fun deleteTanBoard(
+        @Path("boardId") boardId: String
+    ): Response<GenericResponse>
+
+    @POST("api/v1/tanboard/boards/{boardId}/share")
+    suspend fun createTanBoardShareSession(
+        @Path("boardId") boardId: String,
+        @Body req: com.magd.tanweer.data.tanboard.TanBoardCreateShareRequest
+    ): Response<com.magd.tanweer.data.tanboard.TanBoardShareResponse>
+
+    @GET("api/v1/tanboard/groups/{groupId}/sessions")
+    suspend fun listGroupTanBoardSessions(
+        @Path("groupId") groupId: String
+    ): Response<com.magd.tanweer.data.tanboard.TanBoardGroupSessionsResponse>
+
+    @GET("api/v1/tanboard/sessions/{sessionId}")
+    suspend fun getTanBoardShareSession(
+        @Path("sessionId") sessionId: String
+    ): Response<com.magd.tanweer.data.tanboard.TanBoardSessionDetailResponse>
+
+    @POST("api/v1/tanboard/sessions/{sessionId}/join")
+    suspend fun joinTanBoardShareSession(
+        @Path("sessionId") sessionId: String
+    ): Response<com.magd.tanweer.data.tanboard.TanBoardShareResponse>
+
+    @PATCH("api/v1/tanboard/sessions/{sessionId}/mode")
+    suspend fun updateTanBoardShareSessionMode(
+        @Path("sessionId") sessionId: String,
+        @Body req: com.magd.tanweer.data.tanboard.TanBoardShareModeRequest
+    ): Response<com.magd.tanweer.data.tanboard.TanBoardShareResponse>
+
+    @POST("api/v1/tanboard/sessions/{sessionId}/close")
+    suspend fun closeTanBoardShareSession(
+        @Path("sessionId") sessionId: String
+    ): Response<com.magd.tanweer.data.tanboard.TanBoardShareResponse>
+
+    @POST("api/v1/tanboard/sessions/{sessionId}/ops")
+    suspend fun postTanBoardSessionOps(
+        @Path("sessionId") sessionId: String,
+        @Body req: com.magd.tanweer.data.tanboard.TanBoardPostOpsRequest
+    ): Response<com.magd.tanweer.data.tanboard.TanBoardPostOpsResponse>
+
+    @GET("api/v1/tanboard/sessions/{sessionId}/ops")
+    suspend fun getTanBoardSessionOps(
+        @Path("sessionId") sessionId: String,
+        @Query("afterSeq") afterSeq: Int = 0
+    ): Response<com.magd.tanweer.data.tanboard.TanBoardOpsResponse>
+
+    @GET("api/v1/teacher/assignments")
+    suspend fun getMyTeacherAssignments(): Response<com.magd.tanweer.data.model.AdminTeacherAssignmentsListResponse>
 }
 
 // GitHub API interface for fetching official curriculum books directly from GitHub Releases / catalog.json

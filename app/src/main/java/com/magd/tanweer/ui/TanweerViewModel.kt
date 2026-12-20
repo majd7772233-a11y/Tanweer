@@ -102,6 +102,7 @@ enum class SubScreen {
     VERSION_CHECK,
     STORAGE_MANAGER,
     SIMULATIONS,
+    TANBOARD,
     CONNECTION_HELP
 }
 
@@ -1482,7 +1483,7 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 includeRetryOperationAction = _canRetryConnectionOperation.value
             )
 
-            SubScreen.PDF_VIEWER, SubScreen.SIMULATIONS -> Unit
+            SubScreen.PDF_VIEWER, SubScreen.SIMULATIONS, SubScreen.TANBOARD -> Unit
         }
     }
 
@@ -1644,7 +1645,8 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                 SubScreen.EVENTS,
                 SubScreen.VERSION_CHECK,
                 SubScreen.STORAGE_MANAGER,
-                SubScreen.SIMULATIONS -> {
+                SubScreen.SIMULATIONS,
+                SubScreen.TANBOARD -> {
                     _subScreen.value = SubScreen.EXTRA_SECTIONS_HUB
                 }
                 SubScreen.NOTIFICATIONS -> {

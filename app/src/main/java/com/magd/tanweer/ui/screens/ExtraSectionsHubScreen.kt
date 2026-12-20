@@ -72,6 +72,11 @@ fun ExtraSectionsHubScreen(
             stringResource(R.string.simulations_hub_description) +
             " PhET simulations interactive lab physics chemistry mathematics biology المحاكاة التفاعلية تجارب مختبر"
     )
+    val showTanBoardCard = matchesHubSearch(
+        stringResource(R.string.tanboard_title) + " " +
+            stringResource(R.string.tanboard_hub_subtitle) +
+            " سبورة تفاعلية رسم رياضيات pdf ألعاب غرف TanBoard whiteboard drawing"
+    )
     val showCatchUpCard = matchesHubSearch(
         stringResource(R.string.hub_card_catchup_title) + " " +
             stringResource(R.string.hub_card_catchup_subtitle) +
@@ -93,7 +98,7 @@ fun ExtraSectionsHubScreen(
             " أرشيف أكاديمي سجل سنوي سنوات سابقة academic archive past years"
     )
     val showAcademicSection = (selectedCategoryFilter == "ALL" || selectedCategoryFilter == "ACADEMIC") &&
-        (showLibraryCard || showSimulationsCard || showCatchUpCard || showScheduleCard || showTimelineCard || showArchiveCard)
+        (showLibraryCard || showSimulationsCard || showTanBoardCard || showCatchUpCard || showScheduleCard || showTimelineCard || showArchiveCard)
 
     val showDecisionsCard = matchesHubSearch(
         stringResource(R.string.hub_card_decisions_title) + " " +
@@ -319,6 +324,18 @@ fun ExtraSectionsHubScreen(
                             icon = Icons.Default.Science,
                             accentColor = PurpleAccent,
                             onClick = { viewModel.setSubScreen(SubScreen.SIMULATIONS) }
+                        )
+                    }
+
+                    if (showTanBoardCard) {
+                        HubActionCard(
+                            title = stringResource(R.string.tanboard_title),
+                            subtitle = stringResource(R.string.tanboard_hub_subtitle),
+                            badge = stringResource(R.string.tanboard_hub_badge),
+                            badgeColor = EmeraldGreen,
+                            icon = Icons.Default.Draw,
+                            accentColor = EmeraldGreen,
+                            onClick = { viewModel.setSubScreen(SubScreen.TANBOARD) }
                         )
                     }
 

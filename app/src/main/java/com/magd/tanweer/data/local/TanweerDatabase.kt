@@ -41,9 +41,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HomeworkAttemptDraftEntity::class,
         HandwrittenSubmissionQueueEntity::class,
         HomeworkComposerDraftEntity::class,
-        StudentContentProgressEntity::class
+        StudentContentProgressEntity::class,
+        TanBoardEntity::class,
+        TanBoardPendingOpEntity::class
     ],
-    version = 32,
+    version = 33,
     exportSchema = false
 )
 abstract class TanweerDatabase : RoomDatabase() {
@@ -66,6 +68,7 @@ abstract class TanweerDatabase : RoomDatabase() {
     abstract fun correctionDao(): CorrectionDao
     abstract fun dailyPlanDao(): DailyPlanDao
     abstract fun homeworkV2Dao(): HomeworkV2Dao
+    abstract fun tanBoardDao(): TanBoardDao
 
     companion object {
         @Volatile
@@ -550,6 +553,25 @@ abstract class TanweerDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `student_content_progress` ADD COLUMN `verifiedPageIdsJson` TEXT NOT NULL DEFAULT '[]'")
             }
         }
+
+        val MIGRATION_32_33 = object : Migration(32, 33) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `tanboard_boards` (" +
+                        "`id` TEXT NOT NULL, `ownerId` TEXT NOT NULL, `groupId` TEXT, `subjectId` TEXT, " +
+                        "`title` TEXT NOT NULL, `snapshotJson` TEXT NOT NULL, `pageCount` INTEGER NOT NULL, " +
+                        "`version` INTEGER NOT NULL, `isSynced` INTEGER NOT NULL, `isLocalOnly` INTEGER NOT NULL, " +
+                        "`hasConflict` INTEGER NOT NULL, `activeSessionId` TEXT, `shareMode` TEXT, " +
+                        "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `tanboard_pending_ops` (" +
+                        "`clientOpId` TEXT NOT NULL, `sessionId` TEXT NOT NULL, `boardId` TEXT NOT NULL, " +
+                        "`opType` TEXT NOT NULL, `payloadJson` TEXT NOT NULL, `baseVersion` INTEGER NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`clientOpId`))"
+                )
+            }
+        }
         fun getInstance(context: Context): TanweerDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -583,6 +605,7 @@ abstract class TanweerDatabase : RoomDatabase() {
                         MIGRATION_29_30,
                         MIGRATION_30_31,
                         MIGRATION_31_32,
+                        MIGRATION_32_33,
                     )
                     // Never silently erase a user's academic cache on an app downgrade.
                     // Unsupported schema transitions must fail visibly until a preserving
