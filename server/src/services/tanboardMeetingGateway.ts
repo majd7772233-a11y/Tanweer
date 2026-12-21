@@ -1,0 +1,205 @@
+/**
+ * TanBoardMeetingGateway
+ *
+ * Official middleware linking Tanweer's authenticated identity, live roles,
+ * groups, teacher assignments, and saved boards to the official external
+ * whiteboard sharing service:
+ *   https://spahboard-meeting.ninjascribe.workers.dev
+ *
+ * HONEST EXTERNAL LIMITATION:
+ * The live external `/share?room=<CODE>` page (307 target of `/share.html`)
+ * uses Firebase Realtime Database client-side and does NOT validate Tanweer
+ * JWTs or server-side VIEW_ONLY permissions. Therefore:
+ * - Tanweer enforces identity, active group membership, and mode authorization
+ *   strictly inside its own API and Android WebView bridge.
+ * - Raw external room codes/URLs are never listed to unjoined students and are
+ *   released only through `POST /api/v1/tanboard/sessions/:id/join`.
+ * - External frame-ancestors CSP excludes `appassets.androidplatform.net`, so
+ *   joining loads the official URL top-level inside the WebView container.
+ */
+
+export const OFFICIAL_SHARE_PROVIDER = 'spahboard-meeting';
+export const OFFICIAL_SHARE_HOST = 'spahboard-meeting.ninjascribe.workers.dev';
+export const OFFICIAL_SHARE_ENTRY_URL = `https://${OFFICIAL_SHARE_HOST}/share.html`;
+export const DEFAULT_SESSION_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
+export const UNIFIED_MAX_SNAPSHOT_BYTES = 512 * 1024; // 512 KiB across JS, Android & Server
+
+const ROOM_CODE_REGEX = /^[A-Z0-9][A-Z0-9_-]{2,39}$/;
+
+export interface ValidatedExternalRoom {
+  provider: typeof OFFICIAL_SHARE_PROVIDER;
+  roomCode: string;
+  shareUrl: string;
+}
+
+export interface GatewayCapabilities {
+  provider: typeof OFFICIAL_SHARE_PROVIDER;
+  host: string;
+  requiresTopLevelLoad: true;
+  externalEnforcesTanweerJwt: false;
+  modes: {
+    VIEW_ONLY: string;
+    INTERACTIVE: string;
+    COLLABORATIVE: string;
+  };
+}
+
+export function getGatewayCapabilities(): GatewayCapabilities {
+  return {
+    provider: OFFICIAL_SHARE_PROVIDER,
+    host: OFFICIAL_SHARE_HOST,
+    requiresTopLevelLoad: true,
+    externalEnforcesTanweerJwt: false,
+    modes: {
+      VIEW_ONLY: 'Enforced in Tanweer API and Android bridge; external share worker does not verify Tanweer JWTs.',
+      INTERACTIVE: 'Enforced in Tanweer API with optimistic version checks; external room uses live relay sync.',
+      COLLABORATIVE: 'Active classroom collaboration bridged via official spahboard-meeting rooms.',
+    },
+  };
+}
+
+/**
+ * Validates and normalizes an external room code and/or share URL strictly
+ * against `https://spahboard-meeting.ninjascribe.workers.dev` (`/share` or `/share.html`).
+ */
+export function extractAndValidateExternalRoom(
+  rawRoomCode?: unknown,
+  rawShareUrl?: unknown
+): { ok: true; value: ValidatedExternalRoom } | { ok: false; code: string; message: string } {
+  let code = typeof rawRoomCode === 'string'
+    ? rawRoomCode.replace(/^room_/i, '').trim().toUpperCase()
+    : '';
+
+  if (typeof rawShareUrl === 'string' && rawShareUrl.trim().length > 0) {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawShareUrl.trim());
+    } catch {
+      return {
+        ok: false,
+        code: 'INVALID_EXTERNAL_URL',
+        message: 'رابط غرفة المشاركة الخارجية غير صالح.',
+      };
+    }
+
+    if (parsed.protocol !== 'https:' || parsed.hostname.toLowerCase() !== OFFICIAL_SHARE_HOST) {
+      return {
+        ok: false,
+        code: 'UNTRUSTED_SHARE_HOST',
+        message: 'يُسمح فقط بروابط خدمة المشاركة الرسمية المعتمدة.',
+      };
+    }
+
+    const pathname = parsed.pathname.toLowerCase();
+    if (pathname !== '/share' && pathname !== '/share.html') {
+      return {
+        ok: false,
+        code: 'INVALID_EXTERNAL_PATH',
+        message: 'مسار رابط المشاركة الخارجية غير مسموح به.',
+      };
+    }
+
+    const urlCode = (parsed.searchParams.get('room') || '').replace(/^room_/i, '').trim().toUpperCase();
+    if (code && urlCode && code !== urlCode) {
+      return {
+        ok: false,
+        code: 'ROOM_CODE_MISMATCH',
+        message: 'رمز الغرفة لا يطابق الرابط المرسل.',
+      };
+    }
+    if (!code) code = urlCode;
+  }
+
+  if (!code || !ROOM_CODE_REGEX.test(code)) {
+    return {
+      ok: false,
+      code: 'INVALID_ROOM_CODE',
+      message: 'رمز غرفة المشاركة الخارجية غير صالح.',
+    };
+  }
+
+  return {
+    ok: true,
+    value: {
+      provider: OFFICIAL_SHARE_PROVIDER,
+      roomCode: code,
+      shareUrl: buildCanonicalShareUrl(code),
+    },
+  };
+}
+
+export function buildCanonicalShareUrl(roomCode: string): string {
+  return `${OFFICIAL_SHARE_ENTRY_URL}?room=${encodeURIComponent(roomCode.trim().toUpperCase())}`;
+}
+
+/**
+ * Derives authoritative teacher and group display names directly from D1.
+ * Never trusts client-provided names or roles.
+ */
+export async function resolveServerSessionMetadata(
+  userId: string,
+  groupId: string,
+  db: D1Database
+): Promise<{ teacherName: string; groupName: string }> {
+  let teacherName = '';
+  let groupName = '';
+
+  try {
+    const userRow = await db.prepare(
+      `SELECT full_name FROM users WHERE id = ? LIMIT 1`
+    ).bind(userId).first<{ full_name?: string | null }>();
+    teacherName = (userRow?.full_name || '').trim();
+  } catch {
+    teacherName = '';
+  }
+
+  try {
+    const groupRow = await db.prepare(
+      `SELECT name FROM groups WHERE id = ? LIMIT 1`
+    ).bind(groupId).first<{ name?: string | null }>();
+    groupName = (groupRow?.name || '').trim();
+  } catch {
+    groupName = '';
+  }
+
+  return { teacherName, groupName };
+}
+
+/**
+ * Marks active sessions whose `expires_at` has passed as `'EXPIRED'`.
+ */
+export async function expireStaleTanBoardSessions(db: D1Database, now = Date.now()): Promise<void> {
+  await db.prepare(
+    `UPDATE tanboard_share_sessions
+     SET status = 'EXPIRED', closed_at = COALESCE(closed_at, ?), updated_at = ?
+     WHERE status = 'ACTIVE' AND expires_at IS NOT NULL AND expires_at <= ?`
+  ).bind(now, now, now).run();
+}
+
+/**
+ * Lightweight reachability check for the official external share service.
+ * Never throws; returns `{ reachable: false, error }` when offline or blocked.
+ */
+export async function probeExternalShareService(
+  shareUrl: string,
+  timeoutMs = 3500
+): Promise<{ reachable: boolean; statusCode?: number; error?: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(shareUrl, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: controller.signal,
+    });
+    const ok = res.status >= 200 && res.status < 400;
+    return { reachable: ok, statusCode: res.status };
+  } catch (err) {
+    return {
+      reachable: false,
+      error: err instanceof Error ? err.message : 'EXTERNAL_PROBE_FAILED',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}

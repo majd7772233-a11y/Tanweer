@@ -1,12 +1,12 @@
-# TanBoard Code
+# TanBoard (Integrated Whiteboard for Tanweer)
 
-This folder mirrors the intended Tanweer asset location. Copy the contents of `app/src/main/assets/board/` into the already-existing `app/src/main/assets/board/` directory in Tanweer.
+This folder (`app/src/main/assets/board/`) contains the web UI of **TanBoard**, integrated directly inside the **Tanweer** Android application.
 
-- `index.html` and `share.html` are the web entry points.
-- `src/tanboard-resource-config.json` points to the published resource pack.
-- `src/tanboard-resource-client.js` is loaded before `src/main.js` and calls the native bridge described in `RESOURCE-INTEGRATION.md`.
-- `RESOURCE-INTEGRATION.md` documents the Android bridge and private resource-serving contract.
+## Architecture Summary
 
-The Android downloader and WebView private-storage mapping are not part of this web-code folder; wire them in Tanweer using the documented bridge. No files in the Tanweer application project were changed.
-
-AI code and behavior were deliberately left as-is. AI removal remains the user's task, as requested.
+- **Local Runtime (`WebView` over HTTPS)**: Loaded at `https://appassets.androidplatform.net/assets/board/index.html` via `TanBoardAssetInterceptor` (no `file://` URLs).
+- **Official External Sharing Service**: Live classroom room sharing intentionally uses `https://spahboard-meeting.ninjascribe.workers.dev` (`/share.html?room=<CODE>`, which redirects HTTP 307 to `/share?room=<CODE>`), bridged through **TanBoardMeetingGateway** on the Tanweer backend (`server/src/services/tanboardMeetingGateway.ts`).
+- **Gateway Registration & 1-Tap Student Join**: When a teacher creates a share room, `src/tanboard-bridge-adapter.js` captures the room code via `window.TanBoardHost.onShareRoomCreated(roomCode, shareUrl)`. Tanweer verifies the teacher's active assignment and group membership server-side, stores server-derived teacher/group names, and lists active rooms to authorized students for **1-tap join without manually entering a room code**.
+- **AI & Legacy Local Firebase Removal**: Gemini/AI tools, Pixabay background search, `api-proxy.js`, and legacy local Firebase SDK/config (`sapah-board-95e6d`) have been removed from the local TanBoard bundle. See `RESOURCE-INTEGRATION.md` for full bridge, persistence, size limit, and external-service limitation details.
+- **License Audit**: See `LICENSES-AUDIT.md` for verified bundled licenses vs assets requiring owner confirmation.
+- **Bridge & Resources**: `src/tanboard-resource-client.js` and `src/tanboard-bridge-adapter.js` load before `src/main.js`. Optional resource packs download persistently via `WorkManager` (`TanBoardResourceWorker`).

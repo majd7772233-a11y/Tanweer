@@ -200,6 +200,22 @@ class TanBoardResourceManager(
         return candidate.takeIf { it.isFile && it.length() > 0L }
     }
 
+    /**
+     * Returns all manifest entries marked `required` (or under `assets/quran`)
+     * that are not yet installed and size-verified in the active version directory.
+     */
+    fun getMissingRequiredFiles(): List<TanBoardManifestFile> {
+        val manifest = _cachedManifest.value ?: return emptyList()
+        val activeDir = getActiveVersionDir()
+        return manifest.files
+            .filter { it.required || it.packId == TanBoardPackId.CORE }
+            .filter { entry ->
+                if (activeDir == null) return@filter true
+                val local = TanBoardPathPolicy.resolveConfinedFile(activeDir, entry.path)
+                local == null || !local.isFile || local.length() != entry.sizeBytes
+            }
+    }
+
     fun getPackSummaries(): List<TanBoardPackInfo> {
         val manifest = _cachedManifest.value ?: return emptyList()
         val activeDir = getActiveVersionDir()

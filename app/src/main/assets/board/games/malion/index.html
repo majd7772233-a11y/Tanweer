@@ -1029,11 +1029,11 @@
                 <button class="btn btn-primary btn-icon" onclick="showScreen('adminPanel')" style="min-width: 280px;">
                     <span>🎓</span> لوحة تحكم المدرس
                 </button>
-                <button class="btn btn-info btn-icon" onclick="openAiPromptGuideModal()" style="min-width: 280px; background: linear-gradient(135deg, #2563eb, #1d4ed8); border-color: #3b82f6; color: #fff;">
-                    <span>🤖</span> دليل إنشاء الأسئلة بالـ AI
+                <button class="btn btn-info btn-icon" onclick="openQuestionTemplateModal()" style="min-width: 280px; background: linear-gradient(135deg, #2563eb, #1d4ed8); border-color: #3b82f6; color: #fff;">
+                    <span>🤖</span> قالب تنسيق الأسئلة النصية
                 </button>
-                <button class="btn btn-icon" onclick="openPasteAiModal()" style="min-width: 280px; background: linear-gradient(135deg, #8b5cf6, #6d28d9); border-color: #a78bfa; color: #fff;">
-                    <span>📋</span> لصق أسئلة الـ AI مباشرة
+                <button class="btn btn-icon" onclick="openPasteQuestionsModal()" style="min-width: 280px; background: linear-gradient(135deg, #8b5cf6, #6d28d9); border-color: #a78bfa; color: #fff;">
+                    <span>📋</span> لصق أسئلة نصية مباشرة
                 </button>
             </div>
 
@@ -1134,10 +1134,10 @@
                     <button class="btn btn-warning btn-icon" onclick="importQuestions()" style="background: linear-gradient(135deg, #f59e0b, #d97706); border-color: #f59e0b;">
                         <span>📥</span> استيراد ملف
                     </button>
-                    <button class="btn btn-info btn-icon" onclick="openAiPromptGuideModal()" style="background: linear-gradient(135deg, #2563eb, #1d4ed8); border-color: #3b82f6; color: #fff;">
-                        <span>🤖</span> دليل إنشاء الأسئلة بالـ AI
+                    <button class="btn btn-info btn-icon" onclick="openQuestionTemplateModal()" style="background: linear-gradient(135deg, #2563eb, #1d4ed8); border-color: #3b82f6; color: #fff;">
+                        <span>🤖</span> قالب تنسيق الأسئلة النصية
                     </button>
-                    <button class="btn btn-icon" onclick="openPasteAiModal()" style="background: linear-gradient(135deg, #8b5cf6, #6d28d9); border-color: #a78bfa; color: #fff;">
+                    <button class="btn btn-icon" onclick="openPasteQuestionsModal()" style="background: linear-gradient(135deg, #8b5cf6, #6d28d9); border-color: #a78bfa; color: #fff;">
                         <span>📋</span> لصق أسئلة الـ AI
                     </button>
                 </div>
@@ -1345,7 +1345,7 @@
                 lastPlayedAudioFile = filename;
                 lastPlayedAudioTime = now;
 
-                // Broadcast audio play event to parent (which syncs to Firebase & student devices)
+                // Broadcast audio play event to parent container
                 if (!isSyncingRemoteState && window.parent && window.parent !== window) {
                     window.parent.postMessage({
                         type: 'millionaire_play_audio',
@@ -2008,7 +2008,7 @@
                 return;
             }
 
-            // Overwrite stale lastAction in Firebase with clean new_question action
+            // Overwrite stale lastAction with clean new_question action
             broadcastMillionaireState('next_question', { questionIndex: currentQuestionIndex }, true);
 
             if (currentQuestionIndex === 0) {
@@ -2462,9 +2462,9 @@
             document.getElementById('modalOverlay').classList.remove('active');
         }
 
-        const AI_PROMPT_GUIDE_TEXT = `أنت مساعد تعليمي متخصص في توليد أسئلة الألعاب التعليمية. أريدك أن تتهيأ لتوليد أسئلة بناءً على نصوص أو موضوعات سأرسلها لك في الرسائل القادمة.
+        const QUESTION_TEMPLATE_TEXT = `نموذج تنسيق الأسئلة النصية اليدوي لإدخالها في اللعبة:
 
-قواعد التوليد والإخراج:
+قواعد التنسيق:
 1. الإخراج يكون **حصرياً** بصيغة نصية بسيطة (TXT) بدون أي مقدمات، خاتمة، أو شروحات جانبية.
 2. كل سؤال يتكون من البنية التالية بالترتيب:
    - سطر السؤال يبدأ بـ "السؤال: "
@@ -2487,25 +2487,25 @@
 د) 5
 الإجابة الصحيحة: ب
 
-الآن: لا تقم بتوليد أي أسئلة مطلقاً! فقط أكد لي أنك فهمت التعليمات والصيغة المطلوبة، وأخبرني أنك جاهز لاستقبال الدرس أو الموضوع وعدد الأسئلة المطلوبة.`;
+انسخ هذا القالب واكتب أسئلتك بنفس البنية ثم الصقها في نافذة الاستيراد.`;
 
-        function openAiPromptGuideModal() {
+        function openQuestionTemplateModal() {
             const modal = document.getElementById('modalContent');
             if (!modal) return;
 
             modal.innerHTML = `
                 <div class="modal-title" style="color: #60a5fa; font-size: 1.5em; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 8px;">
-                    🤖 دليل إنشاء الأسئلة بالـ AI
+                    📋 قالب تنسيق الأسئلة النصية
                 </div>
                 <div style="margin: 15px 0; text-align: center; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;">
-                    <button id="btnCopyAiPrompt" class="btn" style="padding: 12px 24px; font-size: 1.05em; font-weight: 700; background: linear-gradient(135deg, #10b981, #059669); color: #fff; border: none; border-radius: 30px; box-shadow: 0 4px 15px rgba(16,185,129,0.4); cursor: pointer; transition: all 0.2s;" onclick="copyAiPromptText()">
-                        📋 1. نسخ نص المساعد الذكي
+                    <button id="btnCopyTemplate" class="btn" style="padding: 12px 24px; font-size: 1.05em; font-weight: 700; background: linear-gradient(135deg, #10b981, #059669); color: #fff; border: none; border-radius: 30px; box-shadow: 0 4px 15px rgba(16,185,129,0.4); cursor: pointer; transition: all 0.2s;" onclick="copyQuestionTemplateText()">
+                        📋 1. نسخ قالب التنسيق
                     </button>
-                    <button class="btn" style="padding: 12px 24px; font-size: 1.05em; font-weight: 700; background: linear-gradient(135deg, #8b5cf6, #6d28d9); color: #fff; border: none; border-radius: 30px; box-shadow: 0 4px 15px rgba(139,92,246,0.4); cursor: pointer; transition: all 0.2s;" onclick="openPasteAiModal()">
+                    <button class="btn" style="padding: 12px 24px; font-size: 1.05em; font-weight: 700; background: linear-gradient(135deg, #8b5cf6, #6d28d9); color: #fff; border: none; border-radius: 30px; box-shadow: 0 4px 15px rgba(139,92,246,0.4); cursor: pointer; transition: all 0.2s;" onclick="openPasteQuestionsModal()">
                         📥 2. لصق الأسئلة الناتجة فوراً
                     </button>
                 </div>
-                <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(96, 165, 250, 0.3); border-radius: 12px; padding: 16px; max-height: 300px; overflow-y: auto; text-align: right; font-family: 'Cairo', sans-serif; font-size: 0.95em; color: #e2e8f0; line-height: 1.8; white-space: pre-wrap; user-select: text; direction: rtl;" id="aiPromptTextContent">` + AI_PROMPT_GUIDE_TEXT.replace(/</g, "&lt;").replace(/>/g, "&gt;") + `</div>
+                <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(96, 165, 250, 0.3); border-radius: 12px; padding: 16px; max-height: 300px; overflow-y: auto; text-align: right; font-family: 'Cairo', sans-serif; font-size: 0.95em; color: #e2e8f0; line-height: 1.8; white-space: pre-wrap; user-select: text; direction: rtl;" id="questionTemplateContent">` + QUESTION_TEMPLATE_TEXT.replace(/</g, "&lt;").replace(/>/g, "&gt;") + `</div>
                 <div style="margin-top: 20px; text-align: center;">
                     <button class="btn btn-secondary" onclick="closeModal()" style="min-width: 140px; border-radius: 30px;">إغلاق</button>
                 </div>
@@ -2514,24 +2514,24 @@
             document.getElementById('modalOverlay').classList.add('active');
         }
 
-        function openPasteAiModal() {
+        function openPasteQuestionsModal() {
             const modal = document.getElementById('modalContent');
             if (!modal) return;
 
             modal.innerHTML = `
                 <div class="modal-title" style="color: #a78bfa; font-size: 1.5em; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 8px;">
-                    🤖 لصق واستيراد أسئلة الذكاء الاصطناعي
+                    📋 لصق واستيراد الأسئلة النصية
                 </div>
                 <p style="color: #cbd5e1; margin-bottom: 12px; font-size: 0.95em; text-align: center;">
-                    إلصق النص الذي قمت بنسخه من الذكاء الاصطناعي (مثل ChatGPT أو Gemini) هنا مباشرة:
+                    إلصق نص الأسئلة المنسقة يدوياً وفق القالب أدناه مباشرة:
                 </p>
-                <textarea id="pastedAiQuestionsInput" class="form-input" style="width: 100%; height: 210px; font-family: 'Cairo', monospace; font-size: 0.9em; line-height: 1.6; background: rgba(15, 23, 42, 0.9); border: 2px solid rgba(167, 139, 250, 0.5); border-radius: 12px; color: #f8fafc; padding: 12px; resize: vertical;" placeholder="إلصق النص الذي كتبه الذكاء الاصطناعي هنا...&#10;&#10;مثال:&#10;السؤال: ما هي عاصمة مصر؟&#10;أ) الإسكندرية&#10;ب) القاهرة&#10;ج) الجيزة&#10;د) أسوان&#10;الإجابة الصحيحة: ب"></textarea>
+                <textarea id="pastedQuestionsInput" class="form-input" style="width: 100%; height: 210px; font-family: 'Cairo', monospace; font-size: 0.9em; line-height: 1.6; background: rgba(15, 23, 42, 0.9); border: 2px solid rgba(167, 139, 250, 0.5); border-radius: 12px; color: #f8fafc; padding: 12px; resize: vertical;" placeholder="إلصق نص الأسئلة المنسقة هنا...&#10;&#10;مثال:&#10;السؤال: ما هي عاصمة مصر؟&#10;أ) الإسكندرية&#10;ب) القاهرة&#10;ج) الجيزة&#10;د) أسوان&#10;الإجابة الصحيحة: ب"></textarea>
                 
                 <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 18px;">
-                    <button class="btn btn-success btn-icon" onclick="processPastedAiQuestions(false)" style="padding: 10px 22px; font-size: 0.95em; background: linear-gradient(135deg, #10b981, #059669);">
+                    <button class="btn btn-success btn-icon" onclick="processPastedQuestions(false)" style="padding: 10px 22px; font-size: 0.95em; background: linear-gradient(135deg, #10b981, #059669);">
                         <span>🚀</span> استيراد الأسئلة للعبة فوراً
                     </button>
-                    <button class="btn btn-primary btn-icon" onclick="processPastedAiQuestions(true)" style="padding: 10px 22px; font-size: 0.95em; background: linear-gradient(135deg, #3b82f6, #1d4ed8);">
+                    <button class="btn btn-primary btn-icon" onclick="processPastedQuestions(true)" style="padding: 10px 22px; font-size: 0.95em; background: linear-gradient(135deg, #3b82f6, #1d4ed8);">
                         <span>💾</span> استيراد وحفظ كملف TXT
                     </button>
                     <button class="btn btn-secondary" onclick="closeModal()" style="padding: 10px 20px; font-size: 0.95em; border-radius: 30px;">
@@ -2543,8 +2543,8 @@
             document.getElementById('modalOverlay').classList.add('active');
         }
 
-        function processPastedAiQuestions(saveToFile = false) {
-            const input = document.getElementById('pastedAiQuestionsInput');
+        function processPastedQuestions(saveToFile = false) {
+            const input = document.getElementById('pastedQuestionsInput');
             if (!input) return;
             const text = input.value.trim();
 
@@ -2563,7 +2563,7 @@
                 playSound('correct');
                 closeModal();
 
-                showToast('✅ تم استيراد ' + questions.length + ' سؤالاً من الذكاء الاصطناعي بنجاح!');
+                showToast('✅ تم استيراد ' + questions.length + ' سؤالاً من النص بنجاح!');
 
                 if (saveToFile) {
                     exportQuestions();
@@ -2574,29 +2574,29 @@
             }
         }
 
-        function copyAiPromptText() {
+        function copyQuestionTemplateText() {
             if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(AI_PROMPT_GUIDE_TEXT).then(onSuccess, fallbackCopy);
+                navigator.clipboard.writeText(QUESTION_TEMPLATE_TEXT).then(onSuccess, fallbackCopy);
             } else {
                 fallbackCopy();
             }
 
             function onSuccess() {
-                const btn = document.getElementById('btnCopyAiPrompt');
+                const btn = document.getElementById('btnCopyTemplate');
                 if (btn) {
                     btn.innerHTML = '✅ تم النسخ بنجاح!';
                     btn.style.background = 'linear-gradient(135deg, #059669, #047857)';
                     setTimeout(() => {
-                        btn.innerHTML = '📋 نسخ نص المساعد الذكي';
+                        btn.innerHTML = '📋 نسخ قالب التنسيق';
                         btn.style.background = 'linear-gradient(135deg, #10b981, #059669)';
                     }, 2500);
                 }
-                showToast("✨ تم نسخ نص المساعد الذكي إلى الحافظة!");
+                showToast("✨ تم نسخ قالب التنسيق إلى الحافظة!");
             }
 
             function fallbackCopy() {
                 const ta = document.createElement('textarea');
-                ta.value = AI_PROMPT_GUIDE_TEXT;
+                ta.value = QUESTION_TEMPLATE_TEXT;
                 document.body.appendChild(ta);
                 ta.select();
                 document.execCommand('copy');

@@ -1388,6 +1388,14 @@ interface TanweerApiService {
         @Body req: com.magd.tanweer.data.tanboard.TanBoardCreateShareRequest
     ): Response<com.magd.tanweer.data.tanboard.TanBoardShareResponse>
 
+    @POST("api/v1/tanboard/gateway/register")
+    suspend fun registerTanBoardGatewayRoom(
+        @Body req: com.magd.tanweer.data.tanboard.TanBoardRegisterGatewayRequest
+    ): Response<com.magd.tanweer.data.tanboard.TanBoardShareResponse>
+
+    @GET("api/v1/tanboard/rooms/active")
+    suspend fun listActiveTanBoardRooms(): Response<com.magd.tanweer.data.tanboard.TanBoardActiveRoomsResponse>
+
     @GET("api/v1/tanboard/groups/{groupId}/sessions")
     suspend fun listGroupTanBoardSessions(
         @Path("groupId") groupId: String

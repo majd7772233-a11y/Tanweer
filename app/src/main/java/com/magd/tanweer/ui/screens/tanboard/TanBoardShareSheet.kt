@@ -33,6 +33,9 @@ fun TanBoardShareSheet(
     activeBoard: TanBoardEntity?,
     userRole: Role,
     repository: TanBoardRepository,
+    capturedExternalRoomCode: String? = null,
+    capturedExternalShareUrl: String? = null,
+    onOpenExternalShareUrl: (String) -> Unit = {},
     onSessionChanged: (TanBoardShareSessionDto?) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -99,11 +102,28 @@ fun TanBoardShareSheet(
                 return@Column
             }
 
+            Text(
+                stringResource(R.string.tanboard_share_external_note),
+                fontSize = tanweerTextSize(11f),
+                color = TextSecondary
+            )
+
+            if (!capturedExternalRoomCode.isNullOrBlank()) {
+                GlassCard(modifier = Modifier.fillMaxWidth(), borderColor = CyanAccent) {
+                    Text(
+                        stringResource(R.string.tanboard_share_auto_captured, capturedExternalRoomCode),
+                        fontSize = tanweerTextSize(12f),
+                        fontWeight = FontWeight.SemiBold,
+                        color = CyanAccent
+                    )
+                }
+            }
+
             if (activeSession != null && activeSession?.status == "ACTIVE") {
                 GlassCard(modifier = Modifier.fillMaxWidth(), borderColor = EmeraldGreen) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            stringResource(R.string.tanboard_share_active_code, activeSession?.joinCode.orEmpty()),
+                            stringResource(R.string.tanboard_share_active_code, activeSession?.externalRoomCode ?: activeSession?.joinCode.orEmpty()),
                             fontSize = tanweerTextSize(16f),
                             fontWeight = FontWeight.Black,
                             color = EmeraldGreen
@@ -113,6 +133,15 @@ fun TanBoardShareSheet(
                             fontSize = tanweerTextSize(12f),
                             color = TextSecondary
                         )
+                        val openUrl = activeSession?.externalShareUrl ?: capturedExternalShareUrl
+                        if (!openUrl.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = { onOpenExternalShareUrl(openUrl) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("tanboard_open_live_room_btn")
+                            ) {
+                                Text(stringResource(R.string.tanboard_share_open_live_btn))
+                            }
+                        }
                     }
                 }
             }
@@ -215,7 +244,24 @@ fun TanBoardShareSheet(
                         scope.launch {
                             isBusy = true
                             errorMsg = null
-                            repository.createShareSession(board.id, assignment.groupId, assignment.subjectId, selectedMode)
+                            val result = if (!capturedExternalRoomCode.isNullOrBlank()) {
+                                repository.registerGatewayRoom(
+                                    boardId = board.id,
+                                    groupId = assignment.groupId,
+                                    subjectId = assignment.subjectId,
+                                    mode = selectedMode,
+                                    externalRoomCode = capturedExternalRoomCode,
+                                    externalShareUrl = capturedExternalShareUrl
+                                )
+                            } else {
+                                repository.createShareSession(
+                                    boardId = board.id,
+                                    groupId = assignment.groupId,
+                                    subjectId = assignment.subjectId,
+                                    mode = selectedMode
+                                )
+                            }
+                            result
                                 .onSuccess {
                                     activeSession = it
                                     participantCount = 1

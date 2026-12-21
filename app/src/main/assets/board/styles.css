@@ -6270,117 +6270,7 @@ body.modern-layout-active #color-palette {
   pointer-events: auto !important;
 }
 
-/* 🌐 Pixabay HD Backgrounds Modal Styles */
-#pixabay-bg-modal {
-  touch-action: pan-y !important;
-}
-
-#pixabay-quick-tags {
-  overflow-x: auto !important;
-  overflow-y: hidden !important;
-  touch-action: pan-x !important;
-  -webkit-overflow-scrolling: touch !important;
-  overscroll-behavior-x: contain !important;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-#pixabay-quick-tags::-webkit-scrollbar {
-  height: 4px;
-}
-#pixabay-quick-tags::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 10px;
-}
-#pixabay-quick-tags::-webkit-scrollbar-thumb {
-  background: rgba(56, 189, 248, 0.4);
-  border-radius: 10px;
-}
-#pixabay-quick-tags::-webkit-scrollbar-thumb:hover {
-  background: rgba(56, 189, 248, 0.8);
-}
-
-.pixabay-tag-btn {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  color: #cbd5e1;
-  font-size: 11px;
-  font-weight: bold;
-  padding: 5px 12px;
-  border-radius: 20px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.15s ease;
-  flex-shrink: 0;
-  touch-action: pan-x !important;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.pixabay-tag-btn:hover, .pixabay-tag-btn.active {
-  background: rgba(56, 189, 248, 0.25);
-  border-color: #38bdf8;
-  color: #38bdf8;
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.3);
-}
-
-#pixabay-grid {
-  overflow-y: auto !important;
-  overflow-x: hidden !important;
-  touch-action: pan-y !important;
-  -webkit-overflow-scrolling: touch !important;
-  overscroll-behavior-y: contain !important;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.pixabay-card-item {
-  position: relative;
-  height: 110px;
-  border-radius: 12px;
-  overflow: hidden;
-  border: 1.5px solid rgba(255, 255, 255, 0.12);
-  cursor: pointer;
-  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-  background: #0f172a;
-  touch-action: pan-y !important;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.pixabay-card-item:hover {
-  transform: translateY(-3px) scale(1.02);
-  border-color: #38bdf8;
-  box-shadow: 0 8px 20px rgba(56, 189, 248, 0.35);
-}
-
-.pixabay-card-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-  pointer-events: none !important;
-  user-select: none;
-  -webkit-user-drag: none;
-}
-
-.pixabay-card-overlay {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(to top, rgba(15, 23, 42, 0.88) 0%, rgba(15, 23, 42, 0.2) 60%, transparent 100%);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding: 8px;
-  opacity: 0;
-  transition: opacity 0.2s ease;
-}
-
-.pixabay-card-item:hover .pixabay-card-overlay {
-  opacity: 1;
-}
+/* Pixabay integration removed in TanBoard */
 
 /* 📱 Responsive Neumorphic Modern Layout for Mobile/Android */
 @media (max-width: 768px) {
@@ -7449,29 +7339,6 @@ body.sapah-idle *::after {
   }
 }
 
-.ai-assistant-glow-btn {
-  box-shadow: 0 0 8px rgba(168, 85, 247, 0.4), inset 0 0 4px rgba(99, 102, 241, 0.3);
-  border-color: rgba(168, 85, 247, 0.5);
-  transition: transform 0.18s ease, filter 0.18s ease, box-shadow 0.18s ease;
-  will-change: transform;
-}
-
-.ai-assistant-glow-btn:hover {
-  transform: scale(1.08);
-  filter: brightness(1.2);
-  border-color: rgba(236, 72, 153, 0.85);
-  box-shadow: 0 0 12px rgba(168, 85, 247, 0.6);
-}
-
-.ai-tab-btn:hover {
-  background: rgba(255, 255, 255, 0.08) !important;
-  color: #fff !important;
-}
-
-.ai-tab-btn.active {
-  box-shadow: 0 2px 10px rgba(99, 102, 241, 0.4);
-}
-
 @keyframes aiVisionPulse {
   0% {
     box-shadow: 0 0 6px rgba(236, 72, 153, 0.4), inset 0 0 4px rgba(168, 85, 247, 0.3);
@@ -7499,29 +7366,6 @@ body.sapah-idle *::after {
   filter: brightness(1.2);
   border-color: rgba(236, 72, 153, 0.95);
   box-shadow: 0 0 12px rgba(236, 72, 153, 0.7);
-}
-
-/* =============================================
-   ✨ AI TEACHER COPILOT — MODERN LUXURY UI SYSTEM
-============================================= */
-
-/* Modal Content Base - Spacious Luxury UI */
-#ai-assistant-modal .modal-content {
-  border-radius: 26px !important;
-  max-width: 960px !important;
-  width: 94% !important;
-  height: 88vh !important;
-  max-height: 88vh !important;
-  display: flex !important;
-  flex-direction: column !important;
-  overflow: hidden !important;
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.98), rgba(10, 15, 29, 0.98)) !important;
-  backdrop-filter: blur(28px) !important;
-  -webkit-backdrop-filter: blur(28px) !important;
-  border: 1.5px solid rgba(168, 85, 247, 0.35) !important;
-  box-shadow: 0 25px 65px rgba(0, 0, 0, 0.8), 0 0 45px rgba(168, 85, 247, 0.22) !important;
-  box-sizing: border-box !important;
-  padding: 18px 24px !important;
 }
 
 /* Chat Pane Flex Layout */
@@ -7705,97 +7549,6 @@ body.sapah-idle *::after {
   transform: scale(0.97) !important;
 }
 
-/* Modern Composer Card (ChatGPT / Gemini style) */
-.ai-composer-wrapper {
-  margin-top: auto;
-}
-
-.ai-composer-card {
-  background: rgba(15, 23, 42, 0.85);
-  border: 1.5px solid rgba(168, 85, 247, 0.35);
-  border-radius: 20px;
-  padding: 10px 14px 8px 14px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ai-composer-card:focus-within {
-  border-color: #a855f7;
-  background: rgba(15, 23, 42, 0.95);
-  box-shadow: 0 10px 30px rgba(168, 85, 247, 0.25), 0 0 0 1px rgba(168, 85, 247, 0.3);
-}
-
-.ai-composer-textarea {
-  width: 100%;
-  min-height: 52px;
-  max-height: 150px;
-  background: transparent;
-  border: none;
-  outline: none;
-  color: #fff;
-  font-size: 14px;
-  line-height: 1.6;
-  font-family: inherit;
-  resize: none;
-  box-sizing: border-box;
-  padding: 4px 6px;
-}
-
-.ai-composer-textarea::placeholder {
-  color: #64748b;
-  font-size: 13.5px;
-}
-
-.ai-composer-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding-top: 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.ai-composer-hint {
-  font-size: 11px;
-  color: #64748b;
-  user-select: none;
-}
-
-.ai-composer-send-btn {
-  padding: 8px 18px;
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
-  border: none;
-  color: #fff;
-  font-weight: 700;
-  font-size: 13px;
-  border-radius: 12px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  box-shadow: 0 4px 15px rgba(99, 102, 241, 0.4);
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  font-family: inherit;
-}
-
-.ai-composer-send-btn:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 20px rgba(139, 92, 246, 0.55);
-  background: linear-gradient(135deg, #4f46e5, #7c3aed);
-}
-
-.ai-composer-send-btn:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-.ai-composer-send-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  transform: none;
-}
-
 /* Typing Indicator Dots */
 .ai-typing-indicator {
   display: inline-flex;
@@ -7850,22 +7603,6 @@ body.sapah-idle *::after {
   display: none;
 }
 
-.ai-tab-btn {
-  padding: 8px 14px !important;
-  border-radius: 10px !important;
-  border: none !important;
-  font-size: 12px !important;
-  font-weight: 700 !important;
-  cursor: pointer !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  gap: 6px !important;
-  font-family: inherit !important;
-  transition: all 0.2s ease !important;
-  white-space: nowrap !important;
-}
-
 /* ========================================================
    🤖 CUTE ANIMATED ROBOT AI ICON & LIVING EMOTIONS
 ======================================================== */
@@ -7892,73 +7629,13 @@ body.sapah-idle *::after {
   transform: scale(1.15) rotate(-3deg);
 }
 
-/* Specific toolbar button override to let robot icon fill button completely */
-#tool-ai-assistant-btn,
-.tool-btn#tool-ai-assistant-btn {
-  padding: 0 !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  box-sizing: border-box !important;
-}
-
-#tool-ai-assistant-btn .cute-robot-ai-icon {
-  width: 90% !important;
-  height: 90% !important;
-  max-width: 44px !important;
-  max-height: 44px !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-}
-
-/* Explicitly override .tool-btn svg { width: 25px; height: 25px; } */
-.tool-btn#tool-ai-assistant-btn svg,
-#tool-ai-assistant-btn svg.cute-robot-svg {
-  width: 100% !important;
-  height: 100% !important;
-  max-width: 100% !important;
-  max-height: 100% !important;
-  display: block !important;
-}
-
-#btn-sidebar-ai-assistant {
-  padding: 0 !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  box-sizing: border-box !important;
-}
-
-#btn-sidebar-ai-assistant .cute-robot-ai-icon {
-  width: 90% !important;
-  height: 90% !important;
-  max-width: 32px !important;
-  max-height: 32px !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-}
-
-#btn-sidebar-ai-assistant svg.cute-robot-svg,
-.quick-icon-btn#btn-sidebar-ai-assistant svg {
-  width: 100% !important;
-  height: 100% !important;
-  display: block !important;
-}
+/* Explicitly override .tool-btn svg { width: 25px; height: 25px; }
 
 /* Glowing breathing antenna */
 .cute-robot-antenna {
   fill: #ec4899;
   filter: drop-shadow(0 0 2px #ec4899);
   transition: fill 0.3s ease, filter 0.3s ease;
-}
-
-#btn-sidebar-ai-assistant:hover .cute-robot-antenna,
-#tool-ai-assistant-btn:hover .cute-robot-antenna,
-.cute-robot-ai-icon:hover .cute-robot-antenna,
-body.ai-modal-open .cute-robot-antenna {
-  animation: robotAntennaGlow 2.2s infinite alternate ease-in-out;
 }
 
 @keyframes robotAntennaGlow {
@@ -7977,13 +7654,6 @@ body.ai-modal-open .cute-robot-antenna {
 .cute-robot-eyes {
   transform-origin: 16px 15.5px;
   transition: transform 0.2s ease;
-}
-
-#btn-sidebar-ai-assistant:hover .cute-robot-eyes,
-#tool-ai-assistant-btn:hover .cute-robot-eyes,
-.cute-robot-ai-icon:hover .cute-robot-eyes,
-body.ai-modal-open .cute-robot-eyes {
-  animation: robotCuriousLook 4.5s infinite ease-in-out;
 }
 
 @keyframes robotCuriousLook {
@@ -8008,13 +7678,6 @@ body.ai-modal-open .cute-robot-eyes {
 .cute-robot-eye {
   transform-box: fill-box;
   transform-origin: center;
-}
-
-#btn-sidebar-ai-assistant:hover .cute-robot-eye,
-#tool-ai-assistant-btn:hover .cute-robot-eye,
-.cute-robot-ai-icon:hover .cute-robot-eye,
-body.ai-modal-open .cute-robot-eye {
-  animation: robotBlink 3.8s infinite ease-in-out;
 }
 
 @keyframes robotBlink {
@@ -8409,12 +8072,6 @@ body.pointer-stick-active #whiteboard-overlay {
   background: rgba(168, 85, 247, 0.18);
   border-color: rgba(168, 85, 247, 0.45);
   color: #e9d5ff;
-}
-
-.cartoon-quick-btn.pixabay-bg {
-  background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(99, 102, 241, 0.25));
-  border-color: rgba(56, 189, 248, 0.5);
-  color: #38bdf8;
 }
 
 .cartoon-bg-grid {

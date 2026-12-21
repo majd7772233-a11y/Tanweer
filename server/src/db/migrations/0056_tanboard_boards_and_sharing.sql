@@ -1,6 +1,8 @@
 -- 0056_tanboard_boards_and_sharing.sql
--- TanBoard integrated whiteboard persistence, live classroom share sessions,
--- participant permissions, and ordered collaborative operations log.
+-- TanBoard integrated whiteboard persistence, live classroom share sessions
+-- bridged via the official spahboard-meeting gateway, participant permissions,
+-- and optional server-side audit operations log.
+-- NOTE: Do NOT apply directly to remote production D1 without explicit approval.
 
 CREATE TABLE IF NOT EXISTS tanboard_boards (
     id TEXT PRIMARY KEY,
@@ -28,10 +30,16 @@ CREATE TABLE IF NOT EXISTS tanboard_share_sessions (
     group_id TEXT NOT NULL,
     subject_id TEXT NOT NULL,
     host_user_id TEXT NOT NULL,
+    teacher_name TEXT NOT NULL DEFAULT '',
+    group_name TEXT NOT NULL DEFAULT '',
     mode TEXT NOT NULL CHECK (mode IN ('VIEW_ONLY', 'INTERACTIVE', 'COLLABORATIVE')),
-    status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'CLOSED')),
+    status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'CLOSED', 'EXPIRED')),
     join_code TEXT NOT NULL,
+    external_provider TEXT NOT NULL DEFAULT 'spahboard-meeting',
+    external_room_code TEXT,
+    external_share_url TEXT,
     last_seq INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER,
     created_at INTEGER NOT NULL,
     closed_at INTEGER,
     updated_at INTEGER NOT NULL,
@@ -45,6 +53,9 @@ CREATE INDEX IF NOT EXISTS idx_tanboard_sessions_board
     ON tanboard_share_sessions(board_id, status);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tanboard_sessions_active_code
     ON tanboard_share_sessions(join_code) WHERE status = 'ACTIVE';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tanboard_sessions_active_external_room
+    ON tanboard_share_sessions(external_provider, external_room_code)
+    WHERE status = 'ACTIVE' AND external_room_code IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS tanboard_session_participants (
     session_id TEXT NOT NULL,

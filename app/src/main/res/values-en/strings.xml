@@ -4102,4 +4102,13 @@
     <string name="tanboard_settings_section_title">TanBoard Whiteboard</string>
     <string name="tanboard_settings_section_subtitle">Manage resource packs, network policy, and offline storage</string>
     <string name="tanboard_settings_open_btn">Manage Board Resources</string>
+    <string name="tanboard_status_save_failed">Save failed</string>
+    <string name="tanboard_status_too_large">Exceeds 512 KB limit</string>
+    <string name="tanboard_save_timeout_msg">Timed out waiting for save confirmation. Please retry.</string>
+    <string name="tanboard_share_auto_captured">Share room captured automatically: %1$s</string>
+    <string name="tanboard_share_open_live_btn">Open Live Room</string>
+    <string name="tanboard_share_external_note">Sharing runs through the official spahboard-meeting service; Tanweer verifies class access before enabling 1-tap student join without entering a code.</string>
+    <string name="tanboard_share_room_meta">%1$s • %2$s</string>
+    <string name="tanboard_join_one_tap_btn">Join Live</string>
+    <string name="tanboard_background_download_enqueued">Core resource download scheduled in background</string>
 </resources>

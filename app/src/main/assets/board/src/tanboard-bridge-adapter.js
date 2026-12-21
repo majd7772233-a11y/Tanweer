@@ -1,20 +1,28 @@
 /* TanBoard <-> Tanweer Android Bridge Adapter
- * - Enforces no AI/Gemini/Pixabay/legacy-cloud calls
- * - Syncs language (ar/en), UI direction (without flipping canvas coordinates), theme, font scale
- * - Connects board state save/restore and collaborative sharing strictly through window.TanBoardHost
- *   (no session tokens or API secrets are ever exposed to JavaScript).
+ * - Keeps https://spahboard-meeting.ninjascribe.workers.dev as the official external sharing provider
+ *   (path-scoped strictly to /share and /share.html), while blocking removed AI/Pixabay/legacy endpoints.
+ * - Syncs language (ar/en), UI direction (without flipping canvas coordinates), theme, font scale.
+ * - Uses ack-based board persistence (requestId + Room commit confirmation) with unified 512 KiB snapshot limit.
+ * - Auto-captures generated share ROOMCODE via window.TanBoardHost.onShareRoomCreated without exposing secrets.
  */
 (function () {
   'use strict';
 
+  var OFFICIAL_SHARE_HOST = 'spahboard-meeting.ninjascribe.workers.dev';
+  var MAX_SNAPSHOT_BYTES = 512 * 1024;
+  var SAVE_TIMEOUT_MS = 10000;
+
   var BLOCKED_HOSTS = [
     'generativelanguage.googleapis.com',
     'pixabay.com',
+    'www.pixabay.com',
     'morningboard-api.magd.workers.dev',
-    'spahboard-meeting.ninjascribe.workers.dev'
+    'sapah-board-95e6d.firebaseapp.com',
+    'sapah-board-95e6d.firebasestorage.app',
+    'sapah-board-95e6d-default-rtdb.firebaseio.com'
   ];
 
-  // Defense-in-depth: block removed AI/Pixabay/legacy endpoints if anything ever references them.
+  // Defense-in-depth: block removed AI/Pixabay/legacy-Firebase endpoints while allowing the official share service.
   var nativeFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
   if (nativeFetch) {
     window.fetch = function tanBoardSafeFetch(input, init) {
@@ -23,8 +31,14 @@
         if (rawUrl) {
           var parsed = new URL(rawUrl, window.location.href);
           var host = parsed.hostname.toLowerCase();
-          if (BLOCKED_HOSTS.indexOf(host) !== -1) {
+          var isBlocked = BLOCKED_HOSTS.indexOf(host) !== -1 ||
+            host.endsWith('.pixabay.com') ||
+            (host.endsWith('.firebaseio.com') && host.indexOf('sapah-board-95e6d') !== -1);
+          if (isBlocked) {
             return Promise.reject(new Error('Endpoint disabled in TanBoard'));
+          }
+          if (host === OFFICIAL_SHARE_HOST && parsed.protocol !== 'https:') {
+            return Promise.reject(new Error('HTTPS required for TanBoard share service'));
           }
         }
       } catch (_) {}
@@ -32,14 +46,9 @@
     };
   }
 
-  // Provide harmless stubs for removed AI/Pixabay modal triggers so no uncaught error can happen.
-  window.openAiAssistantModal = function () { return false; };
-  window.closeAiAssistantModal = function () { return false; };
-  window.openPixabayBackgroundModal = function () { return false; };
-  window.openPixabayFromCartoon = function () { return false; };
-  window.searchPixabayImages = function () { return Promise.resolve([]); };
-  window.changePixabayPage = function () { return false; };
-  window.clearPixabayBackground = function () { return false; };
+  // Harmless compatibility stubs for removed legacy calls
+  window.getFirebaseDb = function () { return null; };
+  window.firebaseDb = null;
 
   function getHost() {
     return window.TanBoardHost || null;
@@ -53,6 +62,27 @@
     }
   }
 
+  function utf8ByteLength(str) {
+    if (typeof TextEncoder === 'function') {
+      return new TextEncoder().encode(str).length;
+    }
+    try {
+      return unescape(encodeURIComponent(str)).length;
+    } catch (_) {
+      return str.length * 2;
+    }
+  }
+
+  function extractRoomCode(rawUrl) {
+    try {
+      var parsed = new URL(String(rawUrl || ''), window.location.href);
+      var code = parsed.searchParams.get('room') || '';
+      return code.replace(/^room_/i, '').trim().toUpperCase();
+    } catch (_) {
+      return '';
+    }
+  }
+
   var state = {
     lang: 'ar',
     theme: 'DARK',
@@ -61,8 +91,13 @@
     role: 'STUDENT',
     readOnly: false,
     online: true,
-    dirty: false
+    dirty: false,
+    saving: false,
+    lastSaveError: ''
   };
+
+  var pendingSaves = {};
+  var saveSeq = 0;
 
   var UI_TRANSLATIONS_EN = {
     'السبورة': 'TanBoard',
@@ -78,10 +113,21 @@
     'إغلاق': 'Close',
     'إلغاء': 'Cancel',
     'تأكيد': 'Confirm',
+    'مشاركة': 'Share',
     'صفحة': 'Page',
     'الصفحة': 'Page',
+    'إضافة صفحة': 'Add Page',
+    'الصفحة السابقة': 'Previous Page',
+    'الصفحة التالية': 'Next Page',
+    'الألوان': 'Colors',
+    'القلم': 'Pen',
+    'الممحاة': 'Eraser',
+    'الأشكال': 'Shapes',
+    'النص': 'Text',
+    'المؤشر': 'Cursor',
     'انضمام للسبورة': 'Join TanBoard',
-    'السبورة — انضمام للدرس': 'TanBoard — Join Lesson'
+    'السبورة — انضمام للدرس': 'TanBoard — Join Lesson',
+    'البث المباشر نشط': 'Live session active'
   };
 
   function applyDirectionAndLocale(lang) {
@@ -129,6 +175,7 @@
         }
       } catch (_) {}
     }
+    ensureOfflineChip();
   }
 
   function applyTheme(theme) {
@@ -164,8 +211,8 @@
       document.body.appendChild(chip);
     }
     chip.textContent = state.lang === 'en'
-      ? 'Offline mode — local changes are saved'
-      : 'وضع عدم الاتصال — يتم حفظ التغييرات محلياً';
+      ? 'Offline mode — local changes are saved on device'
+      : 'وضع عدم الاتصال — يتم حفظ التغييرات محلياً على الجهاز';
   }
 
   function applySessionConfig(cfg) {
@@ -225,11 +272,13 @@
     try {
       if (window.stateManager && typeof window.stateManager.deserialize === 'function') {
         window.stateManager.deserialize(parsed);
+        state.dirty = false;
         return true;
       }
       if (parsed.storageKey && typeof parsed.raw === 'string') {
         localStorage.setItem(parsed.storageKey, parsed.raw);
       }
+      state.dirty = false;
       document.dispatchEvent(new CustomEvent('tanboard:snapshot-loaded', { detail: parsed }));
       return true;
     } catch (_) {
@@ -237,7 +286,87 @@
     }
   }
 
+  function resolvePendingSave(requestId, ok, errorMessage) {
+    var entry = pendingSaves[requestId];
+    if (!entry) return;
+    delete pendingSaves[requestId];
+    if (entry.timer) clearTimeout(entry.timer);
+    state.saving = Object.keys(pendingSaves).length > 0;
+    if (ok) {
+      state.dirty = false;
+      state.lastSaveError = '';
+      entry.resolve({ ok: true, requestId: requestId });
+    } else {
+      state.dirty = true;
+      state.lastSaveError = errorMessage || 'SAVE_FAILED';
+      entry.resolve({ ok: false, requestId: requestId, error: state.lastSaveError });
+    }
+    document.dispatchEvent(new CustomEvent('tanboard:save-ack', {
+      detail: { requestId: requestId, ok: Boolean(ok), error: state.lastSaveError }
+    }));
+  }
+
+  function saveBoardWithAck(explicitSnapshot, explicitRequestId) {
+    var host = getHost();
+    var reqId = explicitRequestId || ('save-' + Date.now() + '-' + (++saveSeq));
+    if (!host) {
+      return Promise.resolve({ ok: false, requestId: reqId, error: 'NO_HOST' });
+    }
+    var payload = explicitSnapshot !== undefined ? explicitSnapshot : captureBoardSnapshot();
+    if (payload === null) {
+      if (typeof host.reportSaveSkipped === 'function') {
+        try { host.reportSaveSkipped(reqId, 'EMPTY_SNAPSHOT'); } catch (_) {}
+      }
+      return Promise.resolve({ ok: false, requestId: reqId, error: 'EMPTY_SNAPSHOT' });
+    }
+
+    var json = '';
+    try {
+      json = typeof payload === 'string' ? payload : JSON.stringify(payload);
+    } catch (_) {
+      return Promise.resolve({ ok: false, requestId: reqId, error: 'SERIALIZE_FAILED' });
+    }
+
+    var bytes = utf8ByteLength(json);
+    if (bytes > MAX_SNAPSHOT_BYTES) {
+      state.lastSaveError = 'PAYLOAD_TOO_LARGE';
+      if (typeof host.reportSaveSkipped === 'function') {
+        try { host.reportSaveSkipped(reqId, 'PAYLOAD_TOO_LARGE'); } catch (_) {}
+      }
+      document.dispatchEvent(new CustomEvent('tanboard:save-ack', {
+        detail: { requestId: reqId, ok: false, error: 'PAYLOAD_TOO_LARGE', byteLength: bytes, maxBytes: MAX_SNAPSHOT_BYTES }
+      }));
+      return Promise.resolve({ ok: false, requestId: reqId, error: 'PAYLOAD_TOO_LARGE', byteLength: bytes });
+    }
+
+    state.saving = true;
+    return new Promise(function (resolve) {
+      var timer = setTimeout(function () {
+        resolvePendingSave(reqId, false, 'SAVE_TIMEOUT');
+      }, SAVE_TIMEOUT_MS);
+      pendingSaves[reqId] = { resolve: resolve, timer: timer };
+
+      try {
+        if (typeof host.saveBoardStateAsync === 'function') {
+          var accepted = host.saveBoardStateAsync(reqId, state.boardId, json);
+          if (!accepted) {
+            resolvePendingSave(reqId, false, 'REJECTED_BY_HOST');
+          }
+        } else if (typeof host.saveBoardState === 'function') {
+          var ok = Boolean(host.saveBoardState(state.boardId, json));
+          resolvePendingSave(reqId, ok, ok ? '' : 'SYNC_SAVE_FAILED');
+        } else {
+          resolvePendingSave(reqId, false, 'NO_SAVE_BRIDGE');
+        }
+      } catch (e) {
+        resolvePendingSave(reqId, false, e && e.message ? e.message : 'BRIDGE_EXCEPTION');
+      }
+    });
+  }
+
   window.TanBoardBridge = {
+    MAX_SNAPSHOT_BYTES: MAX_SNAPSHOT_BYTES,
+    OFFICIAL_SHARE_HOST: OFFICIAL_SHARE_HOST,
     getState: function () { return Object.assign({}, state); },
     applyConfig: applySessionConfig,
     isOnline: function () {
@@ -254,19 +383,12 @@
       }
       return null;
     },
-    saveBoard: function (explicitSnapshot) {
-      var host = getHost();
-      if (!host || typeof host.saveBoardState !== 'function') return false;
-      var payload = explicitSnapshot || captureBoardSnapshot();
-      if (payload === null) return false;
-      try {
-        var json = typeof payload === 'string' ? payload : JSON.stringify(payload);
-        var ok = host.saveBoardState(state.boardId, json);
-        if (ok) state.dirty = false;
-        return Boolean(ok);
-      } catch (_) {
-        return false;
-      }
+    saveBoard: function (explicitSnapshot, requestId) {
+      return saveBoardWithAck(explicitSnapshot, requestId);
+    },
+    onSaveAck: function (requestId, ok, errorMessage) {
+      resolvePendingSave(String(requestId || ''), Boolean(ok), errorMessage ? String(errorMessage) : '');
+      return true;
     },
     loadBoard: function () {
       var host = getHost();
@@ -297,7 +419,7 @@
     requestPackDownload: function (packId) {
       var host = getHost();
       if (host && typeof host.requestPackDownload === 'function') {
-        return host.requestPackDownload(String(packId || 'tanboard-resources'));
+        return host.requestPackDownload(String(packId || 'core'));
       }
       return '';
     },
@@ -306,6 +428,24 @@
       if (host && typeof host.requestShareBoard === 'function') {
         return Boolean(host.requestShareBoard(state.boardId));
       }
+      return false;
+    },
+    notifyShareRoomCreated: function (roomCode, shareUrl) {
+      var cleanUrl = String(shareUrl || '');
+      var cleanCode = String(roomCode || '').trim().toUpperCase() || extractRoomCode(cleanUrl);
+      if (!cleanCode) return false;
+      var canonicalUrl = cleanUrl || ('https://' + OFFICIAL_SHARE_HOST + '/share.html?room=' + encodeURIComponent(cleanCode));
+      var host = getHost();
+      if (host && typeof host.onShareRoomCreated === 'function') {
+        try {
+          return Boolean(host.onShareRoomCreated(cleanCode, canonicalUrl));
+        } catch (_) {
+          return false;
+        }
+      }
+      document.dispatchEvent(new CustomEvent('tanboard:share-room-created', {
+        detail: { roomCode: cleanCode, shareUrl: canonicalUrl }
+      }));
       return false;
     },
     notifyDirty: function () {
@@ -325,8 +465,9 @@
   document.addEventListener('tanboard:load-board', function (e) {
     if (e.detail && e.detail.snapshotJson) restoreBoardSnapshot(e.detail.snapshotJson);
   });
-  document.addEventListener('tanboard:request-save', function () {
-    window.TanBoardBridge.saveBoard();
+  document.addEventListener('tanboard:request-save', function (e) {
+    var reqId = e.detail && e.detail.requestId ? String(e.detail.requestId) : undefined;
+    window.TanBoardBridge.saveBoard(undefined, reqId);
   });
 
   function bootstrapFromHost() {

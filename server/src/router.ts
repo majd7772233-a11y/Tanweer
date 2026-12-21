@@ -124,6 +124,8 @@ import {
   handleCloseShareSession,
   handlePostSessionOps,
   handleGetSessionOps,
+  handleRegisterGatewaySession,
+  handleListActiveRoomsForStudent,
 } from './services/tanboard';
 
 async function handleUnifiedScheduleProposalVote(
@@ -987,7 +989,13 @@ export async function handleApiRoute(request: Request, env: Env): Promise<Respon
     return handleGetAdminDashboardData(user, env);
   }
 
-  // TanBoard integrated whiteboard: boards, live share sessions & ordered ops sync
+  // TanBoard integrated whiteboard: boards, official spahboard-meeting gateway & audit ops log
+  if (path === '/api/v1/tanboard/gateway/register' && method === 'POST') {
+    return handleRegisterGatewaySession(user, request, env);
+  }
+  if (path === '/api/v1/tanboard/rooms/active' && method === 'GET') {
+    return handleListActiveRoomsForStudent(user, env);
+  }
   if (path === '/api/v1/tanboard/boards' && method === 'GET') {
     return handleListTanBoards(user, request, env);
   }

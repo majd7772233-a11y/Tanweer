@@ -149,7 +149,7 @@ class TanBoardResourceAndPersistenceTest {
                     online = true
                 )
             },
-            onSaveBoardState = { _, _ -> saved = true; true },
+            onSaveBoardStateAsync = { _, _, _ -> saved = true; true },
             onLoadBoardState = { "{\"pages\":[]}" },
             onOpenResourceSettings = {},
             onRequestShareBoard = {}

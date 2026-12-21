@@ -134,6 +134,8 @@ class TanBoardManifestAndPathTest {
         assertTrue(TanBoardPathPolicy.isBlockedHost("generativelanguage.googleapis.com"))
         assertTrue(TanBoardPathPolicy.isBlockedHost("pixabay.com"))
         assertTrue(TanBoardPathPolicy.isBlockedHost("morningboard-api.magd.workers.dev"))
+        assertTrue(TanBoardPathPolicy.isBlockedHost("sapah-board-95e6d-default-rtdb.firebaseio.com"))
+        assertFalse(TanBoardPathPolicy.isBlockedHost("spahboard-meeting.ninjascribe.workers.dev"))
         assertFalse(TanBoardPathPolicy.isBlockedHost("appassets.androidplatform.net"))
     }
 }

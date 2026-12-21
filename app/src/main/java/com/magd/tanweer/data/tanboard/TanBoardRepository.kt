@@ -58,6 +58,10 @@ class TanBoardRepository(
         ownerId: String,
         defaultTitle: String = "TanBoard"
     ): TanBoardEntity = withContext(Dispatchers.IO) {
+        val byteSize = snapshotJson.toByteArray(Charsets.UTF_8).size
+        require(byteSize <= TanBoardPathPolicy.MAX_SNAPSHOT_BYTES) {
+            "PAYLOAD_TOO_LARGE:$byteSize"
+        }
         val existing = dao.getBoardById(boardId)
         val now = System.currentTimeMillis()
         val pageCount = estimatePageCount(snapshotJson)
@@ -111,6 +115,10 @@ class TanBoardRepository(
     suspend fun syncBoardToCloud(boardId: String): Result<TanBoardEntity> = withContext(Dispatchers.IO) {
         val local = dao.getBoardById(boardId)
             ?: return@withContext Result.failure(IllegalArgumentException("Board not found locally"))
+        val byteSize = local.snapshotJson.toByteArray(Charsets.UTF_8).size
+        if (byteSize > TanBoardPathPolicy.MAX_SNAPSHOT_BYTES) {
+            return@withContext Result.failure(IllegalStateException("PAYLOAD_TOO_LARGE:$byteSize"))
+        }
 
         runCatching {
             if (local.isLocalOnly) {
@@ -239,7 +247,9 @@ class TanBoardRepository(
         boardId: String,
         groupId: String,
         subjectId: String,
-        mode: TanBoardShareMode
+        mode: TanBoardShareMode,
+        externalRoomCode: String? = null,
+        externalShareUrl: String? = null
     ): Result<TanBoardShareSessionDto> = withContext(Dispatchers.IO) {
         runCatching {
             val current = dao.getBoardById(boardId)
@@ -249,9 +259,17 @@ class TanBoardRepository(
             } else {
                 current
             }
+            val cleanRoomCode = TanBoardPathPolicy.extractExternalRoomCode(externalRoomCode, externalShareUrl)
+            val canonicalUrl = cleanRoomCode?.let { TanBoardPathPolicy.buildCanonicalShareUrl(it) }
             val res = api.createTanBoardShareSession(
                 syncedBoard.id,
-                TanBoardCreateShareRequest(groupId = groupId, subjectId = subjectId, mode = mode.apiValue)
+                TanBoardCreateShareRequest(
+                    groupId = groupId,
+                    subjectId = subjectId,
+                    mode = mode.apiValue,
+                    externalRoomCode = cleanRoomCode,
+                    externalShareUrl = canonicalUrl
+                )
             )
             if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code()}")
             val session = res.body()?.session ?: throw IllegalStateException("Empty session response")
@@ -259,6 +277,51 @@ class TanBoardRepository(
                 syncedBoard.copy(activeSessionId = session.id, shareMode = session.mode, updatedAt = System.currentTimeMillis())
             )
             session
+        }
+    }
+
+    suspend fun registerGatewayRoom(
+        boardId: String,
+        groupId: String,
+        subjectId: String,
+        mode: TanBoardShareMode,
+        externalRoomCode: String,
+        externalShareUrl: String? = null
+    ): Result<TanBoardShareSessionDto> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanCode = TanBoardPathPolicy.extractExternalRoomCode(externalRoomCode, externalShareUrl)
+                ?: throw IllegalArgumentException("INVALID_ROOM_CODE")
+            val current = dao.getBoardById(boardId)
+                ?: throw IllegalArgumentException("Board not found")
+            val syncedBoard = if (current.isLocalOnly || !current.isSynced) {
+                syncBoardToCloud(boardId).getOrThrow()
+            } else {
+                current
+            }
+            val res = api.registerTanBoardGatewayRoom(
+                TanBoardRegisterGatewayRequest(
+                    boardId = syncedBoard.id,
+                    groupId = groupId,
+                    subjectId = subjectId,
+                    mode = mode.apiValue,
+                    externalRoomCode = cleanCode,
+                    externalShareUrl = TanBoardPathPolicy.buildCanonicalShareUrl(cleanCode)
+                )
+            )
+            if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code()}")
+            val session = res.body()?.session ?: throw IllegalStateException("Empty gateway session response")
+            dao.upsertBoard(
+                syncedBoard.copy(activeSessionId = session.id, shareMode = session.mode, updatedAt = System.currentTimeMillis())
+            )
+            session
+        }
+    }
+
+    suspend fun listActiveRooms(): Result<List<TanBoardActiveRoomDto>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val res = api.listActiveTanBoardRooms()
+            if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code()}")
+            res.body()?.rooms ?: emptyList()
         }
     }
 

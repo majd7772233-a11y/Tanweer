@@ -603,7 +603,7 @@ function spawnTarget(broadcast = true) {
   }
 }
 
-// Only host spawns initially; students get targets from Firebase sync
+// Only host spawns initially; students receive targets via parent sync
 let myId = 'teacher';
 let myName = 'المعلم';
 let isHost = true;
@@ -651,7 +651,7 @@ function updateControlUI() {
   }
 
   if (!isAllowed) {
-    // Notify parent to remove player from Firebase
+    // Notify parent to remove player from session
     if (window.parent && window.parent !== window) {
       window.parent.postMessage({ type: 'balloon_leave' }, '*');
     }
@@ -1278,13 +1278,13 @@ window.addEventListener('message', (e) => {
       targets.forEach(t => scene.remove(t));
       targets.length = 0;
       for (const id in targetRegistry) delete targetRegistry[id];
-      // Notify parent to clear Firebase targets
+      // Notify parent to clear synced targets
       if (window.parent && window.parent !== window) {
         window.parent.postMessage({ type: 'balloon_clear_targets' }, '*');
       }
       for (let i = 0; i < 20; i++) spawnTarget(true);
     } else {
-      // Student: clear locally generated targets (they'll get synced via Firebase)
+      // Student: clear locally generated targets (updated via parent sync)
       targets.forEach(t => scene.remove(t));
       targets.length = 0;
       for (const id in targetRegistry) delete targetRegistry[id];
@@ -1344,14 +1344,14 @@ window.addEventListener('message', (e) => {
     }
   }
 
-  // ─── Sync balloon targets from Firebase ───
+  // ─── Sync balloon targets from parent ───
   if (data.type === 'apply_balloon_targets') {
     if (isHost) return; // Only students apply this
     
     const incoming = data.targets || {};
     const incomingIds = new Set(Object.keys(incoming));
     
-    // Remove balloons that no longer exist in Firebase
+    // Remove balloons that no longer exist in latest state
     for (const bid in targetRegistry) {
       if (!incomingIds.has(bid)) {
         const balloon = targetRegistry[bid];
@@ -1376,7 +1376,7 @@ window.addEventListener('message', (e) => {
   }
 });
 
-function sendBalloonsStateToFirebase() {
+function sendBalloonsStateUpdate() {
   if (window.parent && window.parent !== window) {
     const state = {};
     targets.forEach(t => {
@@ -1418,7 +1418,7 @@ function animate() {
       spawnTarget(true);
     }
     if (frameCount % 60 === 0) {
-      sendBalloonsStateToFirebase();
+      sendBalloonsStateUpdate();
     }
   }
   
@@ -1516,7 +1516,7 @@ function animate() {
           const poppedId = targets[j].userData.id;
           if (poppedId) delete targetRegistry[poppedId];
           scene.remove(targets[j]); targets.splice(j, 1);
-          // Only host spawns new targets; students get them from Firebase sync
+          // Only host spawns new targets; students receive them via parent sync
           if (isHost) spawnTarget();
           hit = true; break;
         }

@@ -148,10 +148,16 @@ data class TanBoardShareSessionDto(
     val groupId: String,
     val subjectId: String,
     val hostUserId: String,
+    val teacherName: String = "",
+    val groupName: String = "",
     val mode: String,
     val status: String,
     val joinCode: String,
+    val externalProvider: String = "spahboard-meeting",
+    val externalRoomCode: String? = null,
+    val externalShareUrl: String? = null,
     val lastSeq: Int = 0,
+    val expiresAt: Long? = null,
     val createdAt: Long = 0L,
     val closedAt: Long? = null,
     val updatedAt: Long = 0L,
@@ -165,8 +171,37 @@ data class TanBoardSharedEntryDto(
     val board: TanBoardDto,
     val sessionId: String,
     val mode: String,
+    val status: String = "ACTIVE",
     val joinCode: String,
-    val hostUserId: String
+    val hostUserId: String,
+    val teacherName: String = "",
+    val groupName: String = "",
+    val externalProvider: String = "spahboard-meeting",
+    val joinWithoutCode: Boolean = true
+)
+
+@JsonClass(generateAdapter = true)
+data class TanBoardActiveRoomDto(
+    val sessionId: String,
+    val boardId: String,
+    val boardTitle: String,
+    val groupId: String,
+    val groupName: String = "",
+    val subjectId: String,
+    val hostUserId: String,
+    val teacherName: String = "",
+    val mode: String,
+    val status: String,
+    val externalProvider: String = "spahboard-meeting",
+    val hasExternalRoom: Boolean = false,
+    val joinWithoutCode: Boolean = true,
+    val expiresAt: Long? = null,
+    val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class TanBoardActiveRoomsResponse(
+    val rooms: List<TanBoardActiveRoomDto> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
@@ -202,7 +237,19 @@ data class TanBoardUpdateRequest(
 data class TanBoardCreateShareRequest(
     val groupId: String,
     val subjectId: String,
-    val mode: String
+    val mode: String,
+    val externalRoomCode: String? = null,
+    val externalShareUrl: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class TanBoardRegisterGatewayRequest(
+    val boardId: String,
+    val groupId: String,
+    val subjectId: String,
+    val mode: String,
+    val externalRoomCode: String,
+    val externalShareUrl: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -215,7 +262,8 @@ data class TanBoardShareResponse(
     val session: TanBoardShareSessionDto? = null,
     val permission: String? = null,
     val board: TanBoardDto? = null,
-    val boardPreserved: Boolean? = null
+    val boardPreserved: Boolean? = null,
+    val deduplicated: Boolean? = null
 )
 
 @JsonClass(generateAdapter = true)

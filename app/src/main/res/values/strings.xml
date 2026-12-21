@@ -4110,4 +4110,13 @@
     <string name="tanboard_settings_section_title">السبورة التفاعلية (TanBoard)</string>
     <string name="tanboard_settings_section_subtitle">إدارة حزم الموارد وسياسة الشبكة والتخزين دون إنترنت</string>
     <string name="tanboard_settings_open_btn">إدارة موارد السبورة</string>
+    <string name="tanboard_status_save_failed">تعذر الحفظ</string>
+    <string name="tanboard_status_too_large">الحجم يتجاوز 512 كيلوبايت</string>
+    <string name="tanboard_save_timeout_msg">انتهت مهلة انتظار تأكيد الحفظ، يرجى المحاولة مرة أخرى.</string>
+    <string name="tanboard_share_auto_captured">تم التقاط غرفة المشاركة تلقائياً: %1$s</string>
+    <string name="tanboard_share_open_live_btn">فتح الغرفة المباشرة</string>
+    <string name="tanboard_share_external_note">تتم المشاركة عبر خدمة المشاركة الرسمية spahboard-meeting؛ وتتحقق بوابة تنوير من الصلاحية والشعبة قبل إتاحة الانضمام للطلاب دون الحاجة لإدخال رمز.</string>
+    <string name="tanboard_share_room_meta">%1$s • %2$s</string>
+    <string name="tanboard_join_one_tap_btn">انضمام مباشر</string>
+    <string name="tanboard_background_download_enqueued">تمت جدولة تنزيل الموارد الأساسية في الخلفية</string>
 </resources>

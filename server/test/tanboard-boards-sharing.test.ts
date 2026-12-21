@@ -9,9 +9,11 @@ import {
   handleGetShareSession,
   handleGetTanBoard,
   handleJoinShareSession,
+  handleListActiveRoomsForStudent,
   handleListGroupShareSessions,
   handleListTanBoards,
   handlePostSessionOps,
+  handleRegisterGatewaySession,
   handleUpdateShareSessionMode,
   handleUpdateTanBoard,
 } from '../src/services/tanboard';
@@ -40,6 +42,10 @@ class TanBoardTestDb {
     { group_id: 'g_10b', user_id: 'teacher_other', role: 'TEACHER', status: 'ACTIVE' },
     { group_id: 'g_10b', user_id: 'stu_outsider', role: 'STUDENT', status: 'ACTIVE' },
   ];
+  groups: Record<string, { id: string; name: string }> = {
+    g_10a: { id: 'g_10a', name: 'Grade 10 - A' },
+    g_10b: { id: 'g_10b', name: 'Grade 10 - B' },
+  };
   teacherAssignments: Array<{ id: string; teacher_id: string; group_id: string; subject_id: string }> = [
     { id: 'ta_1', teacher_id: 'teacher_math', group_id: 'g_10a', subject_id: 'math' },
     { id: 'ta_2', teacher_id: 'teacher_other', group_id: 'g_10b', subject_id: 'english' },
@@ -65,6 +71,14 @@ class TanBoardTestDb {
       },
       async all<T = any>(): Promise<{ results: T[] }> {
         const p = exec.params;
+        if (sql.includes("SELECT full_name FROM users WHERE id = ?")) {
+          const u = self.users[p[0]];
+          return { results: u ? ([{ full_name: u.full_name }] as T[]) : [] };
+        }
+        if (sql.includes("SELECT name FROM groups WHERE id = ?")) {
+          const g = self.groups[p[0]];
+          return { results: g ? ([{ name: g.name }] as T[]) : [] };
+        }
         if (sql.includes("FROM users WHERE id = ?")) {
           const u = self.users[p[0]];
           return { results: u ? ([{ role: u.role, status: u.status }] as T[]) : [] };
@@ -98,16 +112,51 @@ class TanBoardTestDb {
         if (sql.includes('FROM tanboard_share_sessions s JOIN tanboard_boards b ON b.id = s.board_id JOIN group_members gm')) {
           const userId = p[0];
           const groupFilter = sql.includes('AND s.group_id = ?') ? p[1] : null;
+          const isActiveRoomsList = sql.includes('AS has_external_room');
           const rows = self.sessions
             .filter(s => s.status === 'ACTIVE' && (!groupFilter || s.group_id === groupFilter))
             .filter(s => self.groupMembers.some(gm => gm.group_id === s.group_id && gm.user_id === userId && gm.status === 'ACTIVE'))
             .map(s => {
               const b = self.boards.find(x => x.id === s.board_id && x.is_archived === 0);
               if (!b) return null;
-              return { ...b, session_id: s.id, share_mode: s.mode, share_join_code: s.join_code, share_host_id: s.host_user_id };
+              if (isActiveRoomsList) {
+                return {
+                  id: s.id,
+                  board_id: s.board_id,
+                  board_title: b.title,
+                  group_id: s.group_id,
+                  group_name: s.group_name,
+                  subject_id: s.subject_id,
+                  host_user_id: s.host_user_id,
+                  teacher_name: s.teacher_name,
+                  mode: s.mode,
+                  status: s.status,
+                  external_provider: s.external_provider,
+                  expires_at: s.expires_at,
+                  updated_at: s.updated_at,
+                  has_external_room: s.external_room_code ? 1 : 0,
+                };
+              }
+              return {
+                ...b,
+                session_id: s.id,
+                share_mode: s.mode,
+                share_join_code: s.join_code,
+                share_host_id: s.host_user_id,
+                share_teacher_name: s.teacher_name,
+                share_group_name: s.group_name,
+                share_status: s.status,
+                share_external_provider: s.external_provider,
+              };
             })
             .filter(Boolean);
           return { results: rows as T[] };
+        }
+        if (sql.startsWith("SELECT * FROM tanboard_share_sessions WHERE external_provider = ? AND external_room_code = ? AND status = 'ACTIVE'")) {
+          const s = self.sessions.find(
+            x => x.external_provider === p[0] && x.external_room_code === p[1] && x.status === 'ACTIVE'
+          );
+          return { results: s ? ([s] as T[]) : [] };
         }
         if (sql.startsWith('SELECT * FROM tanboard_boards WHERE id = ? AND is_archived = 0')) {
           const b = self.boards.find(x => x.id === p[0] && x.is_archived === 0);
@@ -207,6 +256,18 @@ class TanBoardTestDb {
           b.version += 1; b.updated_at = p[0];
           return { success: true, meta: { changes: 1 } };
         }
+        if (sql.startsWith("UPDATE tanboard_share_sessions SET status = 'EXPIRED'")) {
+          let changes = 0;
+          for (const s of self.sessions) {
+            if (s.status === 'ACTIVE' && s.expires_at != null && s.expires_at <= p[2]) {
+              s.status = 'EXPIRED';
+              s.closed_at = s.closed_at ?? p[0];
+              s.updated_at = p[1];
+              changes++;
+            }
+          }
+          return { success: true, meta: { changes } };
+        }
         if (sql.startsWith("UPDATE tanboard_share_sessions SET status = 'CLOSED', closed_at = ?, updated_at = ? WHERE board_id = ?")) {
           let changes = 0;
           for (const s of self.sessions) {
@@ -225,8 +286,10 @@ class TanBoardTestDb {
         if (sql.startsWith('INSERT INTO tanboard_share_sessions')) {
           self.sessions.push({
             id: p[0], board_id: p[1], group_id: p[2], subject_id: p[3],
-            host_user_id: p[4], mode: p[5], status: 'ACTIVE', join_code: p[6],
-            last_seq: 0, created_at: p[7], closed_at: null, updated_at: p[8],
+            host_user_id: p[4], teacher_name: p[5], group_name: p[6],
+            mode: p[7], status: 'ACTIVE', join_code: p[8],
+            external_provider: p[9], external_room_code: p[10], external_share_url: p[11],
+            last_seq: 0, expires_at: p[12], created_at: p[13], closed_at: null, updated_at: p[14],
           });
           return { success: true, meta: { changes: 1 } };
         }
@@ -543,5 +606,130 @@ describe('TanBoard boards, permissions, sharing & conflict handling', () => {
     expect((await handleDeleteTanBoard(boardId, stu, env)).status).toBe(403);
     expect((await handleDeleteTanBoard(boardId, teacher, env)).status).toBe(200);
     expect((await handleGetTanBoard(boardId, teacher, env)).status).toBe(404);
+  });
+
+  it('registers external spahboard-meeting rooms via gateway, prevents hijack, and enables 1-tap student join without leaking raw codes', async () => {
+    const db = new TanBoardTestDb();
+    const env = makeEnv(db);
+    const teacher = makeUser('teacher_math', 'TEACHER');
+    const otherTeacher = makeUser('teacher_other', 'TEACHER', 'g_10b');
+    const stu = makeUser('stu_member', 'STUDENT');
+    const outsider = makeUser('stu_outsider', 'STUDENT', 'g_10b');
+
+    const boardRes = await handleCreateTanBoard(
+      teacher,
+      jsonReq('POST', 'https://t/api/v1/tanboard/boards', {
+        title: 'Physics Live Board',
+        groupId: 'g_10a',
+        subjectId: 'math',
+      }),
+      env
+    );
+    const boardId = ((await boardRes.json()) as any).board.id;
+
+    // Reject untrusted external host
+    const badHost = await handleRegisterGatewaySession(
+      teacher,
+      jsonReq('POST', 'https://t/api/v1/tanboard/gateway/register', {
+        boardId,
+        groupId: 'g_10a',
+        subjectId: 'math',
+        externalShareUrl: 'https://evil.example.com/share.html?room=ABC123',
+      }),
+      env
+    );
+    expect(badHost.status).toBe(400);
+
+    // Valid registration derives teacherName & groupName server-side
+    const reg1 = await handleRegisterGatewaySession(
+      teacher,
+      jsonReq('POST', 'https://t/api/v1/tanboard/gateway/register', {
+        boardId,
+        groupId: 'g_10a',
+        subjectId: 'math',
+        mode: 'COLLABORATIVE',
+        externalRoomCode: 'room_live99',
+        externalShareUrl: 'https://spahboard-meeting.ninjascribe.workers.dev/share?room=LIVE99',
+      }),
+      env
+    );
+    expect(reg1.status).toBe(201);
+    const body1 = await reg1.json() as any;
+    expect(body1.session.teacherName).toBe('Mr. Khalid');
+    expect(body1.session.groupName).toBe('Grade 10 - A');
+    expect(body1.session.externalRoomCode).toBe('LIVE99');
+    expect(body1.session.externalShareUrl).toBe('https://spahboard-meeting.ninjascribe.workers.dev/share.html?room=LIVE99');
+    const sessionId = body1.session.id;
+
+    // Duplicate registration by same host/board/group is deduplicated
+    const regDup = await handleRegisterGatewaySession(
+      teacher,
+      jsonReq('POST', 'https://t/api/v1/tanboard/gateway/register', {
+        boardId,
+        groupId: 'g_10a',
+        subjectId: 'math',
+        externalRoomCode: 'LIVE99',
+      }),
+      env
+    );
+    expect(regDup.status).toBe(200);
+    expect(((await regDup.json()) as any).deduplicated).toBe(true);
+
+    // Another teacher cannot hijack the same active external room code
+    const otherBoardRes = await handleCreateTanBoard(
+      otherTeacher,
+      jsonReq('POST', 'https://t/api/v1/tanboard/boards', {
+        title: 'Other Board',
+        groupId: 'g_10b',
+        subjectId: 'english',
+      }),
+      env
+    );
+    const otherBoardId = ((await otherBoardRes.json()) as any).board.id;
+    const hijack = await handleRegisterGatewaySession(
+      otherTeacher,
+      jsonReq('POST', 'https://t/api/v1/tanboard/gateway/register', {
+        boardId: otherBoardId,
+        groupId: 'g_10b',
+        subjectId: 'english',
+        externalRoomCode: 'LIVE99',
+      }),
+      env
+    );
+    expect(hijack.status).toBe(409);
+    expect(((await hijack.json()) as any).error.code).toBe('EXTERNAL_ROOM_CONFLICT');
+
+    // Authorized student sees room metadata WITHOUT raw external room code/URL
+    const activeRes = await handleListActiveRoomsForStudent(stu, env);
+    expect(activeRes.status).toBe(200);
+    const activeData = await activeRes.json() as any;
+    expect(activeData.rooms).toHaveLength(1);
+    expect(activeData.rooms[0].boardTitle).toBe('Physics Live Board');
+    expect(activeData.rooms[0].teacherName).toBe('Mr. Khalid');
+    expect(activeData.rooms[0].hasExternalRoom).toBe(true);
+    expect(activeData.rooms[0].externalRoomCode).toBeUndefined();
+    expect(activeData.rooms[0].externalShareUrl).toBeUndefined();
+
+    // Outsider sees no active rooms for g_10a
+    const outsiderActive = await handleListActiveRoomsForStudent(outsider, env);
+    expect(((await outsiderActive.json()) as any).rooms).toHaveLength(0);
+
+    // Authorized 1-tap join releases the canonical externalShareUrl
+    const joinRes = await handleJoinShareSession(sessionId, stu, env);
+    expect(joinRes.status).toBe(200);
+    const joinData = await joinRes.json() as any;
+    expect(joinData.session.externalShareUrl).toBe('https://spahboard-meeting.ninjascribe.workers.dev/share.html?room=LIVE99');
+
+    // Reject oversized snapshot > 512 KiB
+    const oversized = JSON.stringify({ data: 'x'.repeat(512 * 1024 + 10) });
+    const bigRes = await handleCreateTanBoard(
+      teacher,
+      jsonReq('POST', 'https://t/api/v1/tanboard/boards', {
+        title: 'Too Big',
+        snapshotJson: oversized,
+      }),
+      env
+    );
+    expect(bigRes.status).toBe(413);
   });
 });

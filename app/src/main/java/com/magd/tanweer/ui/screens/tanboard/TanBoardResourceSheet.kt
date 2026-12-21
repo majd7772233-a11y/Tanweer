@@ -23,6 +23,7 @@ import com.magd.tanweer.data.tanboard.TanBoardDownloadStatus
 import com.magd.tanweer.data.tanboard.TanBoardPackId
 import com.magd.tanweer.data.tanboard.TanBoardPackInfo
 import com.magd.tanweer.data.tanboard.TanBoardResourceManager
+import com.magd.tanweer.data.tanboard.TanBoardResourceWorker
 import com.magd.tanweer.ui.components.GlassCard
 import com.magd.tanweer.ui.components.GlassPill
 import com.magd.tanweer.ui.theme.*
@@ -102,7 +103,14 @@ fun TanBoardResourceManagerContent(
                 Button(
                     onClick = {
                         showDownloadAllConfirm = false
+                        TanBoardResourceWorker.enqueueDownload(
+                            context = context,
+                            packIdFilter = null,
+                            wifiOnly = prefs.wifiOnly,
+                            cellularConsentGranted = prefs.cellularConsentGranted
+                        )
                         resourceManager.startDownload(packIdFilter = null, allowCellularThisTime = prefs.cellularConsentGranted)
+                        Toast.makeText(context, context.getString(R.string.tanboard_background_download_enqueued), Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.testTag("tanboard_confirm_download_all_btn")
                 ) {
@@ -196,7 +204,10 @@ fun TanBoardResourceManagerContent(
                                         Text(stringResource(R.string.tanboard_pause_btn))
                                     }
                                     TextButton(
-                                        onClick = { resourceManager.cancelDownload() },
+                                        onClick = {
+                                            TanBoardResourceWorker.cancelAll(context)
+                                            resourceManager.cancelDownload()
+                                        },
                                         modifier = Modifier.heightIn(min = 48.dp).testTag("tanboard_cancel_dl_btn")
                                     ) {
                                         Text(stringResource(R.string.tanboard_cancel_download_btn), color = RubyRed)
@@ -332,6 +343,12 @@ fun TanBoardResourceManagerContent(
             TanBoardPackRow(
                 pack = pack,
                 onDownload = {
+                    TanBoardResourceWorker.enqueueDownload(
+                        context = context,
+                        packIdFilter = pack.packId.id,
+                        wifiOnly = prefs.wifiOnly,
+                        cellularConsentGranted = prefs.cellularConsentGranted
+                    )
                     resourceManager.startDownload(
                         packIdFilter = pack.packId.id,
                         allowCellularThisTime = prefs.cellularConsentGranted

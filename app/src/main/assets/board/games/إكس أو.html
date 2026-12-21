@@ -970,11 +970,11 @@
         function sendGameState() {
             if (isApplyingSync) return;
             if (window.parent && window.parent !== window) {
-                // Map null to "" so Firebase doesn't delete empty cells and break array serialization
-                const boardForFirebase = board.map(v => v === null ? "" : v);
+                // Map null to "" for safe serialization of empty cells
+                const boardPayload = board.map(v => v === null ? "" : v);
                 window.parent.postMessage({
                     type: 'xo_game_state_update',
-                    board: boardForFirebase,
+                    board: boardPayload,
                     currentPlayer: currentPlayer,
                     gameActive: gameActive,
                     scores: scores,
@@ -1036,7 +1036,7 @@
                 gameMode = 'vs_computer';
                 document.getElementById('btn-mode').innerText = 'الوضع: ضد الكمبيوتر 🤖';
                 document.getElementById('card-O').querySelector('.score-label').innerText = 'الكمبيوتر O';
-                document.querySelector('.subtitle').innerText = 'تحدّي الذكاء الاصطناعي في الفضاء الرقمي';
+                document.querySelector('.subtitle').innerText = 'تحدّي الكمبيوتر في الفضاء الرقمي';
             }
             // Reset scores and board on mode switch
             scores = { X: 0, O: 0 };
@@ -1163,7 +1163,7 @@
                     }, 1500);
                     window.parent.postMessage({ type: 'request_xo_game_state' }, '*');
                 } else {
-                    // Host (Teacher): send initial clean board state to Firebase so students get synced
+                    // Host (Teacher): broadcast initial clean board state to parent container
                     sendGameState();
                 }
                 return;
@@ -1180,7 +1180,7 @@
                 isApplyingSync = true;
                 hasReceivedInitialState = true;
 
-                // Guard board state and convert back to 9-element array (handles both arrays and sparse Firebase objects)
+                // Guard board state and convert back to 9-element array (handles arrays and keyed objects)
                 let rawBoardArray = Array(9).fill("");
                 const rawBoard = data.board;
                 if (Array.isArray(rawBoard)) {
@@ -1246,7 +1246,7 @@
                     } else {
                         document.getElementById('btn-mode').innerText = 'الوضع: ضد الكمبيوتر 🤖';
                         document.getElementById('card-O').querySelector('.score-label').innerText = 'الكمبيوتر O';
-                        document.querySelector('.subtitle').innerText = 'تحدّي الذكاء الاصطناعي في الفضاء الرقمي';
+                        document.querySelector('.subtitle').innerText = 'تحدّي الكمبيوتر في الفضاء الرقمي';
                     }
                 }
 

@@ -8,13 +8,22 @@ import {
   canonicalSubjectId,
   isLiveActiveUser,
 } from './homeworkAuth';
+import {
+  DEFAULT_SESSION_TTL_MS,
+  OFFICIAL_SHARE_PROVIDER,
+  UNIFIED_MAX_SNAPSHOT_BYTES,
+  expireStaleTanBoardSessions,
+  extractAndValidateExternalRoom,
+  getGatewayCapabilities,
+  resolveServerSessionMetadata,
+} from './tanboardMeetingGateway';
 
 export type TanBoardShareMode = 'VIEW_ONLY' | 'INTERACTIVE' | 'COLLABORATIVE';
-export type TanBoardSessionStatus = 'ACTIVE' | 'CLOSED';
+export type TanBoardSessionStatus = 'ACTIVE' | 'CLOSED' | 'EXPIRED';
 
 const VALID_SHARE_MODES = new Set<TanBoardShareMode>(['VIEW_ONLY', 'INTERACTIVE', 'COLLABORATIVE']);
 const MAX_TITLE_LENGTH = 120;
-const MAX_SNAPSHOT_BYTES = 512 * 1024;
+const MAX_SNAPSHOT_BYTES = UNIFIED_MAX_SNAPSHOT_BYTES;
 const MAX_OP_PAYLOAD_BYTES = 64 * 1024;
 const MAX_OPS_BATCH = 50;
 
@@ -38,10 +47,16 @@ interface SessionRow {
   group_id: string;
   subject_id: string;
   host_user_id: string;
+  teacher_name?: string | null;
+  group_name?: string | null;
   mode: TanBoardShareMode;
   status: TanBoardSessionStatus;
   join_code: string;
+  external_provider?: string | null;
+  external_room_code?: string | null;
+  external_share_url?: string | null;
   last_seq: number;
+  expires_at?: number | null;
   created_at: number;
   closed_at: number | null;
   updated_at: number;
@@ -83,17 +98,27 @@ function mapBoard(row: BoardRow, includeSnapshot = true) {
   };
 }
 
-function mapSession(row: SessionRow) {
+function mapSession(row: SessionRow, includeExternalAccess = false) {
   return {
     id: row.id,
     boardId: row.board_id,
     groupId: row.group_id,
     subjectId: row.subject_id,
     hostUserId: row.host_user_id,
+    teacherName: row.teacher_name || '',
+    groupName: row.group_name || '',
     mode: row.mode,
     status: row.status,
     joinCode: row.join_code,
+    externalProvider: row.external_provider || OFFICIAL_SHARE_PROVIDER,
+    ...(includeExternalAccess
+      ? {
+          externalRoomCode: row.external_room_code ?? null,
+          externalShareUrl: row.external_share_url ?? null,
+        }
+      : {}),
     lastSeq: Number(row.last_seq || 0),
+    expiresAt: row.expires_at ?? null,
     createdAt: Number(row.created_at),
     closedAt: row.closed_at ?? null,
     updatedAt: Number(row.updated_at),
@@ -203,6 +228,9 @@ export async function handleListTanBoards(user: UserContext, request: Request, e
     return errorResponse('ACCOUNT_DISABLED', 'حسابك غير نشط حالياً.', 403);
   }
 
+  const now = Date.now();
+  await expireStaleTanBoardSessions(env.DB, now);
+
   const url = new URL(request.url);
   const groupIdFilter = url.searchParams.get('groupId')?.trim() || null;
 
@@ -215,7 +243,10 @@ export async function handleListTanBoards(user: UserContext, request: Request, e
   ).bind(...(groupIdFilter ? [user.userId, groupIdFilter] : [user.userId])).all<BoardRow>();
 
   const sharedRows = await env.DB.prepare(
-    `SELECT b.*, s.id AS session_id, s.mode AS share_mode, s.join_code AS share_join_code, s.host_user_id AS share_host_id
+    `SELECT b.*, s.id AS session_id, s.mode AS share_mode, s.join_code AS share_join_code,
+            s.host_user_id AS share_host_id, s.teacher_name AS share_teacher_name,
+            s.group_name AS share_group_name, s.status AS share_status,
+            s.external_provider AS share_external_provider
      FROM tanboard_share_sessions s
      JOIN tanboard_boards b ON b.id = s.board_id
      JOIN group_members gm ON gm.group_id = s.group_id AND gm.user_id = ? AND gm.status = 'ACTIVE'
@@ -224,7 +255,16 @@ export async function handleListTanBoards(user: UserContext, request: Request, e
      ORDER BY s.updated_at DESC
      LIMIT 50`
   ).bind(...(groupIdFilter ? [user.userId, groupIdFilter] : [user.userId])).all<
-    BoardRow & { session_id: string; share_mode: TanBoardShareMode; share_join_code: string; share_host_id: string }
+    BoardRow & {
+      session_id: string;
+      share_mode: TanBoardShareMode;
+      share_join_code: string;
+      share_host_id: string;
+      share_teacher_name: string | null;
+      share_group_name: string | null;
+      share_status: TanBoardSessionStatus;
+      share_external_provider: string | null;
+    }
   >();
 
   return jsonResponse({
@@ -233,9 +273,15 @@ export async function handleListTanBoards(user: UserContext, request: Request, e
       board: mapBoard(row, false),
       sessionId: row.session_id,
       mode: row.share_mode,
+      status: row.share_status,
       joinCode: row.share_join_code,
       hostUserId: row.share_host_id,
+      teacherName: row.share_teacher_name || '',
+      groupName: row.share_group_name || '',
+      externalProvider: row.share_external_provider || OFFICIAL_SHARE_PROVIDER,
+      joinWithoutCode: true,
     })),
+    gateway: getGatewayCapabilities(),
   });
 }
 
@@ -451,6 +497,9 @@ export async function handleCreateShareSession(
     groupId?: string;
     subjectId?: string;
     mode?: string;
+    externalRoomCode?: string;
+    externalShareUrl?: string;
+    ttlMinutes?: number;
   }>(request);
   if (!body) {
     return errorResponse('INVALID_JSON', 'بيانات الطلب غير صالحة.', 400);
@@ -465,6 +514,18 @@ export async function handleCreateShareSession(
   }
   if (!VALID_SHARE_MODES.has(mode)) {
     return errorResponse('INVALID_MODE', 'وضع المشاركة غير صالح.', 400);
+  }
+
+  // Validate optional external room metadata captured from the official spahboard-meeting service.
+  let externalRoomCode: string | null = null;
+  let externalShareUrl: string | null = null;
+  if (body.externalRoomCode || body.externalShareUrl) {
+    const ext = extractAndValidateExternalRoom(body.externalRoomCode, body.externalShareUrl);
+    if (!ext.ok) {
+      return errorResponse(ext.code, ext.message, 400);
+    }
+    externalRoomCode = ext.value.roomCode;
+    externalShareUrl = ext.value.shareUrl;
   }
 
   // Only an actively assigned teacher for this group+subject (or admin override) may start a lesson share session.
@@ -482,6 +543,26 @@ export async function handleCreateShareSession(
   }
 
   const now = Date.now();
+  await expireStaleTanBoardSessions(env.DB, now);
+
+  // Prevent duplicate registration / room hijacking for active external rooms.
+  if (externalRoomCode) {
+    const dup = await env.DB.prepare(
+      `SELECT * FROM tanboard_share_sessions
+       WHERE external_provider = ? AND external_room_code = ? AND status = 'ACTIVE' LIMIT 1`
+    ).bind(OFFICIAL_SHARE_PROVIDER, externalRoomCode).first<SessionRow>();
+    if (dup) {
+      if (dup.host_user_id === user.userId && dup.board_id === boardId && dup.group_id === groupId) {
+        return jsonResponse({
+          session: mapSession(dup, true),
+          deduplicated: true,
+          capabilities: getGatewayCapabilities(),
+        });
+      }
+      return errorResponse('EXTERNAL_ROOM_CONFLICT', 'رمز الغرفة الخارجية مرتبط بجلسة نشطة أخرى.', 409);
+    }
+  }
+
   // Close any previous active session for this same board so there is one authoritative live room.
   await env.DB.prepare(
     `UPDATE tanboard_share_sessions SET status = 'CLOSED', closed_at = ?, updated_at = ?
@@ -490,15 +571,39 @@ export async function handleCreateShareSession(
 
   const sessionId = generateId('tbs');
   const joinCode = generateJoinCode();
+  const { teacherName, groupName } = await resolveServerSessionMetadata(user.userId, groupId, env.DB);
+  const ttlMs = body.ttlMinutes
+    ? Math.max(15, Math.min(720, Math.floor(Number(body.ttlMinutes)))) * 60 * 1000
+    : DEFAULT_SESSION_TTL_MS;
+  const expiresAt = now + ttlMs;
 
   await env.DB.prepare(
     `UPDATE tanboard_boards SET group_id = ?, subject_id = ?, updated_at = ? WHERE id = ?`
   ).bind(groupId, subjectId, now, boardId).run();
 
   await env.DB.prepare(
-    `INSERT INTO tanboard_share_sessions (id, board_id, group_id, subject_id, host_user_id, mode, status, join_code, last_seq, created_at, closed_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, 0, ?, NULL, ?)`
-  ).bind(sessionId, boardId, groupId, subjectId, user.userId, mode, joinCode, now, now).run();
+    `INSERT INTO tanboard_share_sessions (
+       id, board_id, group_id, subject_id, host_user_id, teacher_name, group_name,
+       mode, status, join_code, external_provider, external_room_code, external_share_url,
+       last_seq, expires_at, created_at, closed_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, 0, ?, ?, NULL, ?)`
+  ).bind(
+    sessionId,
+    boardId,
+    groupId,
+    subjectId,
+    user.userId,
+    teacherName,
+    groupName,
+    mode,
+    joinCode,
+    OFFICIAL_SHARE_PROVIDER,
+    externalRoomCode,
+    externalShareUrl,
+    expiresAt,
+    now,
+    now
+  ).run();
 
   await env.DB.prepare(
     `INSERT OR REPLACE INTO tanboard_session_participants (session_id, user_id, role, permission, joined_at, last_seen_at, left_at)
@@ -507,7 +612,111 @@ export async function handleCreateShareSession(
 
   const session = await env.DB.prepare(`SELECT * FROM tanboard_share_sessions WHERE id = ? LIMIT 1`)
     .bind(sessionId).first<SessionRow>();
-  return jsonResponse({ session: session ? mapSession(session) : null }, 201);
+  return jsonResponse({
+    session: session ? mapSession(session, true) : null,
+    deduplicated: false,
+    capabilities: getGatewayCapabilities(),
+  }, 201);
+}
+
+/**
+ * Registers an externally created spahboard-meeting room (auto-captured by the Android bridge)
+ * through Tanweer's authenticated gateway so authorized students can join in 1 tap.
+ */
+export async function handleRegisterGatewaySession(
+  user: UserContext,
+  request: Request,
+  env: Env
+): Promise<Response> {
+  const body = await parseJsonBody<{
+    boardId?: string;
+    groupId?: string;
+    subjectId?: string;
+    mode?: string;
+    externalRoomCode?: string;
+    externalShareUrl?: string;
+    ttlMinutes?: number;
+  }>(request);
+  if (!body) {
+    return errorResponse('INVALID_JSON', 'بيانات الطلب غير صالحة.', 400);
+  }
+  const boardId = (body.boardId || '').trim();
+  if (!boardId) {
+    return errorResponse('MISSING_BOARD_ID', 'معرّف السبورة مطلوب.', 400);
+  }
+  if (!body.externalRoomCode && !body.externalShareUrl) {
+    return errorResponse('MISSING_EXTERNAL_ROOM', 'رمز غرفة المشاركة الخارجية أو رابطها مطلوب.', 400);
+  }
+  const delegated = new Request(request.url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return handleCreateShareSession(boardId, user, delegated, env);
+}
+
+/**
+ * Lists all active non-expired rooms across groups the user actively belongs to.
+ * Intentionally omits raw external room codes until the student performs an authorized join.
+ */
+export async function handleListActiveRoomsForStudent(
+  user: UserContext,
+  env: Env
+): Promise<Response> {
+  const live = await isLiveActiveUser(user.userId, env.DB);
+  if (!live.ok) {
+    return errorResponse('ACCOUNT_DISABLED', 'حسابك غير نشط حالياً.', 403);
+  }
+  await expireStaleTanBoardSessions(env.DB, Date.now());
+
+  const rows = await env.DB.prepare(
+    `SELECT s.id, s.board_id, b.title AS board_title, s.group_id, s.group_name,
+            s.subject_id, s.host_user_id, s.teacher_name, s.mode, s.status,
+            s.external_provider, s.expires_at, s.updated_at,
+            CASE WHEN s.external_room_code IS NOT NULL THEN 1 ELSE 0 END AS has_external_room
+     FROM tanboard_share_sessions s
+     JOIN tanboard_boards b ON b.id = s.board_id
+     JOIN group_members gm ON gm.group_id = s.group_id AND gm.user_id = ? AND gm.status = 'ACTIVE'
+     WHERE s.status = 'ACTIVE' AND b.is_archived = 0
+     ORDER BY s.updated_at DESC
+     LIMIT 50`
+  ).bind(user.userId).all<{
+    id: string;
+    board_id: string;
+    board_title: string;
+    group_id: string;
+    group_name: string | null;
+    subject_id: string;
+    host_user_id: string;
+    teacher_name: string | null;
+    mode: TanBoardShareMode;
+    status: TanBoardSessionStatus;
+    external_provider: string | null;
+    expires_at: number | null;
+    updated_at: number;
+    has_external_room: number;
+  }>();
+
+  return jsonResponse({
+    rooms: (rows.results || []).map(r => ({
+      sessionId: r.id,
+      boardId: r.board_id,
+      boardTitle: r.board_title,
+      groupId: r.group_id,
+      groupName: r.group_name || '',
+      subjectId: r.subject_id,
+      hostUserId: r.host_user_id,
+      teacherName: r.teacher_name || '',
+      mode: r.mode,
+      status: r.status,
+      externalProvider: r.external_provider || OFFICIAL_SHARE_PROVIDER,
+      hasExternalRoom: Number(r.has_external_room || 0) === 1,
+      joinWithoutCode: true,
+      expiresAt: r.expires_at ?? null,
+      updatedAt: Number(r.updated_at),
+    })),
+    capabilities: getGatewayCapabilities(),
+  });
 }
 
 export async function handleListGroupShareSessions(
@@ -601,13 +810,16 @@ export async function handleJoinShareSession(
   if (!live.ok) {
     return errorResponse('ACCOUNT_DISABLED', 'حسابك غير نشط حالياً.', 403);
   }
+  const now = Date.now();
+  await expireStaleTanBoardSessions(env.DB, now);
+
   const session = await env.DB.prepare(`SELECT * FROM tanboard_share_sessions WHERE id = ? LIMIT 1`)
     .bind(sessionId).first<SessionRow>();
   if (!session) {
     return errorResponse('SESSION_NOT_FOUND', 'جلسة المشاركة غير موجودة.', 404);
   }
   if (session.status !== 'ACTIVE') {
-    return errorResponse('SESSION_CLOSED', 'تم إنهاء جلسة المشاركة هذه.', 409);
+    return errorResponse('SESSION_CLOSED', 'تم إنهاء جلسة المشاركة هذه أو انتهت صلاحيتها.', 409);
   }
 
   const member = await isActiveGroupMember(user.userId, session.group_id, env.DB);
@@ -617,7 +829,6 @@ export async function handleJoinShareSession(
 
   const isHost = session.host_user_id === user.userId || live.role === Role.ADMIN || live.role === Role.SYSTEM_OWNER;
   const permission: 'VIEW' | 'EDIT' = (isHost || session.mode !== 'VIEW_ONLY') ? 'EDIT' : 'VIEW';
-  const now = Date.now();
 
   await env.DB.prepare(
     `INSERT OR REPLACE INTO tanboard_session_participants (session_id, user_id, role, permission, joined_at, last_seen_at, left_at)
@@ -628,9 +839,10 @@ export async function handleJoinShareSession(
     .bind(session.board_id).first<BoardRow>();
 
   return jsonResponse({
-    session: mapSession(session),
+    session: mapSession(session, true),
     permission,
     board: board ? mapBoard(board, true) : null,
+    capabilities: getGatewayCapabilities(),
   });
 }
 

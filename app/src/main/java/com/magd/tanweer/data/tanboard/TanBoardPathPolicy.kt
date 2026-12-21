@@ -16,14 +16,21 @@ object TanBoardPathPolicy {
     const val LOCAL_ENTRY_URL = "$LOCAL_BOARD_ORIGIN${LOCAL_BOARD_PREFIX}index.html"
     const val DEFAULT_MANIFEST_URL = "https://raw.githubusercontent.com/majd7772233-a11y/Tanweer-Board/main/manifest.json"
     const val DEFAULT_RESOURCE_BASE_URL = "https://raw.githubusercontent.com/majd7772233-a11y/Tanweer-Board/main/resources/"
+    const val OFFICIAL_SHARE_HOST = "spahboard-meeting.ninjascribe.workers.dev"
+    const val OFFICIAL_SHARE_BASE_URL = "https://$OFFICIAL_SHARE_HOST/share.html"
+    const val MAX_SNAPSHOT_BYTES = 512 * 1024
 
     val BLOCKED_EXTERNAL_HOSTS: Set<String> = setOf(
         "generativelanguage.googleapis.com",
         "pixabay.com",
         "www.pixabay.com",
         "morningboard-api.magd.workers.dev",
-        "spahboard-meeting.ninjascribe.workers.dev"
+        "sapah-board-95e6d.firebaseapp.com",
+        "sapah-board-95e6d.firebasestorage.app",
+        "sapah-board-95e6d-default-rtdb.firebaseio.com"
     )
+
+    private val SAFE_ROOM_CODE_REGEX = Regex("^[A-Z0-9][A-Z0-9_-]{2,39}$")
 
     private val SAFE_VERSION_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 
@@ -167,8 +174,40 @@ object TanBoardPathPolicy {
         val lower = host?.lowercase(Locale.ROOT)?.trim() ?: return false
         return lower in BLOCKED_EXTERNAL_HOSTS ||
             lower.endsWith(".pixabay.com") ||
-            lower.endsWith(".firebaseio.com") && lower.contains("sapah-board-95e6d") ||
+            (lower.endsWith(".firebaseio.com") && lower.contains("sapah-board-95e6d")) ||
             lower == "sapah-board-95e6d.firebaseapp.com" ||
             lower == "sapah-board-95e6d.firebasestorage.app"
+    }
+
+    /**
+     * Strictly allows navigation only to the official external sharing service's
+     * `/share` or `/share.html` endpoints over HTTPS.
+     */
+    fun isAllowedExternalShareNavigation(scheme: String?, host: String?, path: String?): Boolean {
+        if (!scheme.equals("https", ignoreCase = true)) return false
+        if (!host.equals(OFFICIAL_SHARE_HOST, ignoreCase = true)) return false
+        val normalizedPath = path?.lowercase(Locale.ROOT).orEmpty()
+        return normalizedPath == "/share" || normalizedPath == "/share.html"
+    }
+
+    fun extractExternalRoomCode(rawCode: String?, rawUrl: String? = null): String? {
+        val candidateFromCode = rawCode?.trim()
+            ?.removePrefix("room_")
+            ?.removePrefix("ROOM_")
+            ?.trim()
+            ?.uppercase(Locale.ROOT)
+        if (!candidateFromCode.isNullOrBlank() && SAFE_ROOM_CODE_REGEX.matches(candidateFromCode)) {
+            return candidateFromCode
+        }
+        if (rawUrl.isNullOrBlank()) return null
+        val match = Regex("[?&]room=([^&#]+)", RegexOption.IGNORE_CASE).find(rawUrl) ?: return null
+        val decoded = runCatching { URLDecoder.decode(match.groupValues[1], Charsets.UTF_8.name()) }.getOrNull() ?: return null
+        val clean = decoded.replace(Regex("^room_", RegexOption.IGNORE_CASE), "").trim().uppercase(Locale.ROOT)
+        return clean.takeIf { SAFE_ROOM_CODE_REGEX.matches(it) }
+    }
+
+    fun buildCanonicalShareUrl(roomCode: String): String? {
+        val clean = extractExternalRoomCode(roomCode) ?: return null
+        return "$OFFICIAL_SHARE_BASE_URL?room=${URLEncoder.encode(clean, Charsets.UTF_8.name())}"
     }
 }
