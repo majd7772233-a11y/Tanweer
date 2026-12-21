@@ -400,6 +400,12 @@ class TanBoardRepository(
             }
         }
 
+    /**
+     * Optional legacy/audit compatibility helper for `tanboard_ops` / `POST /sessions/:id/ops`.
+     * NOT used as a parallel live drawing sync engine alongside the official external
+     * Spahboard sharing provider (`spahboard-meeting.ninjascribe.workers.dev`); zero UI callers
+     * invoke this path so there is no dual-write conflict.
+     */
     suspend fun queueAndFlushOp(
         sessionId: String,
         boardId: String,
@@ -419,6 +425,10 @@ class TanBoardRepository(
         flushPendingOps(sessionId)
     }
 
+    /**
+     * Flushes queued legacy/audit operations for [sessionId]. Not invoked during official
+     * Spahboard live room sessions.
+     */
     suspend fun flushPendingOps(sessionId: String): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val pending = dao.getPendingOps(sessionId)

@@ -4119,4 +4119,16 @@
     <string name="tanboard_share_room_meta">%1$s • %2$s</string>
     <string name="tanboard_join_one_tap_btn">انضمام مباشر</string>
     <string name="tanboard_background_download_enqueued">تمت جدولة تنزيل الموارد الأساسية في الخلفية</string>
+    <string name="tanboard_share_mode_authority_note">أوضاع المشاركة (عرض فقط / تفاعلي / تعاوني) تُدار مباشرة من داخل واجهة Spahboard الرسمية وليست من هنا.</string>
+    <string name="tanboard_share_mode_current">الوضع المسجل كمرجع: %1$s</string>
+    <string name="tanboard_share_create_official_btn">إنشاء غرفة مشاركة رسمية</string>
+    <string name="tanboard_share_register_btn">تسجيل الغرفة في تنوير</string>
+    <string name="tanboard_share_retry_register_btn">إعادة محاولة تسجيل الغرفة</string>
+    <string name="tanboard_share_awaiting_room_note">اضغط على زر إنشاء غرفة مشاركة رسمية لالتقاط رمز Spahboard تلقائياً ثم تسجيلها للشعبة.</string>
+    <string name="tanboard_share_reg_failed_note">تم إنشاء الغرفة الرسمية (%1$s) لكن تعذّر تسجيلها في تنوير. يمكنك إعادة المحاولة باستخدام نفس الرمز.</string>
+    <string name="tanboard_share_external_active_title">غرفة Spahboard المباشرة (معزولة)</string>
+    <string name="tanboard_share_return_local_btn">العودة للسبورة المحلية</string>
+    <string name="tanboard_share_end_registration_btn">إنهاء التسجيل في تنوير</string>
+    <string name="tanboard_status_saved_local_cloud_pending">محفوظ محلياً (المزامنة معلقة)</string>
+    <string name="tanboard_share_blocked_nav_msg">تم حظر التنقل خارج خدمة المشاركة الرسمية.</string>
 </resources>

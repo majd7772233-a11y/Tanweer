@@ -38,6 +38,7 @@ import com.magd.tanweer.R
 import com.magd.tanweer.data.local.TanBoardEntity
 import com.magd.tanweer.data.local.TanweerDatabase
 import com.magd.tanweer.data.model.Role
+import com.magd.tanweer.data.model.TeacherAssignmentItem
 import com.magd.tanweer.data.model.getRoleEnum
 import com.magd.tanweer.data.remote.NetworkModule
 import com.magd.tanweer.data.tanboard.TanBoardActiveRoomDto
@@ -48,6 +49,7 @@ import com.magd.tanweer.data.tanboard.TanBoardRepository
 import com.magd.tanweer.data.tanboard.TanBoardResourceManager
 import com.magd.tanweer.data.tanboard.TanBoardResourceWorker
 import com.magd.tanweer.data.tanboard.TanBoardSaveCoordinator
+import com.magd.tanweer.data.tanboard.TanBoardShareMode
 import com.magd.tanweer.data.tanboard.TanBoardSharedEntryDto
 import com.magd.tanweer.ui.TanweerViewModel
 import com.magd.tanweer.ui.components.GlassPill
@@ -62,9 +64,11 @@ import java.util.UUID
  * Full-bleed interactive TanBoard whiteboard hosted in a hardened HTTPS WebView.
  * - Assets served locally via [TanBoardAssetInterceptor] (private storage -> APK core fallback)
  * - Official live room sharing bridged via `https://spahboard-meeting.ninjascribe.workers.dev`
- *   with strict HTTPS path scoping (`/share`, `/share.html`) and server-verified Tanweer rooms
- * - Ack-based persistence via [TanBoardSaveCoordinator] (survives exit, shows Saved only after Room commit)
- * - Persistent background downloads via [TanBoardResourceWorker] (auto-enqueues missing required packs)
+ *   in a dedicated isolated [TanBoardExternalRoomWebView] with NO JavaScript bridge attached
+ * - Local `TanBoardHost` WebView stays strictly locked to `https://appassets.androidplatform.net`
+ * - Ack-based persistence via [TanBoardSaveCoordinator] (pre-registered `requestId`, local commit
+ *   reported independently from cloud sync errors)
+ * - Persistent background downloads exclusively via [TanBoardResourceWorker] (WorkManager)
  * - Periodic structured polling of active shared rooms so students join in 1 tap without typing a room code
  */
 @SuppressLint("SetJavaScriptEnabled")
@@ -105,12 +109,18 @@ fun TanBoardScreen(
 
     val isSaving by saveCoordinator.isSaving.collectAsStateWithLifecycle()
     val lastSaveError by saveCoordinator.lastError.collectAsStateWithLifecycle()
+    val cloudSyncError by saveCoordinator.cloudSyncError.collectAsStateWithLifecycle()
 
     var activeBoard by remember { mutableStateOf<TanBoardEntity?>(null) }
     var sharedSessions by remember { mutableStateOf<List<TanBoardSharedEntryDto>>(emptyList()) }
     var activeRooms by remember { mutableStateOf<List<TanBoardActiveRoomDto>>(emptyList()) }
+    var assignments by remember { mutableStateOf<List<TeacherAssignmentItem>>(emptyList()) }
     var capturedExternalRoomCode by remember { mutableStateOf<String?>(null) }
     var capturedExternalShareUrl by remember { mutableStateOf<String?>(null) }
+    var registrationError by remember { mutableStateOf<String?>(null) }
+    var activeExternalShareUrl by remember { mutableStateOf<String?>(null) }
+    var activeExternalRoomCode by remember { mutableStateOf<String?>(null) }
+    var previousOwnerId by remember { mutableStateOf(ownerId) }
     var isPageReady by remember { mutableStateOf(false) }
     var showBoardsSheet by remember { mutableStateOf(false) }
     var showResourceSheet by remember { mutableStateOf(false) }
@@ -118,6 +128,7 @@ fun TanBoardScreen(
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var isExiting by remember { mutableStateOf(false) }
     var saveAckConfirmed by remember { mutableStateOf(false) }
+    val canHost = userRole == Role.TEACHER || userRole == Role.ADMIN
 
     val defaultBoardTitle = stringResource(R.string.tanboard_new_board_default)
     val isOnline = remember(isPageReady, activeRooms) { resourceManager.isOnline() }
@@ -139,8 +150,24 @@ fun TanBoardScreen(
         }
     }
 
-    // Ensure initial local board exists, auto-check manifest & enqueue missing required packs via WorkManager
+    // Handle ownerId switch (flush & reset), ensure initial board exists, and enqueue missing required packs
     LaunchedEffect(ownerId) {
+        if (ownerId != previousOwnerId) {
+            if (saveCoordinator.hasPendingSaves()) {
+                saveCoordinator.awaitPendingSaves(timeoutMs = 3_000L)
+            }
+            activeBoard = null
+            sharedSessions = emptyList()
+            activeRooms = emptyList()
+            assignments = emptyList()
+            capturedExternalRoomCode = null
+            capturedExternalShareUrl = null
+            registrationError = null
+            activeExternalShareUrl = null
+            activeExternalRoomCode = null
+            saveAckConfirmed = false
+            previousOwnerId = ownerId
+        }
         if (activeBoard == null) {
             val initial = boards.firstOrNull() ?: repository.createLocalBoard(ownerId, defaultBoardTitle)
             activeBoard = initial
@@ -155,6 +182,20 @@ fun TanBoardScreen(
                 .onSuccess { activeRooms = it }
         } else {
             TanBoardResourceWorker.enqueueRequiredIfMissing(context.applicationContext, resourceManager)
+        }
+    }
+
+    // Load teacher assignments for one-tap gateway room registration
+    LaunchedEffect(ownerId, canHost) {
+        if (canHost && resourceManager.isOnline()) {
+            runCatching { NetworkModule.apiService.getMyTeacherAssignments() }
+                .onSuccess { res ->
+                    if (res.isSuccessful) {
+                        assignments = res.body()?.assignments ?: emptyList()
+                    }
+                }
+        } else {
+            assignments = emptyList()
         }
     }
 
@@ -201,21 +242,88 @@ fun TanBoardScreen(
         if (isPageReady) pushHostConfig(webViewRef)
     }
 
-    fun requestWebViewSave(requestId: String = "req-${UUID.randomUUID().toString().take(8)}") {
+    fun requestWebViewSave(requestId: String = "req-${UUID.randomUUID().toString().take(8)}"): String {
+        val wv = webViewRef
+        if (wv == null || !isPageReady) {
+            saveCoordinator.failRequest(requestId, "WEBVIEW_NOT_READY")
+            return requestId
+        }
+        saveCoordinator.registerPendingRequest(requestId)
         val detail = JSONObject().put("requestId", requestId).toString()
-        webViewRef?.evaluateJavascript(
+        wv.evaluateJavascript(
             "document.dispatchEvent(new CustomEvent('tanboard:request-save',{detail:$detail}));",
             null
         )
+        return requestId
+    }
+
+    suspend fun saveAndAwait(timeoutMs: Long = 3_500L): TanBoardSaveCoordinator.SaveAck? {
+        val wv = webViewRef
+        if (wv == null || !isPageReady) {
+            return null
+        }
+        val reqId = "req-${UUID.randomUUID().toString().take(8)}"
+        saveCoordinator.registerPendingRequest(reqId)
+        val detail = JSONObject().put("requestId", reqId).toString()
+        wv.evaluateJavascript(
+            "document.dispatchEvent(new CustomEvent('tanboard:request-save',{detail:$detail}));",
+            null
+        )
+        return saveCoordinator.awaitSaveRequest(reqId, timeoutMs)
+    }
+
+    fun openExternalRoom(shareUrl: String, roomCode: String?) {
+        val safeUri = Uri.parse(shareUrl)
+        if (!TanBoardPathPolicy.isAllowedExternalShareNavigation(safeUri.scheme, safeUri.host, safeUri.path)) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.tanboard_share_blocked_nav_msg),
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        webViewRef?.onPause()
+        activeExternalRoomCode = roomCode ?: TanBoardPathPolicy.extractExternalRoomCode(null, shareUrl)
+        activeExternalShareUrl = shareUrl
+    }
+
+    fun closeExternalRoom() {
+        activeExternalShareUrl = null
+        activeExternalRoomCode = null
+        webViewRef?.onResume()
+    }
+
+    fun triggerOneTapOfficialShare() {
+        val board = activeBoard
+        if (board == null || !board.activeSessionId.isNullOrBlank() || !canHost) {
+            showShareSheet = true
+            return
+        }
+        scope.launch {
+            if (webViewRef != null && isPageReady) {
+                saveAndAwait(timeoutMs = 3_000L)
+            }
+            val wv = webViewRef
+            if (wv != null && isPageReady) {
+                wv.evaluateJavascript(
+                    "Boolean(window.TanBoardBridge && typeof window.TanBoardBridge.startOfficialShare === 'function' && window.TanBoardBridge.startOfficialShare());",
+                    null
+                )
+            } else {
+                showShareSheet = true
+            }
+        }
     }
 
     fun exitWithSaveFlush() {
         if (isExiting) return
         isExiting = true
-        requestWebViewSave()
         scope.launch {
-            val completed = saveCoordinator.awaitPendingSaves(timeoutMs = 3_500L)
-            if (!completed) {
+            val ack = saveAndAwait(timeoutMs = 3_500L)
+            val othersCompleted = saveCoordinator.awaitPendingSaves(timeoutMs = 2_000L)
+            val timedOut = !othersCompleted ||
+                (ack is TanBoardSaveCoordinator.SaveAck.Failed && ack.errorCode == "SAVE_TIMEOUT")
+            if (timedOut) {
                 Toast.makeText(context, context.getString(R.string.tanboard_save_timeout_msg), Toast.LENGTH_SHORT).show()
             }
             isExiting = false
@@ -227,10 +335,16 @@ fun TanBoardScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
-                    requestWebViewSave()
+                    if (activeExternalShareUrl == null) {
+                        requestWebViewSave()
+                    }
                     webViewRef?.onPause()
                 }
-                Lifecycle.Event.ON_RESUME -> webViewRef?.onResume()
+                Lifecycle.Event.ON_RESUME -> {
+                    if (activeExternalShareUrl == null) {
+                        webViewRef?.onResume()
+                    }
+                }
                 else -> Unit
             }
         }
@@ -240,8 +354,12 @@ fun TanBoardScreen(
         }
     }
 
-    BackHandler {
+    BackHandler(enabled = activeExternalShareUrl == null) {
         exitWithSaveFlush()
+    }
+
+    BackHandler(enabled = activeExternalShareUrl != null) {
+        closeExternalRoom()
     }
 
     val bridge = remember(resourceManager, saveCoordinator, ownerId, userRole) {
@@ -282,17 +400,62 @@ fun TanBoardScreen(
                 )
             },
             onSaveSkipped = { requestId, reason ->
-                dispatchSaveAckToWebView(requestId, false, reason)
+                saveCoordinator.failRequest(requestId, reason) { ack ->
+                    if (ack is TanBoardSaveCoordinator.SaveAck.Failed) {
+                        dispatchSaveAckToWebView(ack.requestId, false, ack.errorCode)
+                    }
+                }
             },
             onLoadBoardState = { boardId ->
                 activeBoard?.takeIf { boardId.isBlank() || it.id == boardId }?.snapshotJson.orEmpty()
             },
             onOpenResourceSettings = { showResourceSheet = true },
-            onRequestShareBoard = { showShareSheet = true },
+            onRequestShareBoard = { triggerOneTapOfficialShare() },
             onShareRoomCreatedCallback = { roomCode, canonicalUrl ->
-                capturedExternalRoomCode = roomCode
-                capturedExternalShareUrl = canonicalUrl
-                showShareSheet = true
+                scope.launch {
+                    capturedExternalRoomCode = roomCode
+                    capturedExternalShareUrl = canonicalUrl
+                    registrationError = null
+                    val board = activeBoard
+                    if (canHost && assignments.size == 1 && board != null) {
+                        val assignment = assignments.first()
+                        repository.registerGatewayRoom(
+                            boardId = board.id,
+                            groupId = assignment.groupId,
+                            subjectId = assignment.subjectId,
+                            mode = TanBoardShareMode.fromApi(board.shareMode),
+                            externalRoomCode = roomCode,
+                            externalShareUrl = canonicalUrl
+                        )
+                            .onSuccess { session ->
+                                activeBoard = repository.getBoard(session.boardId)
+                                    ?: activeBoard?.copy(activeSessionId = session.id, shareMode = session.mode)
+                                registrationError = null
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.tanboard_share_started_toast),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                openExternalRoom(session.externalShareUrl ?: canonicalUrl, roomCode)
+                            }
+                            .onFailure { err ->
+                                // Keep the exact same room code so the teacher can retry registration
+                                registrationError = err.message ?: "REGISTER_FAILED"
+                                showShareSheet = true
+                            }
+                    } else {
+                        showShareSheet = true
+                    }
+                }
+            },
+            onRequestPackDownload = { packId ->
+                val prefs = resourceManager.readPrefsInternal()
+                TanBoardResourceWorker.enqueueDownload(
+                    context = context.applicationContext,
+                    packIdFilter = packId,
+                    wifiOnly = prefs.wifiOnly,
+                    cellularConsentGranted = prefs.cellularConsentGranted
+                )
             }
         )
     }
@@ -348,12 +511,14 @@ fun TanBoardScreen(
                         isReadOnly -> stringResource(R.string.tanboard_status_view_only)
                         activeBoard?.activeSessionId != null -> stringResource(R.string.tanboard_status_live)
                         !isOnline -> stringResource(R.string.tanboard_status_offline)
+                        !cloudSyncError.isNullOrBlank() && saveAckConfirmed ->
+                            stringResource(R.string.tanboard_status_saved_local_cloud_pending)
                         saveAckConfirmed -> stringResource(R.string.tanboard_status_saved)
                         else -> stringResource(R.string.tanboard_status_saving)
                     }
                     val statusColor = when {
                         !lastSaveError.isNullOrBlank() || activeBoard?.hasConflict == true -> RubyRed
-                        !isOnline || isReadOnly -> WarmAmber
+                        !isOnline || isReadOnly || !cloudSyncError.isNullOrBlank() -> WarmAmber
                         activeBoard?.activeSessionId != null -> EmeraldGreen
                         else -> CyanAccent
                     }
@@ -386,7 +551,7 @@ fun TanBoardScreen(
                 )
             }
             IconButton(
-                onClick = { showShareSheet = true },
+                onClick = { triggerOneTapOfficialShare() },
                 modifier = Modifier.testTag("tanboard_share_btn")
             ) {
                 Icon(
@@ -456,9 +621,13 @@ fun TanBoardScreen(
                                 if (TanBoardPathPolicy.isBlockedHost(host)) return true
                                 if (scheme == "file" || scheme == "content") return true
                                 if (scheme == "https" && host == TanBoardPathPolicy.LOCAL_HOST) return false
-                                // Allow top-level navigation strictly to the official external sharing service
+                                // Never load external sharing origins inside the privileged local bridge WebView;
+                                // route them to the isolated TanBoardExternalRoomWebView (no JS interface).
                                 if (TanBoardPathPolicy.isAllowedExternalShareNavigation(scheme, host, uri.path)) {
-                                    return false
+                                    val code = TanBoardPathPolicy.extractExternalRoomCode(null, uri.toString())
+                                    val safeUrl = uri.toString()
+                                    scope.launch { openExternalRoom(safeUrl, code) }
+                                    return true
                                 }
                                 return true
                             }
@@ -502,6 +671,22 @@ fun TanBoardScreen(
                     }
                 }
             )
+
+            // Dedicated isolated WebView for the official external Spahboard origin (zero JS bridge).
+            activeExternalShareUrl?.let { extUrl ->
+                TanBoardExternalRoomWebView(
+                    shareUrl = extUrl,
+                    roomCode = activeExternalRoomCode,
+                    onClose = { closeExternalRoom() },
+                    onBlockedNavigation = {
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.tanboard_share_blocked_nav_msg),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                )
+            }
         }
     }
 
@@ -513,9 +698,9 @@ fun TanBoardScreen(
             activeBoardId = activeBoard?.id.orEmpty(),
             onSelectBoard = { board ->
                 showBoardsSheet = false
-                requestWebViewSave()
                 scope.launch {
-                    saveCoordinator.awaitPendingSaves(timeoutMs = 3_000L)
+                    saveAndAwait(timeoutMs = 3_000L)
+                    saveCoordinator.awaitPendingSaves(timeoutMs = 1_500L)
                     activeBoard = board
                     val target = if (!board.isLocalOnly && resourceManager.isOnline()) {
                         repository.fetchBoardSnapshotFromCloud(board.id).getOrDefault(board)
@@ -530,9 +715,9 @@ fun TanBoardScreen(
             },
             onCreateBoard = { title ->
                 showBoardsSheet = false
-                requestWebViewSave()
                 scope.launch {
-                    saveCoordinator.awaitPendingSaves(timeoutMs = 3_000L)
+                    saveAndAwait(timeoutMs = 3_000L)
+                    saveCoordinator.awaitPendingSaves(timeoutMs = 1_500L)
                     activeBoard = repository.createLocalBoard(ownerId, title, selectedGroupId.takeIf { it.isNotBlank() })
                     pushHostConfig(webViewRef)
                 }
@@ -552,7 +737,7 @@ fun TanBoardScreen(
                     repository.joinShareSession(shared.sessionId).onSuccess { res ->
                         val extUrl = res.session?.externalShareUrl
                         if (!extUrl.isNullOrBlank()) {
-                            webViewRef?.loadUrl(extUrl)
+                            openExternalRoom(extUrl, res.session?.externalRoomCode)
                         } else {
                             res.board?.let { dto ->
                                 val entity = repository.getBoard(dto.id)
@@ -575,7 +760,7 @@ fun TanBoardScreen(
                     repository.joinShareSession(room.sessionId).onSuccess { res ->
                         val extUrl = res.session?.externalShareUrl
                         if (!extUrl.isNullOrBlank()) {
-                            webViewRef?.loadUrl(extUrl)
+                            openExternalRoom(extUrl, res.session?.externalRoomCode)
                         } else {
                             res.board?.let { dto ->
                                 val entity = repository.getBoard(dto.id)
@@ -609,18 +794,30 @@ fun TanBoardScreen(
             activeBoard = activeBoard,
             userRole = userRole,
             repository = repository,
+            assignments = assignments,
             capturedExternalRoomCode = capturedExternalRoomCode,
             capturedExternalShareUrl = capturedExternalShareUrl,
-            onOpenExternalShareUrl = { shareUrl ->
+            registrationError = registrationError,
+            onRequestCreateOfficialRoom = {
                 showShareSheet = false
-                webViewRef?.loadUrl(shareUrl)
+                triggerOneTapOfficialShare()
+            },
+            onOpenExternalShareUrl = { shareUrl, roomCode ->
+                showShareSheet = false
+                openExternalRoom(shareUrl, roomCode)
             },
             onSessionChanged = { session ->
                 activeBoard = activeBoard?.copy(
                     activeSessionId = session?.id,
                     shareMode = session?.mode
                 )
+                if (session == null) {
+                    capturedExternalRoomCode = null
+                    capturedExternalShareUrl = null
+                    registrationError = null
+                }
             },
+            onRegistrationErrorChanged = { registrationError = it },
             onDismiss = { showShareSheet = false }
         )
     }

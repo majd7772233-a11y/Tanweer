@@ -18,7 +18,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.work.ExistingWorkPolicy
+import androidx.work.WorkInfo
 import com.magd.tanweer.R
+import com.magd.tanweer.data.tanboard.TanBoardDownloadProgress
 import com.magd.tanweer.data.tanboard.TanBoardDownloadStatus
 import com.magd.tanweer.data.tanboard.TanBoardPackId
 import com.magd.tanweer.data.tanboard.TanBoardPackInfo
@@ -64,11 +67,34 @@ fun TanBoardResourceManagerContent(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val progress by resourceManager.progress.collectAsStateWithLifecycle()
     val manifest by resourceManager.cachedManifest.collectAsStateWithLifecycle()
     val prefs by resourceManager.resourcePrefs.collectAsStateWithLifecycle()
     val activeVersion by resourceManager.activeVersion.collectAsStateWithLifecycle()
     val previousVersion by resourceManager.previousVersion.collectAsStateWithLifecycle()
+
+    val workInfos by remember(context) {
+        TanBoardResourceWorker.observeAllWorkInfos(context)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    var pausedPackId by remember { mutableStateOf<String?>(null) }
+
+    val selectedWorkInfo: WorkInfo? = remember(workInfos) {
+        workInfos.firstOrNull { it.state == WorkInfo.State.RUNNING }
+            ?: workInfos.firstOrNull { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+            ?: workInfos.firstOrNull { it.state == WorkInfo.State.FAILED }
+            ?: workInfos.firstOrNull { it.state == WorkInfo.State.CANCELLED }
+            ?: workInfos.firstOrNull { it.state == WorkInfo.State.SUCCEEDED }
+    }
+
+    val progress: TanBoardDownloadProgress = remember(selectedWorkInfo, pausedPackId) {
+        val mapped = selectedWorkInfo?.let { TanBoardResourceWorker.workInfoToProgress(it) }
+        when {
+            mapped == null -> TanBoardDownloadProgress()
+            selectedWorkInfo.state == WorkInfo.State.CANCELLED && pausedPackId != null ->
+                mapped.copy(status = TanBoardDownloadStatus.PAUSED, activePackId = pausedPackId)
+            else -> mapped
+        }
+    }
 
     var showDownloadAllConfirm by remember { mutableStateOf(false) }
     var packs by remember(manifest, activeVersion, progress.status) {
@@ -76,6 +102,15 @@ fun TanBoardResourceManagerContent(
     }
     var storage by remember(activeVersion, previousVersion, progress.status, userBoardsCount) {
         mutableStateOf(resourceManager.calculateStorageUsage(userBoardsCount))
+    }
+
+    val succeededCount = workInfos.count { it.state == WorkInfo.State.SUCCEEDED }
+    LaunchedEffect(succeededCount) {
+        if (succeededCount > 0) {
+            resourceManager.refreshVersionsFromPrefs()
+            packs = resourceManager.getPackSummaries()
+            storage = resourceManager.calculateStorageUsage(userBoardsCount)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -103,13 +138,14 @@ fun TanBoardResourceManagerContent(
                 Button(
                     onClick = {
                         showDownloadAllConfirm = false
+                        pausedPackId = null
                         TanBoardResourceWorker.enqueueDownload(
                             context = context,
                             packIdFilter = null,
                             wifiOnly = prefs.wifiOnly,
-                            cellularConsentGranted = prefs.cellularConsentGranted
+                            cellularConsentGranted = prefs.cellularConsentGranted,
+                            policy = ExistingWorkPolicy.REPLACE
                         )
-                        resourceManager.startDownload(packIdFilter = null, allowCellularThisTime = prefs.cellularConsentGranted)
                         Toast.makeText(context, context.getString(R.string.tanboard_background_download_enqueued), Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.testTag("tanboard_confirm_download_all_btn")
@@ -196,17 +232,21 @@ fun TanBoardResourceManagerContent(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             when (progress.status) {
-                                TanBoardDownloadStatus.DOWNLOADING -> {
+                                TanBoardDownloadStatus.DOWNLOADING,
+                                TanBoardDownloadStatus.CHECKING -> {
                                     OutlinedButton(
-                                        onClick = { resourceManager.pauseDownload() },
+                                        onClick = {
+                                            pausedPackId = progress.activePackId ?: "all"
+                                            TanBoardResourceWorker.pausePack(context, progress.activePackId)
+                                        },
                                         modifier = Modifier.heightIn(min = 48.dp).testTag("tanboard_pause_btn")
                                     ) {
                                         Text(stringResource(R.string.tanboard_pause_btn))
                                     }
                                     TextButton(
                                         onClick = {
+                                            pausedPackId = null
                                             TanBoardResourceWorker.cancelAll(context)
-                                            resourceManager.cancelDownload()
                                         },
                                         modifier = Modifier.heightIn(min = 48.dp).testTag("tanboard_cancel_dl_btn")
                                     ) {
@@ -215,20 +255,59 @@ fun TanBoardResourceManagerContent(
                                 }
                                 TanBoardDownloadStatus.PAUSED -> {
                                     Button(
-                                        onClick = { resourceManager.startDownload(progress.activePackId, prefs.cellularConsentGranted) },
+                                        onClick = {
+                                            val target = pausedPackId ?: progress.activePackId
+                                            pausedPackId = null
+                                            TanBoardResourceWorker.enqueueDownload(
+                                                context = context,
+                                                packIdFilter = target,
+                                                wifiOnly = prefs.wifiOnly,
+                                                cellularConsentGranted = prefs.cellularConsentGranted,
+                                                policy = ExistingWorkPolicy.REPLACE
+                                            )
+                                        },
                                         modifier = Modifier.heightIn(min = 48.dp).testTag("tanboard_resume_btn")
                                     ) {
                                         Text(stringResource(R.string.tanboard_resume_btn))
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            pausedPackId = null
+                                            TanBoardResourceWorker.cancelAll(context)
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("tanboard_cancel_dl_btn")
+                                    ) {
+                                        Text(stringResource(R.string.tanboard_cancel_download_btn), color = RubyRed)
                                     }
                                 }
                                 TanBoardDownloadStatus.FAILED,
                                 TanBoardDownloadStatus.WAITING_FOR_WIFI,
                                 TanBoardDownloadStatus.CELLULAR_CONSENT_REQUIRED -> {
                                     Button(
-                                        onClick = { resourceManager.startDownload(progress.activePackId, prefs.cellularConsentGranted) },
+                                        onClick = {
+                                            pausedPackId = null
+                                            TanBoardResourceWorker.enqueueDownload(
+                                                context = context,
+                                                packIdFilter = progress.activePackId,
+                                                wifiOnly = prefs.wifiOnly,
+                                                cellularConsentGranted = prefs.cellularConsentGranted,
+                                                policy = ExistingWorkPolicy.REPLACE
+                                            )
+                                        },
                                         modifier = Modifier.heightIn(min = 48.dp).testTag("tanboard_retry_btn")
                                     ) {
                                         Text(stringResource(R.string.tanboard_retry_btn))
+                                    }
+                                    if (progress.status == TanBoardDownloadStatus.WAITING_FOR_WIFI) {
+                                        TextButton(
+                                            onClick = {
+                                                pausedPackId = null
+                                                TanBoardResourceWorker.cancelAll(context)
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp).testTag("tanboard_cancel_dl_btn")
+                                        ) {
+                                            Text(stringResource(R.string.tanboard_cancel_download_btn), color = RubyRed)
+                                        }
                                     }
                                 }
                                 else -> Unit
@@ -343,16 +422,15 @@ fun TanBoardResourceManagerContent(
             TanBoardPackRow(
                 pack = pack,
                 onDownload = {
+                    pausedPackId = null
                     TanBoardResourceWorker.enqueueDownload(
                         context = context,
                         packIdFilter = pack.packId.id,
                         wifiOnly = prefs.wifiOnly,
-                        cellularConsentGranted = prefs.cellularConsentGranted
+                        cellularConsentGranted = prefs.cellularConsentGranted,
+                        policy = ExistingWorkPolicy.REPLACE
                     )
-                    resourceManager.startDownload(
-                        packIdFilter = pack.packId.id,
-                        allowCellularThisTime = prefs.cellularConsentGranted
-                    )
+                    Toast.makeText(context, context.getString(R.string.tanboard_background_download_enqueued), Toast.LENGTH_SHORT).show()
                 }
             )
         }
@@ -420,6 +498,8 @@ fun TanBoardResourceManagerContent(
                         }
                         OutlinedButton(
                             onClick = {
+                                pausedPackId = null
+                                TanBoardResourceWorker.cancelAll(context)
                                 resourceManager.clearResourceCache(includeInstalledPacks = true)
                                 storage = resourceManager.calculateStorageUsage(userBoardsCount)
                                 packs = resourceManager.getPackSummaries()

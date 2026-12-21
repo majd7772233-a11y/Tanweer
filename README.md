@@ -84,6 +84,7 @@ tanweer-staging-db هي قاعدة D1 النشطة الوحيدة المرتبط
 - [خارطة الطريق](ROADMAP.md)
 - [دليل الخادم](server/README.md)
 - [تكامل المحاكاة](docs/SIMULATIONS_INTEGRATION.md)
+- [تكامل السبورة التفاعلية TanBoard](app/src/main/assets/board/RESOURCE-INTEGRATION.md) — تعتمد المشاركة الحية رسمياً ودون تعديل على `https://spahboard-meeting.ninjascribe.workers.dev` داخل `WebView` ثانوي معزول بدون جسر JS، مع حفظ مؤكد عبر `requestId`، وتنزيل موارد موحّد عبر `WorkManager` وتحقق `SHA-256`، وإزالة بقايا الذكاء الاصطناعي وFirebase/Pixabay المحلية. (تدقيق التراخيص الكامل مؤجّل حالياً بقرار المالك.)
 
 ## السلامة والنشر
 

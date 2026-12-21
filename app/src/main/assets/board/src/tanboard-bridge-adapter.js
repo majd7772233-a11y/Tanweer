@@ -46,9 +46,7 @@
     };
   }
 
-  // Harmless compatibility stubs for removed legacy calls
-  window.getFirebaseDb = function () { return null; };
-  window.firebaseDb = null;
+  // Legacy Firebase globals intentionally removed; live sharing runs only on the official Spahboard origin.
 
   function getHost() {
     return window.TanBoardHost || null;
@@ -339,12 +337,16 @@
       return Promise.resolve({ ok: false, requestId: reqId, error: 'PAYLOAD_TOO_LARGE', byteLength: bytes });
     }
 
+    if (pendingSaves[reqId] && pendingSaves[reqId].promise) {
+      return pendingSaves[reqId].promise;
+    }
+
     state.saving = true;
-    return new Promise(function (resolve) {
+    var savePromise = new Promise(function (resolve) {
       var timer = setTimeout(function () {
         resolvePendingSave(reqId, false, 'SAVE_TIMEOUT');
       }, SAVE_TIMEOUT_MS);
-      pendingSaves[reqId] = { resolve: resolve, timer: timer };
+      pendingSaves[reqId] = { resolve: resolve, timer: timer, promise: null };
 
       try {
         if (typeof host.saveBoardStateAsync === 'function') {
@@ -362,6 +364,10 @@
         resolvePendingSave(reqId, false, e && e.message ? e.message : 'BRIDGE_EXCEPTION');
       }
     });
+    if (pendingSaves[reqId]) {
+      pendingSaves[reqId].promise = savePromise;
+    }
+    return savePromise;
   }
 
   window.TanBoardBridge = {
@@ -446,6 +452,26 @@
       document.dispatchEvent(new CustomEvent('tanboard:share-room-created', {
         detail: { roomCode: cleanCode, shareUrl: canonicalUrl }
       }));
+      return false;
+    },
+    startOfficialShare: function () {
+      try {
+        if (typeof window.TanBoardOfficialCreateRoom === 'function') {
+          return Boolean(window.TanBoardOfficialCreateRoom());
+        }
+        var btn = document.getElementById('btn-collab-toggle');
+        if (btn && typeof btn.click === 'function') {
+          window.__tanboardOfficialShareBypass = true;
+          try {
+            btn.click();
+          } finally {
+            window.__tanboardOfficialShareBypass = false;
+          }
+          return true;
+        }
+      } catch (_) {
+        window.__tanboardOfficialShareBypass = false;
+      }
       return false;
     },
     notifyDirty: function () {

@@ -29,6 +29,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -82,6 +83,14 @@ class TanBoardResourceManager(
 
     private val _previousVersion = MutableStateFlow(prefs.getString(KEY_PREVIOUS_VERSION, null))
     val previousVersion: StateFlow<String?> = _previousVersion.asStateFlow()
+
+    private val sha256Cache = ConcurrentHashMap<String, String>()
+
+    fun refreshVersionsFromPrefs() {
+        _activeVersion.value = prefs.getString(KEY_ACTIVE_VERSION, null)
+        _previousVersion.value = prefs.getString(KEY_PREVIOUS_VERSION, null)
+        _prefsFlow.value = readPrefsInternal()
+    }
 
     fun readPrefsInternal(): TanBoardResourcePrefs = TanBoardResourcePrefs(
         wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, true),
@@ -200,9 +209,26 @@ class TanBoardResourceManager(
         return candidate.takeIf { it.isFile && it.length() > 0L }
     }
 
+    private fun isInstalledFileVerified(activeDir: File?, relativePath: String, expectedSize: Long, expectedSha256: String): Boolean {
+        if (activeDir == null) return false
+        val local = TanBoardPathPolicy.resolveConfinedFile(activeDir, relativePath) ?: return false
+        if (!local.isFile || local.length() != expectedSize) return false
+        val cacheKey = "${local.canonicalPath}|${local.length()}|${local.lastModified()}"
+        val cached = sha256Cache[cacheKey]
+        val actualHash = if (cached != null) {
+            cached
+        } else {
+            val computed = runCatching { sha256Hex(local) }.getOrNull() ?: return false
+            if (sha256Cache.size > 512) sha256Cache.clear()
+            sha256Cache[cacheKey] = computed
+            computed
+        }
+        return actualHash == expectedSha256.lowercase(Locale.ROOT)
+    }
+
     /**
      * Returns all manifest entries marked `required` (or under `assets/quran`)
-     * that are not yet installed and size-verified in the active version directory.
+     * that are not yet installed and SHA-256 + size verified in the active version directory.
      */
     fun getMissingRequiredFiles(): List<TanBoardManifestFile> {
         val manifest = _cachedManifest.value ?: return emptyList()
@@ -210,9 +236,7 @@ class TanBoardResourceManager(
         return manifest.files
             .filter { it.required || it.packId == TanBoardPackId.CORE }
             .filter { entry ->
-                if (activeDir == null) return@filter true
-                val local = TanBoardPathPolicy.resolveConfinedFile(activeDir, entry.path)
-                local == null || !local.isFile || local.length() != entry.sizeBytes
+                !isInstalledFileVerified(activeDir, entry.path, entry.sizeBytes, entry.sha256)
             }
     }
 
@@ -229,12 +253,9 @@ class TanBoardResourceManager(
                 var installedCount = 0
                 for (f in files) {
                     totalBytes += f.sizeBytes
-                    if (activeDir != null) {
-                        val local = TanBoardPathPolicy.resolveConfinedFile(activeDir, f.path)
-                        if (local != null && local.isFile && local.length() == f.sizeBytes) {
-                            installedBytes += f.sizeBytes
-                            installedCount++
-                        }
+                    if (isInstalledFileVerified(activeDir, f.path, f.sizeBytes, f.sha256)) {
+                        installedBytes += f.sizeBytes
+                        installedCount++
                     }
                 }
                 TanBoardPackInfo(
@@ -312,30 +333,42 @@ class TanBoardResourceManager(
 
     suspend fun downloadPackBlocking(
         packIdFilter: String? = null,
-        allowCellularThisTime: Boolean = false
+        allowCellularThisTime: Boolean = false,
+        onProgressUpdate: (TanBoardDownloadProgress) -> Unit = {}
     ): Result<String> = operationMutex.withLock {
         withContext(Dispatchers.IO) {
             pauseRequested.set(false)
             cancelRequested.set(false)
 
+            fun publish(p: TanBoardDownloadProgress) {
+                _progress.value = p
+                onProgressUpdate(p)
+            }
+
             val networkBlock = canDownloadNow(allowCellularThisTime)
             if (networkBlock != null) {
-                _progress.value = TanBoardDownloadProgress(
-                    status = networkBlock,
-                    activePackId = packIdFilter ?: "all"
+                publish(
+                    TanBoardDownloadProgress(
+                        status = networkBlock,
+                        activePackId = packIdFilter ?: "all"
+                    )
                 )
                 return@withContext Result.failure(IOException("Download blocked by network policy: $networkBlock"))
             }
 
-            _progress.value = TanBoardDownloadProgress(
-                status = TanBoardDownloadStatus.CHECKING,
-                activePackId = packIdFilter ?: "all"
+            publish(
+                TanBoardDownloadProgress(
+                    status = TanBoardDownloadStatus.CHECKING,
+                    activePackId = packIdFilter ?: "all"
+                )
             )
 
             val manifest = refreshManifest(forceRemote = true).getOrElse { err ->
-                _progress.value = _progress.value.copy(
-                    status = TanBoardDownloadStatus.FAILED,
-                    errorMessage = err.message
+                publish(
+                    _progress.value.copy(
+                        status = TanBoardDownloadStatus.FAILED,
+                        errorMessage = err.message
+                    )
                 )
                 return@withContext Result.failure(err)
             }
@@ -348,7 +381,7 @@ class TanBoardResourceManager(
             }
             if (selectedFiles.isEmpty()) {
                 val err = IllegalArgumentException("No files found for pack: $packIdFilter")
-                _progress.value = _progress.value.copy(status = TanBoardDownloadStatus.FAILED, errorMessage = err.message)
+                publish(_progress.value.copy(status = TanBoardDownloadStatus.FAILED, errorMessage = err.message))
                 return@withContext Result.failure(err)
             }
 
@@ -360,14 +393,16 @@ class TanBoardResourceManager(
             var downloadedBytes = 0L
             var completedFiles = 0
 
-            _progress.value = TanBoardDownloadProgress(
-                status = TanBoardDownloadStatus.DOWNLOADING,
-                activePackId = packIdFilter ?: "all",
-                targetVersion = manifest.version,
-                totalBytes = totalBytes,
-                downloadedBytes = 0L,
-                completedFiles = 0,
-                totalFiles = selectedFiles.size
+            publish(
+                TanBoardDownloadProgress(
+                    status = TanBoardDownloadStatus.DOWNLOADING,
+                    activePackId = packIdFilter ?: "all",
+                    targetVersion = manifest.version,
+                    totalBytes = totalBytes,
+                    downloadedBytes = 0L,
+                    completedFiles = 0,
+                    totalFiles = selectedFiles.size
+                )
             )
 
             try {
@@ -389,7 +424,7 @@ class TanBoardResourceManager(
                     if (isFileValid(stageFile, entry.sizeBytes, entry.sha256)) {
                         downloadedBytes += entry.sizeBytes
                         completedFiles++
-                        emitProgress(entry.path, downloadedBytes, totalBytes, completedFiles, selectedFiles.size, manifest.version, packIdFilter)
+                        emitProgress(entry.path, downloadedBytes, totalBytes, completedFiles, selectedFiles.size, manifest.version, packIdFilter, onProgressUpdate)
                         continue
                     }
                     if (activeDir != null) {
@@ -398,7 +433,7 @@ class TanBoardResourceManager(
                             existingActive.copyTo(stageFile, overwrite = true)
                             downloadedBytes += entry.sizeBytes
                             completedFiles++
-                            emitProgress(entry.path, downloadedBytes, totalBytes, completedFiles, selectedFiles.size, manifest.version, packIdFilter)
+                            emitProgress(entry.path, downloadedBytes, totalBytes, completedFiles, selectedFiles.size, manifest.version, packIdFilter, onProgressUpdate)
                             continue
                         }
                     }
@@ -425,7 +460,8 @@ class TanBoardResourceManager(
                         completedFiles = completedFiles,
                         totalFiles = selectedFiles.size,
                         version = manifest.version,
-                        packIdFilter = packIdFilter
+                        packIdFilter = packIdFilter,
+                        onProgressUpdate = onProgressUpdate
                     )
 
                     if (stageFile.exists()) stageFile.delete()
@@ -436,37 +472,41 @@ class TanBoardResourceManager(
 
                     downloadedBytes += entry.sizeBytes
                     completedFiles++
-                    emitProgress(entry.path, downloadedBytes, totalBytes, completedFiles, selectedFiles.size, manifest.version, packIdFilter)
+                    emitProgress(entry.path, downloadedBytes, totalBytes, completedFiles, selectedFiles.size, manifest.version, packIdFilter, onProgressUpdate)
                 }
 
                 // Atomic verification & version activation
-                _progress.value = _progress.value.copy(
-                    status = TanBoardDownloadStatus.VERIFYING,
-                    currentFile = null
+                publish(
+                    _progress.value.copy(
+                        status = TanBoardDownloadStatus.VERIFYING,
+                        currentFile = null
+                    )
                 )
+                sha256Cache.clear()
                 activateStagingVersion(manifest.version, stagingDir, isPartialPack = packIdFilter != null)
 
-                _progress.value = TanBoardDownloadProgress(
-                    status = TanBoardDownloadStatus.COMPLETED,
-                    activePackId = packIdFilter ?: "all",
-                    targetVersion = manifest.version,
-                    totalBytes = totalBytes,
-                    downloadedBytes = totalBytes,
-                    completedFiles = selectedFiles.size,
-                    totalFiles = selectedFiles.size
+                publish(
+                    TanBoardDownloadProgress(
+                        status = TanBoardDownloadStatus.COMPLETED,
+                        activePackId = packIdFilter ?: "all",
+                        targetVersion = manifest.version,
+                        totalBytes = totalBytes,
+                        downloadedBytes = totalBytes,
+                        completedFiles = selectedFiles.size,
+                        totalFiles = selectedFiles.size
+                    )
                 )
                 Result.success(manifest.version)
             } catch (ce: CancellationException) {
-                if (pauseRequested.get()) {
-                    _progress.value = _progress.value.copy(status = TanBoardDownloadStatus.PAUSED)
-                } else {
-                    _progress.value = _progress.value.copy(status = TanBoardDownloadStatus.CANCELLED)
-                }
+                val nextStatus = if (pauseRequested.get()) TanBoardDownloadStatus.PAUSED else TanBoardDownloadStatus.CANCELLED
+                publish(_progress.value.copy(status = nextStatus))
                 Result.failure(ce)
             } catch (e: Exception) {
-                _progress.value = _progress.value.copy(
-                    status = TanBoardDownloadStatus.FAILED,
-                    errorMessage = e.message ?: "Download failed"
+                publish(
+                    _progress.value.copy(
+                        status = TanBoardDownloadStatus.FAILED,
+                        errorMessage = e.message ?: "Download failed"
+                    )
                 )
                 Result.failure(e)
             }
@@ -484,7 +524,8 @@ class TanBoardResourceManager(
         completedFiles: Int,
         totalFiles: Int,
         version: String,
-        packIdFilter: String?
+        packIdFilter: String?,
+        onProgressUpdate: (TanBoardDownloadProgress) -> Unit = {}
     ) {
         var lastError: Exception? = null
         for (attempt in 0..MAX_RETRIES) {
@@ -542,7 +583,8 @@ class TanBoardResourceManager(
                                         completedFiles,
                                         totalFiles,
                                         version,
-                                        packIdFilter
+                                        packIdFilter,
+                                        onProgressUpdate
                                     )
                                 }
                             }
@@ -687,6 +729,7 @@ class TanBoardResourceManager(
                 _previousVersion.value = null
             }
         }
+        sha256Cache.clear()
         return before
     }
 
@@ -697,9 +740,10 @@ class TanBoardResourceManager(
         completedFiles: Int,
         totalFiles: Int,
         version: String,
-        packIdFilter: String?
+        packIdFilter: String?,
+        onProgressUpdate: (TanBoardDownloadProgress) -> Unit = {}
     ) {
-        _progress.value = TanBoardDownloadProgress(
+        val next = TanBoardDownloadProgress(
             status = TanBoardDownloadStatus.DOWNLOADING,
             activePackId = packIdFilter ?: "all",
             targetVersion = version,
@@ -709,6 +753,8 @@ class TanBoardResourceManager(
             totalFiles = totalFiles,
             currentFile = currentFile
         )
+        _progress.value = next
+        onProgressUpdate(next)
     }
 
     private fun copyDirectoryContents(src: File, dst: File) {

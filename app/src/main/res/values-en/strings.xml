@@ -4111,4 +4111,16 @@
     <string name="tanboard_share_room_meta">%1$s • %2$s</string>
     <string name="tanboard_join_one_tap_btn">Join Live</string>
     <string name="tanboard_background_download_enqueued">Core resource download scheduled in background</string>
+    <string name="tanboard_share_mode_authority_note">Sharing modes (View Only / Interactive / Collaborative) are controlled directly inside the official Spahboard interface.</string>
+    <string name="tanboard_share_mode_current">Recorded reference mode: %1$s</string>
+    <string name="tanboard_share_create_official_btn">Create Official Share Room</string>
+    <string name="tanboard_share_register_btn">Register Room in Tanweer</string>
+    <string name="tanboard_share_retry_register_btn">Retry Room Registration</string>
+    <string name="tanboard_share_awaiting_room_note">Tap Create Official Share Room to capture a real Spahboard code automatically, then register it for your class.</string>
+    <string name="tanboard_share_reg_failed_note">Official room (%1$s) was created, but Tanweer registration failed. Retry using the same room code.</string>
+    <string name="tanboard_share_external_active_title">Live Spahboard Room (Isolated)</string>
+    <string name="tanboard_share_return_local_btn">Back to Local Board</string>
+    <string name="tanboard_share_end_registration_btn">End Registration in Tanweer</string>
+    <string name="tanboard_status_saved_local_cloud_pending">Saved locally (cloud sync pending)</string>
+    <string name="tanboard_share_blocked_nav_msg">Navigation outside the official sharing service was blocked.</string>
 </resources>

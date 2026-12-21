@@ -20,7 +20,8 @@ class TanBoardJsBridge(
     private val onLoadBoardState: (boardId: String) -> String,
     private val onOpenResourceSettings: () -> Unit,
     private val onRequestShareBoard: (boardId: String) -> Unit,
-    private val onShareRoomCreatedCallback: (roomCode: String, canonicalShareUrl: String) -> Unit = { _, _ -> }
+    private val onShareRoomCreatedCallback: (roomCode: String, canonicalShareUrl: String) -> Unit = { _, _ -> },
+    private val onRequestPackDownload: (packId: String?) -> String = { _ -> "" }
 ) {
     data class TanBoardHostContext(
         val boardId: String,
@@ -61,7 +62,7 @@ class TanBoardJsBridge(
             if (optionsJson.isNullOrBlank()) null
             else JSONObject(optionsJson).optString("packId", "").takeIf { it.isNotBlank() }
         }.getOrNull()
-        return resourceManager.startDownload(packIdFilter = packId, allowCellularThisTime = false)
+        return onRequestPackDownload(packId)
     }
 
     @JavascriptInterface
@@ -137,7 +138,7 @@ class TanBoardJsBridge(
 
     @JavascriptInterface
     fun requestPackDownload(packId: String?): String =
-        resourceManager.startDownload(packIdFilter = packId, allowCellularThisTime = false)
+        onRequestPackDownload(packId?.trim()?.takeIf { it.isNotBlank() })
 
     @JavascriptInterface
     fun requestShareBoard(boardId: String?): Boolean {
