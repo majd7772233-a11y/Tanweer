@@ -49,7 +49,7 @@ interface SessionRow {
   host_user_id: string;
   teacher_name?: string | null;
   group_name?: string | null;
-  mode: TanBoardShareMode;
+  mode: TanBoardShareMode | null;
   status: TanBoardSessionStatus;
   join_code: string;
   external_provider?: string | null;
@@ -182,11 +182,13 @@ async function canWriteBoard(user: UserContext, board: BoardRow, db: D1Database)
   if (board.group_id) {
     const member = await isActiveGroupMember(user.userId, board.group_id, db);
     if (member) {
+      // Only legacy INTERNAL (non-external) sessions use Tanweer's stored mode to gate snapshot edits.
+      // External Spahboard gateway rooms never carry Tanweer-enforced draw permissions.
       const editableSession = await db.prepare(
         `SELECT mode FROM tanboard_share_sessions
-         WHERE board_id = ? AND group_id = ? AND status = 'ACTIVE'
+         WHERE board_id = ? AND group_id = ? AND status = 'ACTIVE' AND external_room_code IS NULL
          ORDER BY updated_at DESC LIMIT 1`
-      ).bind(board.id, board.group_id).first<{ mode: TanBoardShareMode }>();
+      ).bind(board.id, board.group_id).first<{ mode: TanBoardShareMode | null }>();
       if (editableSession && (editableSession.mode === 'INTERACTIVE' || editableSession.mode === 'COLLABORATIVE')) {
         return { ok: true };
       }
@@ -257,7 +259,7 @@ export async function handleListTanBoards(user: UserContext, request: Request, e
   ).bind(...(groupIdFilter ? [user.userId, groupIdFilter] : [user.userId])).all<
     BoardRow & {
       session_id: string;
-      share_mode: TanBoardShareMode;
+      share_mode: TanBoardShareMode | null;
       share_join_code: string;
       share_host_id: string;
       share_teacher_name: string | null;
@@ -507,13 +509,9 @@ export async function handleCreateShareSession(
 
   const groupId = (body.groupId || board.group_id || '').trim();
   const subjectId = canonicalSubjectId((body.subjectId || board.subject_id || '').trim());
-  const mode = (body.mode || 'VIEW_ONLY').trim().toUpperCase() as TanBoardShareMode;
 
   if (!groupId || !subjectId) {
     return errorResponse('MISSING_SCOPE', 'يجب تحديد الشعبة والمادة قبل مشاركة السبورة.', 400);
-  }
-  if (!VALID_SHARE_MODES.has(mode)) {
-    return errorResponse('INVALID_MODE', 'وضع المشاركة غير صالح.', 400);
   }
 
   // Validate optional external room metadata captured from the official spahboard-meeting service.
@@ -526,6 +524,19 @@ export async function handleCreateShareSession(
     }
     externalRoomCode = ext.value.roomCode;
     externalShareUrl = ext.value.shareUrl;
+  }
+
+  // External Spahboard rooms own their sharing modes; Tanweer stores mode = NULL instead of guessing/defaulting.
+  let mode: TanBoardShareMode | null = null;
+  if (!externalRoomCode) {
+    const rawMode = typeof body.mode === 'string' ? body.mode.trim().toUpperCase() : '';
+    if (!rawMode) {
+      return errorResponse('INVALID_MODE', 'وضع المشاركة مطلوب للجلسات الداخلية القديمة فقط.', 400);
+    }
+    if (!VALID_SHARE_MODES.has(rawMode as TanBoardShareMode)) {
+      return errorResponse('INVALID_MODE', 'وضع المشاركة غير صالح.', 400);
+    }
+    mode = rawMode as TanBoardShareMode;
   }
 
   // Only an actively assigned teacher for this group+subject (or admin override) may start a lesson share session.
@@ -647,10 +658,19 @@ export async function handleRegisterGatewaySession(
   if (!body.externalRoomCode && !body.externalShareUrl) {
     return errorResponse('MISSING_EXTERNAL_ROOM', 'رمز غرفة المشاركة الخارجية أو رابطها مطلوب.', 400);
   }
+  // Explicitly strip any client-supplied mode; Spahboard UI is the sole mode authority.
+  const delegatedPayload = {
+    boardId,
+    groupId: body.groupId,
+    subjectId: body.subjectId,
+    externalRoomCode: body.externalRoomCode,
+    externalShareUrl: body.externalShareUrl,
+    ttlMinutes: body.ttlMinutes,
+  };
   const delegated = new Request(request.url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: JSON.stringify(delegatedPayload),
   });
   return handleCreateShareSession(boardId, user, delegated, env);
 }
@@ -669,15 +689,16 @@ export async function handleListActiveRoomsForStudent(
   }
   await expireStaleTanBoardSessions(env.DB, Date.now());
 
+  // List strictly registered external Spahboard gateway rooms (never surface legacy internal sessions here).
   const rows = await env.DB.prepare(
     `SELECT s.id, s.board_id, b.title AS board_title, s.group_id, s.group_name,
-            s.subject_id, s.host_user_id, s.teacher_name, s.mode, s.status,
+            s.subject_id, s.host_user_id, s.teacher_name, s.status,
             s.external_provider, s.expires_at, s.updated_at,
-            CASE WHEN s.external_room_code IS NOT NULL THEN 1 ELSE 0 END AS has_external_room
+            CASE WHEN s.external_room_code IS NOT NULL AND s.external_share_url IS NOT NULL THEN 1 ELSE 0 END AS has_external_room
      FROM tanboard_share_sessions s
      JOIN tanboard_boards b ON b.id = s.board_id
      JOIN group_members gm ON gm.group_id = s.group_id AND gm.user_id = ? AND gm.status = 'ACTIVE'
-     WHERE s.status = 'ACTIVE' AND b.is_archived = 0
+     WHERE s.status = 'ACTIVE' AND b.is_archived = 0 AND s.external_room_code IS NOT NULL
      ORDER BY s.updated_at DESC
      LIMIT 50`
   ).bind(user.userId).all<{
@@ -689,7 +710,6 @@ export async function handleListActiveRoomsForStudent(
     subject_id: string;
     host_user_id: string;
     teacher_name: string | null;
-    mode: TanBoardShareMode;
     status: TanBoardSessionStatus;
     external_provider: string | null;
     expires_at: number | null;
@@ -707,7 +727,7 @@ export async function handleListActiveRoomsForStudent(
       subjectId: r.subject_id,
       hostUserId: r.host_user_id,
       teacherName: r.teacher_name || '',
-      mode: r.mode,
+      mode: null,
       status: r.status,
       externalProvider: r.external_provider || OFFICIAL_SHARE_PROVIDER,
       hasExternalRoom: Number(r.has_external_room || 0) === 1,
@@ -787,17 +807,24 @@ export async function handleGetShareSession(
     full_name: string;
   }>();
 
+  const mappedParticipants = (participants.results || []).map(p => ({
+    userId: p.user_id,
+    fullName: p.full_name,
+    role: p.role,
+    permission: p.permission,
+    joinedAt: Number(p.joined_at),
+    lastSeenAt: Number(p.last_seen_at),
+  }));
+
+  // Exclude the host's own auto-inserted participant record so registrationCount
+  // reflects recorded student join requests only (and is NOT live Spahboard presence).
+  const studentJoinRequests = mappedParticipants.filter(p => p.userId !== session.host_user_id);
+
   return jsonResponse({
     session: mapSession(session),
     board: board ? mapBoard(board, true) : null,
-    participants: (participants.results || []).map(p => ({
-      userId: p.user_id,
-      fullName: p.full_name,
-      role: p.role,
-      permission: p.permission,
-      joinedAt: Number(p.joined_at),
-      lastSeenAt: Number(p.last_seen_at),
-    })),
+    participants: mappedParticipants,
+    registrationCount: studentJoinRequests.length,
   });
 }
 
@@ -827,20 +854,26 @@ export async function handleJoinShareSession(
     return errorResponse('FORBIDDEN_NOT_MEMBER', 'يجب أن تكون عضواً نشطاً في هذه الشعبة للانضمام.', 403);
   }
 
+  const isExternalRoom = Boolean(session.external_room_code);
   const isHost = session.host_user_id === user.userId || live.role === Role.ADMIN || live.role === Role.SYSTEM_OWNER;
-  const permission: 'VIEW' | 'EDIT' = (isHost || session.mode !== 'VIEW_ONLY') ? 'EDIT' : 'VIEW';
+  // For external Spahboard rooms, Tanweer does not derive or enforce drawing permissions from `mode`.
+  // The DB column retains a least-privilege marker ('VIEW' for non-hosts) strictly for legacy schema compatibility.
+  const dbPermission: 'VIEW' | 'EDIT' = isExternalRoom
+    ? (isHost ? 'EDIT' : 'VIEW')
+    : ((isHost || session.mode !== 'VIEW_ONLY') ? 'EDIT' : 'VIEW');
 
   await env.DB.prepare(
     `INSERT OR REPLACE INTO tanboard_session_participants (session_id, user_id, role, permission, joined_at, last_seen_at, left_at)
      VALUES (?, ?, ?, ?, ?, ?, NULL)`
-  ).bind(sessionId, user.userId, live.role, permission, now, now).run();
+  ).bind(sessionId, user.userId, live.role, dbPermission, now, now).run();
 
   const board = await env.DB.prepare(`SELECT * FROM tanboard_boards WHERE id = ? LIMIT 1`)
     .bind(session.board_id).first<BoardRow>();
 
   return jsonResponse({
     session: mapSession(session, true),
-    permission,
+    permission: isExternalRoom ? null : dbPermission,
+    externalManagedModes: isExternalRoom,
     board: board ? mapBoard(board, true) : null,
     capabilities: getGatewayCapabilities(),
   });
@@ -856,6 +889,13 @@ export async function handleUpdateShareSessionMode(
     .bind(sessionId).first<SessionRow>();
   if (!session) {
     return errorResponse('SESSION_NOT_FOUND', 'جلسة المشاركة غير موجودة.', 404);
+  }
+  if (session.external_room_code) {
+    return errorResponse(
+      'EXTERNAL_MODE_MANAGED_BY_PROVIDER',
+      'أوضاع المشاركة في الغرف الخارجية تُدار حصراً داخل واجهة Spahboard الرسمية.',
+      409
+    );
   }
   if (session.status !== 'ACTIVE') {
     return errorResponse('SESSION_CLOSED', 'جلسة المشاركة مغلقة بالفعل.', 409);

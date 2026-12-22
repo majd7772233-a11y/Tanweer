@@ -61,7 +61,7 @@
 - CI يستخدم JDK 21.
 - compileSdk 36، minSdk 23، targetSdk 36.
 - Java/Kotlin bytecode target 11.
-- Room schema version 30.
+- Room schema version 33.
 - dependency versions محفوظة في gradle/libs.versions.toml.
 - التطبيق يحمل التطبيق نفسه في Debug وRelease. لا يوجد source set لبيئة Staging.
 
@@ -113,7 +113,7 @@
 - Database UUID: 603edee6-c5f7-4158-8256-24b109110ec0.
 - كلمة staging في اسم المورد أثر تسمية قديم. القاعدة هي المصدر النشط المعتمد وليست قاعدة لبيئة Worker تجريبية.
 - مجلد migrations: server/src/db/migrations/.
-- يوجد 49 ملف SQL حتى 0051_auth_idempotency.sql (يتضمن جدول مفاتيح منع تكرار التسجيل اختيارياً عبر `Idempotency-Key` دون تعطيل التوافق مع العملاء الأقدم).
+- يوجد 55 ملف SQL محلياً حتى `0057_tanboard_nullable_external_mode.sql` (آخر هجرتين `0056_tanboard_boards_and_sharing.sql` و`0057_tanboard_nullable_external_mode.sql` محليتان فقط ولم تُطبَّقا على D1 البعيد).
 - عدد ملفات migration لا يثبت بمفرده حالة قاعدة Cloudflare الحية. اقرأ migration list قبل كل remote apply.
 - قاعدة tanweer-db القديمة UUID c937c1d8-77dd-4292-a27c-43cf4bd78eae محفوظة كخيار رجوع مؤقت وغير مربوطة بالـWorker. لا تطبق عليها migrations ولا تحذفها أثناء فترة التحقق.
 

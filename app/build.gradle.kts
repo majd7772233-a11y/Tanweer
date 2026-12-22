@@ -41,8 +41,8 @@ android {
     applicationId = "com.magd.tanweer"
     minSdk = 23
     targetSdk = 36
-    versionCode = 121
-    versionName = "1.2.1"
+    versionCode = 122
+    versionName = "1.2.2"
     buildConfigField("String", "ABOUT_DEVELOPER_NAME", tanweerBuildConfigString(tanweerAboutValue("TANWEER_ABOUT_DEVELOPER_NAME", "tanweer.about.developerName")))
     buildConfigField("String", "ABOUT_SUPPORT_EMAIL", tanweerBuildConfigString(tanweerAboutValue("TANWEER_ABOUT_SUPPORT_EMAIL", "tanweer.about.supportEmail")))
     buildConfigField("String", "ABOUT_SUPPORT_PHONE", tanweerBuildConfigString(tanweerAboutValue("TANWEER_ABOUT_SUPPORT_PHONE", "tanweer.about.supportPhone")))
@@ -141,6 +141,7 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
+  testImplementation(libs.androidx.work.testing)
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.espresso.core)

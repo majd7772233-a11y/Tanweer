@@ -284,7 +284,6 @@ class TanBoardRepository(
         boardId: String,
         groupId: String,
         subjectId: String,
-        mode: TanBoardShareMode,
         externalRoomCode: String,
         externalShareUrl: String? = null
     ): Result<TanBoardShareSessionDto> = withContext(Dispatchers.IO) {
@@ -303,7 +302,6 @@ class TanBoardRepository(
                     boardId = syncedBoard.id,
                     groupId = groupId,
                     subjectId = subjectId,
-                    mode = mode.apiValue,
                     externalRoomCode = cleanCode,
                     externalShareUrl = TanBoardPathPolicy.buildCanonicalShareUrl(cleanCode)
                 )
@@ -311,7 +309,11 @@ class TanBoardRepository(
             if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code()}")
             val session = res.body()?.session ?: throw IllegalStateException("Empty gateway session response")
             dao.upsertBoard(
-                syncedBoard.copy(activeSessionId = session.id, shareMode = session.mode, updatedAt = System.currentTimeMillis())
+                syncedBoard.copy(
+                    activeSessionId = session.id,
+                    shareMode = null,
+                    updatedAt = System.currentTimeMillis()
+                )
             )
             session
         }

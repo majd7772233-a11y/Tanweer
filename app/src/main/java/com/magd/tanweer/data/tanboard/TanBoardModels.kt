@@ -70,15 +70,36 @@ data class TanBoardPackInfo(
 
 enum class TanBoardDownloadStatus {
     IDLE,
+    QUEUED,
     CHECKING,
     WAITING_FOR_WIFI,
     CELLULAR_CONSENT_REQUIRED,
     DOWNLOADING,
+    RETRYING,
     VERIFYING,
     PAUSED,
     COMPLETED,
     CANCELLED,
     FAILED
+}
+
+enum class TanBoardSyncStatus {
+    IDLE,
+    LOCAL_SAVED,
+    CLOUD_SYNCED,
+    CLOUD_PENDING,
+    CONFLICT
+}
+
+enum class TanBoardShareStage {
+    IDLE,
+    GENERATING_ROOM,
+    ROOM_CAPTURED,
+    REGISTERING,
+    REGISTERED,
+    LOADING_EXTERNAL,
+    EXTERNAL_LOADED,
+    ERROR
 }
 
 data class TanBoardDownloadProgress(
@@ -119,10 +140,28 @@ enum class TanBoardShareMode(val apiValue: String) {
     COLLABORATIVE("COLLABORATIVE");
 
     companion object {
-        fun fromApi(raw: String?): TanBoardShareMode =
-            entries.firstOrNull { it.apiValue.equals(raw, ignoreCase = true) } ?: VIEW_ONLY
+        /**
+         * Parses a legacy internal share mode, returning null when unknown or absent
+         * (never defaults external Spahboard rooms to VIEW_ONLY).
+         */
+        fun fromApi(raw: String?): TanBoardShareMode? =
+            if (raw.isNullOrBlank()) null
+            else entries.firstOrNull { it.apiValue.equals(raw, ignoreCase = true) }
     }
 }
+
+/**
+ * Local durable record of an external Spahboard room captured on-device whose
+ * Tanweer gateway registration has not yet succeeded (or was interrupted).
+ */
+data class TanBoardPendingRegistration(
+    val ownerId: String,
+    val boardId: String,
+    val roomCode: String,
+    val shareUrl: String,
+    val createdAt: Long,
+    val lastError: String? = null
+)
 
 // ---------- API DTOs ----------
 
@@ -150,7 +189,7 @@ data class TanBoardShareSessionDto(
     val hostUserId: String,
     val teacherName: String = "",
     val groupName: String = "",
-    val mode: String,
+    val mode: String? = null,
     val status: String,
     val joinCode: String,
     val externalProvider: String = "spahboard-meeting",
@@ -170,7 +209,7 @@ data class TanBoardShareSessionDto(
 data class TanBoardSharedEntryDto(
     val board: TanBoardDto,
     val sessionId: String,
-    val mode: String,
+    val mode: String? = null,
     val status: String = "ACTIVE",
     val joinCode: String,
     val hostUserId: String,
@@ -190,7 +229,7 @@ data class TanBoardActiveRoomDto(
     val subjectId: String,
     val hostUserId: String,
     val teacherName: String = "",
-    val mode: String,
+    val mode: String? = null,
     val status: String,
     val externalProvider: String = "spahboard-meeting",
     val hasExternalRoom: Boolean = false,
@@ -237,7 +276,7 @@ data class TanBoardUpdateRequest(
 data class TanBoardCreateShareRequest(
     val groupId: String,
     val subjectId: String,
-    val mode: String,
+    val mode: String? = null,
     val externalRoomCode: String? = null,
     val externalShareUrl: String? = null
 )
@@ -247,7 +286,6 @@ data class TanBoardRegisterGatewayRequest(
     val boardId: String,
     val groupId: String,
     val subjectId: String,
-    val mode: String,
     val externalRoomCode: String,
     val externalShareUrl: String? = null
 )
@@ -261,6 +299,7 @@ data class TanBoardShareModeRequest(
 data class TanBoardShareResponse(
     val session: TanBoardShareSessionDto? = null,
     val permission: String? = null,
+    val externalManagedModes: Boolean? = null,
     val board: TanBoardDto? = null,
     val boardPreserved: Boolean? = null,
     val deduplicated: Boolean? = null
@@ -285,7 +324,8 @@ data class TanBoardParticipantDto(
 data class TanBoardSessionDetailResponse(
     val session: TanBoardShareSessionDto? = null,
     val board: TanBoardDto? = null,
-    val participants: List<TanBoardParticipantDto> = emptyList()
+    val participants: List<TanBoardParticipantDto> = emptyList(),
+    val registrationCount: Int? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -330,7 +370,7 @@ data class TanBoardOpDto(
 data class TanBoardOpsResponse(
     val sessionId: String,
     val status: String,
-    val mode: String,
+    val mode: String? = null,
     val lastSeq: Int = 0,
     val ops: List<TanBoardOpDto> = emptyList()
 )

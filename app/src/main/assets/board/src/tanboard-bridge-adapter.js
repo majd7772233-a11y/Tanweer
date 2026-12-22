@@ -290,17 +290,22 @@
     delete pendingSaves[requestId];
     if (entry.timer) clearTimeout(entry.timer);
     state.saving = Object.keys(pendingSaves).length > 0;
+    var matchesActiveBoard = !entry.boardId || entry.boardId === state.boardId;
     if (ok) {
-      state.dirty = false;
-      state.lastSaveError = '';
-      entry.resolve({ ok: true, requestId: requestId });
+      if (matchesActiveBoard) {
+        state.dirty = false;
+        state.lastSaveError = '';
+      }
+      entry.resolve({ ok: true, requestId: requestId, boardId: entry.boardId });
     } else {
-      state.dirty = true;
-      state.lastSaveError = errorMessage || 'SAVE_FAILED';
-      entry.resolve({ ok: false, requestId: requestId, error: state.lastSaveError });
+      if (matchesActiveBoard) {
+        state.dirty = true;
+        state.lastSaveError = errorMessage || 'SAVE_FAILED';
+      }
+      entry.resolve({ ok: false, requestId: requestId, boardId: entry.boardId, error: errorMessage || 'SAVE_FAILED' });
     }
     document.dispatchEvent(new CustomEvent('tanboard:save-ack', {
-      detail: { requestId: requestId, ok: Boolean(ok), error: state.lastSaveError }
+      detail: { requestId: requestId, boardId: entry.boardId, ok: Boolean(ok), error: ok ? '' : (errorMessage || 'SAVE_FAILED') }
     }));
   }
 
@@ -342,20 +347,21 @@
     }
 
     state.saving = true;
+    var targetBoardId = state.boardId;
     var savePromise = new Promise(function (resolve) {
       var timer = setTimeout(function () {
         resolvePendingSave(reqId, false, 'SAVE_TIMEOUT');
       }, SAVE_TIMEOUT_MS);
-      pendingSaves[reqId] = { resolve: resolve, timer: timer, promise: null };
+      pendingSaves[reqId] = { resolve: resolve, timer: timer, promise: null, boardId: targetBoardId };
 
       try {
         if (typeof host.saveBoardStateAsync === 'function') {
-          var accepted = host.saveBoardStateAsync(reqId, state.boardId, json);
+          var accepted = host.saveBoardStateAsync(reqId, targetBoardId, json);
           if (!accepted) {
             resolvePendingSave(reqId, false, 'REJECTED_BY_HOST');
           }
         } else if (typeof host.saveBoardState === 'function') {
-          var ok = Boolean(host.saveBoardState(state.boardId, json));
+          var ok = Boolean(host.saveBoardState(targetBoardId, json));
           resolvePendingSave(reqId, ok, ok ? '' : 'SYNC_SAVE_FAILED');
         } else {
           resolvePendingSave(reqId, false, 'NO_SAVE_BRIDGE');
@@ -489,6 +495,7 @@
     applyOnlineState(e.detail && typeof e.detail.online === 'boolean' ? e.detail.online : navigator.onLine);
   });
   document.addEventListener('tanboard:load-board', function (e) {
+    if (e.detail && e.detail.boardId != null) state.boardId = String(e.detail.boardId);
     if (e.detail && e.detail.snapshotJson) restoreBoardSnapshot(e.detail.snapshotJson);
   });
   document.addEventListener('tanboard:request-save', function (e) {

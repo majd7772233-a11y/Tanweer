@@ -137,5 +137,60 @@ class TanBoardManifestAndPathTest {
         assertTrue(TanBoardPathPolicy.isBlockedHost("sapah-board-95e6d-default-rtdb.firebaseio.com"))
         assertFalse(TanBoardPathPolicy.isBlockedHost("spahboard-meeting.ninjascribe.workers.dev"))
         assertFalse(TanBoardPathPolicy.isBlockedHost("appassets.androidplatform.net"))
+        // External room WebView is STRICT default-deny HTTPS allowlist.
+        assertFalse(TanBoardPathPolicy.isBlockedHostForExternalRoom("spahboard-meeting.ninjascribe.workers.dev"))
+        assertFalse(TanBoardPathPolicy.isBlockedHostForExternalRoom("sapah-board-95e6d-default-rtdb.firebaseio.com"))
+        assertFalse(TanBoardPathPolicy.isBlockedHostForExternalRoom("spahboard-meeting.ninjascribe.workers.dev."))
+        assertTrue(TanBoardPathPolicy.isBlockedHostForExternalRoom("generativelanguage.googleapis.com"))
+        assertTrue(TanBoardPathPolicy.isBlockedHostForExternalRoom("pixabay.com"))
+        assertTrue(TanBoardPathPolicy.isBlockedHostForExternalRoom("morningboard-api.magd.workers.dev"))
+        assertTrue(TanBoardPathPolicy.isBlockedHostForExternalRoom("sapah-board-95e6d.firebaseapp.com"))
+        assertTrue(TanBoardPathPolicy.isBlockedHostForExternalRoom("other-project.firebaseio.com"))
+        assertTrue(TanBoardPathPolicy.isBlockedHostForExternalRoom("example.com"))
+        assertTrue(TanBoardPathPolicy.isBlockedHostForExternalRoom("example.com."))
+        assertTrue(TanBoardPathPolicy.isBlockedHostForExternalRoom("sub.spahboard-meeting.ninjascribe.workers.dev"))
+        assertTrue(TanBoardPathPolicy.isBlockedHostForExternalRoom("spahboard-meeting.ninjascribe.workers.dev.evil.com"))
+        assertTrue(TanBoardPathPolicy.isBlockedHostForExternalRoom("sub.sapah-board-95e6d-default-rtdb.firebaseio.com"))
+        assertTrue(TanBoardPathPolicy.isBlockedHostForExternalRoom(""))
+        assertTrue(TanBoardPathPolicy.isBlockedHostForExternalRoom("   "))
+        assertTrue(TanBoardPathPolicy.isBlockedHostForExternalRoom(null))
+    }
+
+    @Test
+    fun pathPolicy_externalRoomResourceAllowlist_allowsOnlyExactHttpsHosts() {
+        // Allowed exact HTTPS hosts
+        assertTrue(TanBoardPathPolicy.isAllowedExternalRoomResource("https", "spahboard-meeting.ninjascribe.workers.dev"))
+        assertTrue(TanBoardPathPolicy.isAllowedExternalRoomResource("HTTPS", "SPAHBOARD-MEETING.NINJASCRIBE.WORKERS.DEV"))
+        assertTrue(TanBoardPathPolicy.isAllowedExternalRoomResource("https", "sapah-board-95e6d-default-rtdb.firebaseio.com"))
+        assertTrue(TanBoardPathPolicy.isAllowedExternalRoomResource("https", "spahboard-meeting.ninjascribe.workers.dev."))
+
+        // Blocked schemes even on allowed hosts
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("http", "spahboard-meeting.ninjascribe.workers.dev"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("http", "sapah-board-95e6d-default-rtdb.firebaseio.com"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("file", "spahboard-meeting.ninjascribe.workers.dev"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("content", "spahboard-meeting.ninjascribe.workers.dev"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("data", null))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("javascript", null))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource(null, "spahboard-meeting.ninjascribe.workers.dev"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("", "spahboard-meeting.ninjascribe.workers.dev"))
+
+        // Blocked unknown, Firebase, subdomain, lookalike, trailing-dot, and blank hosts
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("https", "example.com"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("https", "example.com."))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("https", "random-cdn.example.net"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("https", "another-app-default-rtdb.firebaseio.com"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("https", "sapah-board-95e6d.firebaseapp.com"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("https", "firebaseio.com"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("https", "sub.spahboard-meeting.ninjascribe.workers.dev"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("https", "spahboard-meeting.ninjascribe.workers.dev.evil.com"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("https", "notspahboard-meeting.ninjascribe.workers.dev"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("https", ""))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalRoomResource("https", null))
+
+        // Navigation allowlist rejects trailing-dot spoofs & non-HTTPS
+        assertTrue(TanBoardPathPolicy.isAllowedExternalShareNavigation("https", "spahboard-meeting.ninjascribe.workers.dev.", "/share"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalShareNavigation("https", "spahboard-meeting.ninjascribe.workers.dev.evil.com", "/share"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalShareNavigation("https", "sapah-board-95e6d-default-rtdb.firebaseio.com", "/share"))
+        assertFalse(TanBoardPathPolicy.isAllowedExternalShareNavigation("file", "", "/share.html"))
     }
 }

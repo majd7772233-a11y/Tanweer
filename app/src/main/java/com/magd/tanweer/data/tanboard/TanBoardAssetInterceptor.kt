@@ -52,8 +52,8 @@ class TanBoardAssetInterceptor(
         val charset = TanBoardPathPolicy.resolveCharset(mimeType)
         val rangeHeader = request.requestHeaders["Range"] ?: request.requestHeaders["range"]
 
-        // 1. Check active private-storage resource pack first
-        val installed = resourceManager.resolveInstalledFile(relativePath)
+        // 1. Check SHA-256 + size verified active private-storage resource pack first
+        val installed = resourceManager.resolveVerifiedInstalledFile(relativePath)
         if (installed != null) {
             return buildFileResponse(installed, mimeType, charset, rangeHeader)
         }

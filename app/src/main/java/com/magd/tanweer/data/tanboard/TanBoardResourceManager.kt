@@ -57,6 +57,7 @@ class TanBoardResourceManager(
 
     val rootDir: File = File(appContext.filesDir, "board-assets").apply { mkdirs() }
     val versionsDir: File = File(rootDir, "versions").apply { mkdirs() }
+    val boardCacheDir: File = File(rootDir, "cache").apply { mkdirs() }
     val tempDir: File = File(rootDir, "tmp").apply { mkdirs() }
     private val manifestCacheFile = File(rootDir, "manifest-cache.json")
 
@@ -105,6 +106,18 @@ class TanBoardResourceManager(
     fun setCellularConsentGranted(granted: Boolean) {
         prefs.edit().putBoolean(KEY_CELLULAR_CONSENT, granted).apply()
         _prefsFlow.value = readPrefsInternal()
+    }
+
+    fun getPausedPackId(): String? =
+        prefs.getString(KEY_PAUSED_PACK_ID, null)?.takeIf { it.isNotBlank() }
+
+    fun setPausedPackId(packId: String?) {
+        val clean = packId?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        if (clean == null) {
+            prefs.edit().remove(KEY_PAUSED_PACK_ID).apply()
+        } else {
+            prefs.edit().putString(KEY_PAUSED_PACK_ID, clean).apply()
+        }
     }
 
     fun isOnline(): Boolean {
@@ -200,13 +213,37 @@ class TanBoardResourceManager(
 
     /**
      * Resolves a verified installed file inside the active private-storage version.
-     * Returns null if not installed or if the path fails strict confinement checks.
+     * Rejects `.part` files and verifies manifest + size + SHA-256 when a manifest entry exists.
      */
     fun resolveInstalledFile(relativePath: String): File? {
         val normalized = TanBoardPathPolicy.normalizeRelativePath(relativePath) ?: return null
+        if (normalized.endsWith(".part", ignoreCase = true)) return null
         val activeDir = getActiveVersionDir() ?: return null
         val candidate = TanBoardPathPolicy.resolveConfinedFile(activeDir, normalized) ?: return null
-        return candidate.takeIf { it.isFile && it.length() > 0L }
+        if (!candidate.isFile || candidate.length() <= 0L) return null
+        val manifestEntry = _cachedManifest.value?.files?.firstOrNull { it.path == normalized }
+        if (manifestEntry != null) {
+            return candidate.takeIf {
+                isInstalledFileVerified(activeDir, manifestEntry.path, manifestEntry.sizeBytes, manifestEntry.sha256)
+            }
+        }
+        return candidate
+    }
+
+    /**
+     * Strictly resolves a private-storage file for WebView/JS serving.
+     * Requires a matching cached manifest entry AND passing exact size + SHA-256 verification.
+     * Never returns `.part`, staging, or unverified files.
+     */
+    fun resolveVerifiedInstalledFile(relativePath: String): File? {
+        val normalized = TanBoardPathPolicy.normalizeRelativePath(relativePath) ?: return null
+        if (normalized.endsWith(".part", ignoreCase = true)) return null
+        val manifestEntry = _cachedManifest.value?.files?.firstOrNull { it.path == normalized } ?: return null
+        val activeDir = getActiveVersionDir() ?: return null
+        val candidate = TanBoardPathPolicy.resolveConfinedFile(activeDir, normalized) ?: return null
+        return candidate.takeIf {
+            isInstalledFileVerified(activeDir, manifestEntry.path, manifestEntry.sizeBytes, manifestEntry.sha256)
+        }
     }
 
     private fun isInstalledFileVerified(activeDir: File?, relativePath: String, expectedSize: Long, expectedSha256: String): Boolean {
@@ -291,6 +328,7 @@ class TanBoardResourceManager(
      * Starts (or reuses an active) idempotent pack download job.
      * Passing `packId = null` or `"all"` downloads all files for full offline usage.
      */
+    @Deprecated("Use TanBoardResourceWorker.enqueueDownloadResult so downloads run exclusively through WorkManager.")
     fun startDownload(
         packIdFilter: String? = null,
         allowCellularThisTime: Boolean = false
@@ -335,8 +373,9 @@ class TanBoardResourceManager(
         packIdFilter: String? = null,
         allowCellularThisTime: Boolean = false,
         onProgressUpdate: (TanBoardDownloadProgress) -> Unit = {}
-    ): Result<String> = operationMutex.withLock {
-        withContext(Dispatchers.IO) {
+    ): Result<String> = GLOBAL_OP_LOCK.withLock {
+        operationMutex.withLock {
+            withContext(Dispatchers.IO) {
             pauseRequested.set(false)
             cancelRequested.set(false)
 
@@ -386,7 +425,9 @@ class TanBoardResourceManager(
             }
 
             val totalBytes = selectedFiles.sumOf { it.sizeBytes }
-            val stagingDir = File(tempDir, "stage-${manifest.version}")
+            val packKey = (packIdFilter?.trim()?.lowercase(Locale.ROOT)?.ifBlank { "all" } ?: "all")
+                .replace(Regex("[^a-z0-9_-]"), "_")
+            val stagingDir = File(tempDir, "stage-${manifest.version}-$packKey")
             stagingDir.mkdirs()
 
             val activeDir = getActiveVersionDir()
@@ -510,6 +551,7 @@ class TanBoardResourceManager(
                 )
                 Result.failure(e)
             }
+        }
         }
     }
 
@@ -692,7 +734,7 @@ class TanBoardResourceManager(
         val prevVer = _previousVersion.value
         val activeBytes = activeVer?.let { dirSize(File(versionsDir, it)) } ?: 0L
         val prevBytes = prevVer?.let { dirSize(File(versionsDir, it)) } ?: 0L
-        val tmpBytes = dirSize(tempDir)
+        val tmpBytes = dirSize(tempDir) + dirSize(boardCacheDir)
         return TanBoardStorageUsage(
             activeVersion = activeVer,
             previousVersion = prevVer,
@@ -704,14 +746,41 @@ class TanBoardResourceManager(
     }
 
     /**
-     * Safely removes temporary download files and optionally older/resource cache packs.
+     * Checks whether a `tempDir` entry belongs to any currently active pack download
+     * so active `stage-*` directories and `.part` files are never deleted while a worker runs.
+     */
+    internal fun isTempEntryProtectedByActivePacks(entryName: String, activePackIds: Set<String>): Boolean {
+        if (activePackIds.isEmpty()) return false
+        val normalized = activePackIds
+            .map { it.trim().lowercase(Locale.ROOT).replace(Regex("[^a-z0-9_-]"), "_") }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        if (normalized.isEmpty()) return false
+        if (entryName == "manifest-cache.json.part") return true
+        if ("all" in normalized) return true
+        if (entryName.startsWith("stage-")) {
+            return normalized.any { packKey -> entryName.endsWith("-$packKey") }
+        }
+        return false
+    }
+
+    /**
+     * Safely removes board cache files, inactive temporary download files, and optionally
+     * installed packs. When [activePackIds] is non-empty and [includeInstalledPacks] is false,
+     * active staging directories and `.part` files are strictly preserved.
      * NEVER touches Room user boards or local board snapshots!
      */
-    fun clearResourceCache(includeInstalledPacks: Boolean = false): Long {
-        val before = dirSize(tempDir) + (if (includeInstalledPacks) dirSize(versionsDir) else 0L)
-        tempDir.listFiles()?.forEach { it.deleteRecursively() }
+    fun clearResourceCache(
+        includeInstalledPacks: Boolean = false,
+        activePackIds: Set<String> = emptySet()
+    ): Long {
+        var deletedBytes = dirSize(boardCacheDir)
+        boardCacheDir.listFiles()?.forEach { it.deleteRecursively() }
+
         if (includeInstalledPacks) {
             cancelDownload()
+            deletedBytes += dirSize(tempDir) + dirSize(versionsDir)
+            tempDir.listFiles()?.forEach { it.deleteRecursively() }
             versionsDir.listFiles()?.forEach { it.deleteRecursively() }
             prefs.edit()
                 .remove(KEY_ACTIVE_VERSION)
@@ -721,16 +790,37 @@ class TanBoardResourceManager(
             _previousVersion.value = null
             _progress.value = TanBoardDownloadProgress()
         } else {
-            // Also prune retained previous version if active version is healthy
-            val prev = _previousVersion.value
-            if (prev != null && prev != _activeVersion.value && TanBoardPathPolicy.isSafeVersion(prev)) {
-                File(versionsDir, prev).deleteRecursively()
-                prefs.edit().remove(KEY_PREVIOUS_VERSION).apply()
-                _previousVersion.value = null
+            tempDir.listFiles()?.forEach { entry ->
+                if (!isTempEntryProtectedByActivePacks(entry.name, activePackIds)) {
+                    deletedBytes += dirSize(entry)
+                    entry.deleteRecursively()
+                }
+            }
+            // Only prune retained previous version when no pack download is active
+            if (activePackIds.isEmpty()) {
+                val prev = _previousVersion.value
+                if (prev != null && prev != _activeVersion.value && TanBoardPathPolicy.isSafeVersion(prev)) {
+                    val prevDir = File(versionsDir, prev)
+                    deletedBytes += dirSize(prevDir)
+                    prevDir.deleteRecursively()
+                    prefs.edit().remove(KEY_PREVIOUS_VERSION).apply()
+                    _previousVersion.value = null
+                }
             }
         }
         sha256Cache.clear()
-        return before
+        return deletedBytes
+    }
+
+    /**
+     * Serialized cache cleanup executed under [GLOBAL_OP_LOCK] after active WorkManager jobs stop
+     * (or while strictly preserving any pack IDs listed in [activePackIds]).
+     */
+    suspend fun clearResourceCacheSafely(
+        includeInstalledPacks: Boolean = false,
+        activePackIds: Set<String> = emptySet()
+    ): Long = GLOBAL_OP_LOCK.withLock {
+        clearResourceCache(includeInstalledPacks, activePackIds)
     }
 
     private fun emitProgress(
@@ -784,7 +874,14 @@ class TanBoardResourceManager(
         private const val KEY_PREVIOUS_VERSION = "previous_version"
         private const val KEY_WIFI_ONLY = "wifi_only"
         private const val KEY_CELLULAR_CONSENT = "cellular_consent_granted"
+        private const val KEY_PAUSED_PACK_ID = "paused_pack_id"
         private const val MAX_RETRIES = 2
+
+        /**
+         * Global process-wide mutex preventing concurrent workers or instances from colliding
+         * on staging directories, `.part` files, or atomic version activation.
+         */
+        val GLOBAL_OP_LOCK = Mutex()
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)

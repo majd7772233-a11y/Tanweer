@@ -661,6 +661,11 @@ describe('TanBoard boards, permissions, sharing & conflict handling', () => {
     expect(body1.session.externalShareUrl).toBe('https://spahboard-meeting.ninjascribe.workers.dev/share.html?room=LIVE99');
     const sessionId = body1.session.id;
 
+    // Host alone must report registrationCount = 0 (student join requests only, not host or live presence)
+    const detailBeforeJoin = await handleGetShareSession(sessionId, teacher, env);
+    expect(detailBeforeJoin.status).toBe(200);
+    expect(((await detailBeforeJoin.json()) as any).registrationCount).toBe(0);
+
     // Duplicate registration by same host/board/group is deduplicated
     const regDup = await handleRegisterGatewaySession(
       teacher,
@@ -719,6 +724,11 @@ describe('TanBoard boards, permissions, sharing & conflict handling', () => {
     expect(joinRes.status).toBe(200);
     const joinData = await joinRes.json() as any;
     expect(joinData.session.externalShareUrl).toBe('https://spahboard-meeting.ninjascribe.workers.dev/share.html?room=LIVE99');
+
+    // After 1 student joins, registrationCount becomes 1 (host still excluded)
+    const detailAfterJoin = await handleGetShareSession(sessionId, teacher, env);
+    expect(detailAfterJoin.status).toBe(200);
+    expect(((await detailAfterJoin.json()) as any).registrationCount).toBe(1);
 
     // Reject oversized snapshot > 512 KiB
     const oversized = JSON.stringify({ data: 'x'.repeat(512 * 1024 + 10) });

@@ -17,28 +17,41 @@ import androidx.compose.ui.unit.dp
 import com.magd.tanweer.R
 import com.magd.tanweer.data.local.TanBoardEntity
 import com.magd.tanweer.data.tanboard.TanBoardActiveRoomDto
-import com.magd.tanweer.data.tanboard.TanBoardSharedEntryDto
 import com.magd.tanweer.ui.components.GlassCard
 import com.magd.tanweer.ui.components.GlassPill
 import com.magd.tanweer.ui.theme.*
 
+/**
+ * Displays the user's local TanBoard boards and registered external Spahboard rooms.
+ *
+ * - No legacy `sharedSessions` fallback is rendered.
+ * - Only rooms with `hasExternalRoom == true` are shown as joinable.
+ * - Never displays a Tanweer-side `mode`; Spahboard UI is the sole authority for modes.
+ * - Displays explicit loading, empty, and error+retry states while keeping the last
+ *   successful room list visible if polling temporarily fails.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TanBoardBoardsSheet(
     boards: List<TanBoardEntity>,
-    sharedSessions: List<TanBoardSharedEntryDto>,
     activeRooms: List<TanBoardActiveRoomDto> = emptyList(),
+    activeRoomsLoading: Boolean = false,
+    activeRoomsError: String? = null,
     activeBoardId: String,
     onSelectBoard: (TanBoardEntity) -> Unit,
     onCreateBoard: (title: String) -> Unit,
     onDeleteBoard: (TanBoardEntity) -> Unit,
-    onJoinSession: (TanBoardSharedEntryDto) -> Unit,
     onJoinActiveRoom: (TanBoardActiveRoomDto) -> Unit = {},
+    onRetryActiveRooms: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val defaultTitle = stringResource(R.string.tanboard_new_board_default)
     var showCreateDialog by remember { mutableStateOf(false) }
     var newTitle by remember { mutableStateOf(defaultTitle) }
+
+    val externalRooms = remember(activeRooms) {
+        activeRooms.filter { it.hasExternalRoom }
+    }
 
     if (showCreateDialog) {
         AlertDialog(
@@ -115,16 +128,67 @@ fun TanBoardBoardsSheet(
                 }
             }
 
-            if (activeRooms.isNotEmpty()) {
+            item {
+                Text(
+                    stringResource(R.string.tanboard_shared_sessions_title),
+                    fontSize = tanweerTextSize(13f),
+                    fontWeight = FontWeight.Bold,
+                    color = EmeraldGreen
+                )
+            }
+
+            if (activeRoomsLoading && externalRooms.isEmpty()) {
                 item {
-                    Text(
-                        stringResource(R.string.tanboard_shared_sessions_title),
-                        fontSize = tanweerTextSize(13f),
-                        fontWeight = FontWeight.Bold,
-                        color = EmeraldGreen
-                    )
+                    GlassCard(modifier = Modifier.fillMaxWidth(), borderColor = GlassBorder) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = CyanAccent
+                            )
+                            Text(
+                                stringResource(R.string.tanboard_rooms_loading),
+                                fontSize = tanweerTextSize(12f),
+                                color = TextSecondary
+                            )
+                        }
+                    }
                 }
-                items(activeRooms, key = { "room_${it.sessionId}" }) { room ->
+            }
+
+            if (!activeRoomsError.isNullOrBlank()) {
+                item {
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth().testTag("tanboard_rooms_error_card"),
+                        borderColor = WarmAmber.copy(alpha = 0.7f)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                stringResource(R.string.tanboard_rooms_error, activeRoomsError),
+                                fontSize = tanweerTextSize(11f),
+                                color = WarmAmber,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            )
+                            TextButton(
+                                onClick = onRetryActiveRooms,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("tanboard_rooms_retry_btn")
+                            ) {
+                                Text(stringResource(R.string.tanboard_retry_btn), color = CyanAccent)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (externalRooms.isNotEmpty()) {
+                items(externalRooms, key = { "room_${it.sessionId}" }) { room ->
                     GlassCard(modifier = Modifier.fillMaxWidth(), borderColor = EmeraldGreen.copy(alpha = 0.6f)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -141,7 +205,7 @@ fun TanBoardBoardsSheet(
                                     color = TextSecondary
                                 )
                                 GlassPill(
-                                    text = "${room.status} • ${room.mode}",
+                                    text = stringResource(R.string.tanboard_room_registered_badge),
                                     color = EmeraldGreen,
                                     bgColor = EmeraldGreen.copy(alpha = 0.14f)
                                 )
@@ -155,39 +219,14 @@ fun TanBoardBoardsSheet(
                         }
                     }
                 }
-            } else if (sharedSessions.isNotEmpty()) {
+            } else if (!activeRoomsLoading && activeRoomsError.isNullOrBlank()) {
                 item {
                     Text(
-                        stringResource(R.string.tanboard_shared_sessions_title),
-                        fontSize = tanweerTextSize(13f),
-                        fontWeight = FontWeight.Bold,
-                        color = EmeraldGreen
+                        stringResource(R.string.tanboard_rooms_empty),
+                        fontSize = tanweerTextSize(12f),
+                        color = TextSecondary,
+                        modifier = Modifier.padding(vertical = 4.dp)
                     )
-                }
-                items(sharedSessions, key = { it.sessionId }) { shared ->
-                    GlassCard(modifier = Modifier.fillMaxWidth(), borderColor = EmeraldGreen.copy(alpha = 0.5f)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(shared.board.title, fontSize = tanweerTextSize(14f), fontWeight = FontWeight.Bold, color = TextPrimary)
-                                val teacherLabel = shared.teacherName.ifBlank { shared.groupName }
-                                Text(
-                                    if (teacherLabel.isNotBlank()) "$teacherLabel • ${shared.mode}" else "${shared.status} • ${shared.mode}",
-                                    fontSize = tanweerTextSize(11f),
-                                    color = TextSecondary
-                                )
-                            }
-                            Button(
-                                onClick = { onJoinSession(shared) },
-                                modifier = Modifier.heightIn(min = 48.dp).testTag("tanboard_join_session_${shared.sessionId}")
-                            ) {
-                                Text(stringResource(R.string.tanboard_join_one_tap_btn))
-                            }
-                        }
-                    }
                 }
             }
 

@@ -68,7 +68,7 @@ class TanBoardJsBridge(
     @JavascriptInterface
     fun getResourceUrl(relativePath: String?): String {
         val normalized = TanBoardPathPolicy.normalizeRelativePath(relativePath) ?: return ""
-        return if (resourceManager.resolveInstalledFile(normalized) != null) {
+        return if (resourceManager.resolveVerifiedInstalledFile(normalized) != null) {
             TanBoardPathPolicy.buildLocalBoardUrl(normalized).orEmpty()
         } else {
             ""

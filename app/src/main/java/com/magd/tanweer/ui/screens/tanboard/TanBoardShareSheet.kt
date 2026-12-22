@@ -2,8 +2,11 @@ package com.magd.tanweer.ui.screens.tanboard
 
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -22,10 +25,9 @@ import com.magd.tanweer.data.local.TanBoardEntity
 import com.magd.tanweer.data.model.Role
 import com.magd.tanweer.data.model.TeacherAssignmentItem
 import com.magd.tanweer.data.tanboard.TanBoardRepository
-import com.magd.tanweer.data.tanboard.TanBoardShareMode
 import com.magd.tanweer.data.tanboard.TanBoardShareSessionDto
+import com.magd.tanweer.data.tanboard.TanBoardShareStage
 import com.magd.tanweer.ui.components.GlassCard
-import com.magd.tanweer.ui.components.GlassPill
 import com.magd.tanweer.ui.theme.*
 import kotlinx.coroutines.launch
 
@@ -33,10 +35,14 @@ import kotlinx.coroutines.launch
  * TanBoard classroom sharing sheet strictly backed by the official external Spahboard origin.
  *
  * - NEVER creates a fake internal sharing session when no real external room exists.
- * - Does NOT expose fake sharing-mode controls; Spahboard UI is the sole authority for
- *   VIEW_ONLY / INTERACTIVE / COLLABORATIVE modes.
- * - Preserves [capturedExternalRoomCode] when Tanweer gateway registration fails so the
- *   teacher can retry registration with the exact same room code.
+ * - Does NOT display or enforce Tanweer-side sharing modes; Spahboard UI is the sole authority
+ *   for VIEW_ONLY / INTERACTIVE / COLLABORATIVE modes and external room lifecycle.
+ * - Honestly communicates that:
+ *   1. Local TanBoard Room snapshots are independent of external Spahboard rooms.
+ *   2. The 4-hour TTL applies to Tanweer student-list visibility only.
+ *   3. Closing/removing a link from Tanweer hides it only and does NOT close Spahboard.
+ * - Preserves [capturedExternalRoomCode] across failures/restarts with explicit retry & discard.
+ * - Reports `registrationCount` strictly as recorded join requests in Tanweer (never live presence).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,9 +51,14 @@ fun TanBoardShareSheet(
     userRole: Role,
     repository: TanBoardRepository,
     assignments: List<TeacherAssignmentItem>,
+    assignmentsLoading: Boolean = false,
+    assignmentsError: String? = null,
     capturedExternalRoomCode: String? = null,
     capturedExternalShareUrl: String? = null,
     registrationError: String? = null,
+    shareStage: TanBoardShareStage = TanBoardShareStage.IDLE,
+    onRetryAssignments: () -> Unit = {},
+    onDiscardPendingRoom: () -> Unit = {},
     onRequestCreateOfficialRoom: () -> Unit = {},
     onOpenExternalShareUrl: (String, String?) -> Unit = { _, _ -> },
     onSessionChanged: (TanBoardShareSessionDto?) -> Unit,
@@ -62,7 +73,7 @@ fun TanBoardShareSheet(
         mutableStateOf(assignments.firstOrNull())
     }
     var activeSession by remember { mutableStateOf<TanBoardShareSessionDto?>(null) }
-    var participantCount by remember { mutableIntStateOf(0) }
+    var registrationCount by remember { mutableStateOf<Int?>(null) }
     var isBusy by remember { mutableStateOf(false) }
     var errorMsg by remember(registrationError) { mutableStateOf(registrationError) }
 
@@ -71,12 +82,12 @@ fun TanBoardShareSheet(
         if (!sid.isNullOrBlank()) {
             repository.getSessionDetail(sid).onSuccess { detail ->
                 activeSession = detail.session
-                participantCount = detail.participants.size
+                registrationCount = detail.registrationCount
+                    ?: detail.participants.count { it.userId != detail.session?.hostUserId }
             }
         }
     }
 
-    val recordedMode = TanBoardShareMode.fromApi(activeSession?.mode ?: activeBoard?.shareMode)
     val hasActiveSession = activeSession != null && activeSession?.status == "ACTIVE"
     val hasCapturedRoom = !capturedExternalRoomCode.isNullOrBlank()
 
@@ -89,6 +100,7 @@ fun TanBoardShareSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -111,27 +123,26 @@ fun TanBoardShareSheet(
                 return@Column
             }
 
-            Text(
-                stringResource(R.string.tanboard_share_external_note),
-                fontSize = tanweerTextSize(11f),
-                color = TextSecondary
-            )
-
-            // Informational read-only mode note: Spahboard is the sole authority for modes.
+            // Honest authority & boundary notes (no Tanweer-side mode pill/enforcement)
             GlassCard(modifier = Modifier.fillMaxWidth(), borderColor = GlassBorder) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val modeLabel = when (recordedMode) {
-                        TanBoardShareMode.VIEW_ONLY -> stringResource(R.string.tanboard_share_mode_view)
-                        TanBoardShareMode.INTERACTIVE -> stringResource(R.string.tanboard_share_mode_interactive)
-                        TanBoardShareMode.COLLABORATIVE -> stringResource(R.string.tanboard_share_mode_collab)
-                    }
-                    GlassPill(
-                        text = stringResource(R.string.tanboard_share_mode_current, modeLabel),
-                        color = CyanAccent,
-                        bgColor = CyanAccent.copy(alpha = 0.12f)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        stringResource(R.string.tanboard_share_external_note),
+                        fontSize = tanweerTextSize(11f),
+                        color = TextSecondary
                     )
                     Text(
                         stringResource(R.string.tanboard_share_mode_authority_note),
+                        fontSize = tanweerTextSize(11f),
+                        color = TextSecondary
+                    )
+                    Text(
+                        stringResource(R.string.tanboard_share_snapshot_independent_note),
+                        fontSize = tanweerTextSize(11f),
+                        color = WarmAmber
+                    )
+                    Text(
+                        stringResource(R.string.tanboard_share_ttl_note),
                         fontSize = tanweerTextSize(11f),
                         color = TextSecondary
                     )
@@ -149,9 +160,16 @@ fun TanBoardShareSheet(
                                 fontWeight = FontWeight.Black,
                                 color = EmeraldGreen
                             )
+                            registrationCount?.let { count ->
+                                Text(
+                                    stringResource(R.string.tanboard_share_reg_requests_count, count),
+                                    fontSize = tanweerTextSize(12f),
+                                    color = TextSecondary
+                                )
+                            }
                             Text(
-                                stringResource(R.string.tanboard_share_participants, participantCount),
-                                fontSize = tanweerTextSize(12f),
+                                stringResource(R.string.tanboard_share_close_does_not_close_ext_note),
+                                fontSize = tanweerTextSize(11f),
                                 color = TextSecondary
                             )
                             val openUrl = activeSession?.externalShareUrl ?: capturedExternalShareUrl
@@ -180,6 +198,7 @@ fun TanBoardShareSheet(
                                 repository.closeShareSession(sid, bid)
                                     .onSuccess {
                                         activeSession = null
+                                        registrationCount = null
                                         onSessionChanged(null)
                                         Toast.makeText(
                                             context,
@@ -225,53 +244,106 @@ fun TanBoardShareSheet(
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (!errorMsg.isNullOrBlank()) WarmAmber else CyanAccent
                             )
-                            if (!capturedExternalShareUrl.isNullOrBlank()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (!capturedExternalShareUrl.isNullOrBlank()) {
+                                    TextButton(
+                                        onClick = { onOpenExternalShareUrl(capturedExternalShareUrl, code) },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("tanboard_open_captured_room_btn")
+                                    ) {
+                                        Icon(Icons.Default.OpenInBrowser, contentDescription = null)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(stringResource(R.string.tanboard_share_open_live_btn), color = CyanAccent)
+                                    }
+                                }
                                 TextButton(
-                                    onClick = { onOpenExternalShareUrl(capturedExternalShareUrl, code) },
+                                    onClick = {
+                                        errorMsg = null
+                                        onDiscardPendingRoom()
+                                    },
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
-                                        .testTag("tanboard_open_captured_room_btn")
+                                        .testTag("tanboard_discard_pending_room_btn")
                                 ) {
-                                    Icon(Icons.Default.OpenInBrowser, contentDescription = null)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(stringResource(R.string.tanboard_share_open_live_btn), color = CyanAccent)
+                                    Icon(Icons.Default.Close, contentDescription = null, tint = RubyRed)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(stringResource(R.string.tanboard_share_discard_pending_btn), color = RubyRed)
                                 }
                             }
                         }
                     }
 
-                    if (assignments.isEmpty()) {
-                        Text(
-                            stringResource(R.string.tanboard_share_no_assignment),
-                            fontSize = tanweerTextSize(12f),
-                            color = WarmAmber
-                        )
-                    } else {
-                        assignments.forEach { item ->
-                            val isSelected = selectedAssignment?.groupId == item.groupId &&
-                                selectedAssignment?.subjectId == item.subjectId
-                            GlassCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                borderColor = if (isSelected) CyanAccent else GlassBorder,
-                                onClick = { selectedAssignment = item }
+                    when {
+                        assignmentsLoading -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = CyanAccent)
+                                Text(
+                                    stringResource(R.string.tanboard_share_assignments_loading),
+                                    fontSize = tanweerTextSize(12f),
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                        !assignmentsError.isNullOrBlank() -> {
+                            GlassCard(modifier = Modifier.fillMaxWidth(), borderColor = WarmAmber) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    RadioButton(selected = isSelected, onClick = { selectedAssignment = item })
-                                    Column {
-                                        Text(
-                                            item.groupName,
-                                            fontWeight = FontWeight.Bold,
-                                            color = TextPrimary,
-                                            fontSize = tanweerTextSize(13f)
-                                        )
-                                        Text(
-                                            item.subjectName,
-                                            color = TextSecondary,
-                                            fontSize = tanweerTextSize(11f)
-                                        )
+                                    Text(
+                                        stringResource(R.string.tanboard_share_assignments_error, assignmentsError),
+                                        fontSize = tanweerTextSize(12f),
+                                        color = WarmAmber,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = onRetryAssignments,
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("tanboard_retry_assignments_btn")
+                                    ) {
+                                        Text(stringResource(R.string.tanboard_retry_btn), color = CyanAccent)
+                                    }
+                                }
+                            }
+                        }
+                        assignments.isEmpty() -> {
+                            Text(
+                                stringResource(R.string.tanboard_share_no_assignment),
+                                fontSize = tanweerTextSize(12f),
+                                color = WarmAmber
+                            )
+                        }
+                        else -> {
+                            assignments.forEach { item ->
+                                val isSelected = selectedAssignment?.groupId == item.groupId &&
+                                    selectedAssignment?.subjectId == item.subjectId
+                                GlassCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    borderColor = if (isSelected) CyanAccent else GlassBorder,
+                                    onClick = { selectedAssignment = item }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        RadioButton(selected = isSelected, onClick = { selectedAssignment = item })
+                                        Column {
+                                            Text(
+                                                item.groupName,
+                                                fontWeight = FontWeight.Bold,
+                                                color = TextPrimary,
+                                                fontSize = tanweerTextSize(13f)
+                                            )
+                                            Text(
+                                                item.subjectName,
+                                                color = TextSecondary,
+                                                fontSize = tanweerTextSize(11f)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -294,13 +366,12 @@ fun TanBoardShareSheet(
                                     boardId = board.id,
                                     groupId = assignment.groupId,
                                     subjectId = assignment.subjectId,
-                                    mode = recordedMode,
                                     externalRoomCode = code,
                                     externalShareUrl = capturedExternalShareUrl
                                 )
                                     .onSuccess {
                                         activeSession = it
-                                        participantCount = 1
+                                        registrationCount = 0
                                         onSessionChanged(it)
                                         onRegistrationErrorChanged(null)
                                         Toast.makeText(
@@ -345,9 +416,13 @@ fun TanBoardShareSheet(
                         )
                     }
 
+                    if (!errorMsg.isNullOrBlank()) {
+                        Text(errorMsg.orEmpty(), color = RubyRed, fontSize = tanweerTextSize(12f))
+                    }
+
                     Button(
                         onClick = onRequestCreateOfficialRoom,
-                        enabled = !isBusy && activeBoard != null,
+                        enabled = !isBusy && activeBoard != null && shareStage != TanBoardShareStage.GENERATING_ROOM,
                         colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = MidnightBackground),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier

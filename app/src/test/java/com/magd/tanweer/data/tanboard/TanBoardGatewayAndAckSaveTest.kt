@@ -288,11 +288,181 @@ class TanBoardGatewayAndAckSaveTest {
         val commitAck = coordinator.awaitSaveRequest("req-local-ok", timeoutMs = 5_000L)
         assertTrue(commitAck is TanBoardSaveCoordinator.SaveAck.Committed)
         val committed = commitAck as TanBoardSaveCoordinator.SaveAck.Committed
+        assertEquals("board-cloud-fail", committed.boardId)
         assertFalse(committed.cloudSynced)
-        assertNotNull(committed.cloudSyncError)
-        assertNotNull(coordinator.cloudSyncError.value)
         assertEquals(0, coordinator.getActiveCount())
         assertNotNull(db.tanBoardDao().getBoardById("board-cloud-fail"))
+
+        // Cloud sync runs independently in background; wait briefly for dummyApi failure to update cloudSyncError.
+        var attempts = 0
+        while (coordinator.cloudSyncError.value == null && attempts < 20) {
+            kotlinx.coroutines.delay(50L)
+            attempts++
+        }
+        assertNotNull(coordinator.cloudSyncError.value)
+        assertEquals(TanBoardSyncStatus.CLOUD_PENDING, coordinator.syncStatus.value)
+    }
+
+    @Test
+    fun saveCoordinator_fastFinishBeforeAwait_returnsAckFromRecentCache_andBoardIdScoped() = runBlocking {
+        val repo = TanBoardRepository(db.tanBoardDao(), dummyApi)
+        val coordinator = TanBoardSaveCoordinator(
+            repository = repo,
+            isOnlineProvider = { false }
+        )
+
+        assertTrue(coordinator.registerPendingRequest("req-fast", "board-fast-1"))
+        assertTrue(
+            coordinator.enqueueSave(
+                requestId = "req-fast",
+                boardId = "board-fast-1",
+                snapshotJson = "{\"pages\":[{\"id\":\"p1\"}]}",
+                ownerId = "teacher-1",
+                defaultTitle = "Fast Board",
+                allowCloudSync = false
+            )
+        )
+        // Wait until inFlight drains BEFORE calling awaitSaveRequest to simulate fast save race
+        assertTrue(coordinator.awaitPendingSaves(timeoutMs = 5_000L))
+        assertFalse(coordinator.hasPendingSaves())
+
+        val lateAck = coordinator.awaitSaveRequest("req-fast", timeoutMs = 200L)
+        assertTrue("Fast-finished request must still resolve via recentAcks", lateAck is TanBoardSaveCoordinator.SaveAck.Committed)
+        assertEquals("board-fast-1", lateAck.boardId)
+        assertEquals(TanBoardSyncStatus.LOCAL_SAVED, coordinator.syncStatus.value)
+    }
+
+    @Test
+    fun shareMode_fromApi_returnsNullForMissingOrUnknown_andPendingStorePersistsPerOwnerAndBoard() {
+        assertNull(TanBoardShareMode.fromApi(null))
+        assertNull(TanBoardShareMode.fromApi(""))
+        assertNull(TanBoardShareMode.fromApi("UNKNOWN_MODE"))
+        assertEquals(TanBoardShareMode.INTERACTIVE, TanBoardShareMode.fromApi("interactive"))
+
+        val store1 = TanBoardPendingRegistrationStore(context)
+        val entry = TanBoardPendingRegistration(
+            ownerId = "teacher-A",
+            boardId = "board-1",
+            roomCode = "ROOM123",
+            shareUrl = "https://spahboard-meeting.ninjascribe.workers.dev/share.html?room=ROOM123",
+            createdAt = 1000L,
+            lastError = "HTTP 503"
+        )
+        store1.save(entry)
+
+        // Fresh instance simulates screen recreation / process restart
+        val store2 = TanBoardPendingRegistrationStore(context)
+        val recovered = store2.get("teacher-A", "board-1")
+        assertNotNull(recovered)
+        assertEquals("ROOM123", recovered!!.roomCode)
+        assertEquals("HTTP 503", recovered.lastError)
+        // Isolated across owners
+        assertNull(store2.get("teacher-B", "board-1"))
+        assertEquals("ROOM123", store2.findLatestForOwner("teacher-A")?.roomCode)
+
+        store2.clear("teacher-A", "board-1")
+        assertNull(store2.get("teacher-A", "board-1"))
+    }
+
+    @Test
+    fun resourceManager_resolveVerifiedInstalledFile_rejectsUnlistedAndCorruptedAndPartFiles() {
+        val validContent = "{\"surahs\":[1]}".toByteArray(Charsets.UTF_8)
+        val corruptedSameSize = "{\"surahs\":[9]}".toByteArray(Charsets.UTF_8)
+        val sha = MessageDigest.getInstance("SHA-256").digest(validContent).joinToString("") { "%02x".format(it) }
+        val manifestJson = """
+            {
+              "schemaVersion": 1,
+              "packId": "tanboard-resources",
+              "version": "2.0.0",
+              "minCoreVersion": "1.0.0",
+              "integrityAlgorithm": "SHA-256",
+              "totalSize": ${validContent.size},
+              "files": [
+                {
+                  "path": "assets/quran.json",
+                  "size": ${validContent.size},
+                  "sha256": "$sha",
+                  "contentType": "application/json",
+                  "required": true
+                }
+              ]
+            }
+        """.trimIndent()
+        assertTrue(resourceManager.acceptManifest(manifestJson).isSuccess)
+
+        val stageDir = File(resourceManager.tempDir, "stage-2.0.0-core").apply { mkdirs() }
+        File(stageDir, "assets").mkdirs()
+        File(stageDir, "assets/quran.json").writeBytes(corruptedSameSize)
+        File(stageDir, "assets/unlisted.txt").writeText("evil")
+        File(stageDir, "assets/quran.json.part").writeBytes(validContent)
+        resourceManager.activateStagingVersion("2.0.0", stageDir, isPartialPack = false)
+
+        assertNull("Corrupted same-size file must NOT be served", resourceManager.resolveVerifiedInstalledFile("assets/quran.json"))
+        assertNull("Unlisted file must NOT be served", resourceManager.resolveVerifiedInstalledFile("assets/unlisted.txt"))
+        assertNull(".part file must NOT be served", resourceManager.resolveVerifiedInstalledFile("assets/quran.json.part"))
+
+        // Replace with valid content -> now strictly accepted
+        File(resourceManager.versionsDir, "2.0.0/assets/quran.json").writeBytes(validContent)
+        assertNotNull(resourceManager.resolveVerifiedInstalledFile("assets/quran.json"))
+
+        // Verify persisted pausedPackId across instances
+        resourceManager.setPausedPackId("backgrounds")
+        val freshManager = TanBoardResourceManager(context, isNetworkAvailableProvider = { false }, isUnmeteredWifiProvider = { false })
+        assertEquals("backgrounds", freshManager.getPausedPackId())
+        freshManager.setPausedPackId(null)
+        assertNull(resourceManager.getPausedPackId())
+    }
+
+    @Test
+    fun resourceWorker_workInfoToProgress_distinguishesQueuedWifiRetryingPausedCancelled() {
+        val baseId = java.util.UUID.randomUUID()
+        val packTag = TanBoardResourceWorker.buildPackTag("backgrounds")
+        val queuedInfo = androidx.work.WorkInfo(
+            id = baseId,
+            state = androidx.work.WorkInfo.State.ENQUEUED,
+            tags = setOf(TanBoardResourceWorker.TAG_TANBOARD_RESOURCE, packTag),
+            outputData = androidx.work.Data.EMPTY,
+            progress = androidx.work.Data.EMPTY,
+            runAttemptCount = 0,
+            generation = 0
+        )
+        assertEquals(TanBoardDownloadStatus.QUEUED, TanBoardResourceWorker.workInfoToProgress(queuedInfo).status)
+
+        val wifiInfo = androidx.work.WorkInfo(
+            id = baseId,
+            state = androidx.work.WorkInfo.State.ENQUEUED,
+            tags = setOf(TanBoardResourceWorker.TAG_TANBOARD_RESOURCE, packTag),
+            outputData = androidx.work.Data.EMPTY,
+            progress = TanBoardResourceWorker.progressToData(
+                TanBoardDownloadProgress(status = TanBoardDownloadStatus.WAITING_FOR_WIFI, activePackId = "backgrounds")
+            ),
+            runAttemptCount = 0,
+            generation = 0
+        )
+        assertEquals(TanBoardDownloadStatus.WAITING_FOR_WIFI, TanBoardResourceWorker.workInfoToProgress(wifiInfo).status)
+
+        val retryInfo = androidx.work.WorkInfo(
+            id = baseId,
+            state = androidx.work.WorkInfo.State.ENQUEUED,
+            tags = setOf(TanBoardResourceWorker.TAG_TANBOARD_RESOURCE, packTag),
+            outputData = androidx.work.Data.EMPTY,
+            progress = androidx.work.Data.EMPTY,
+            runAttemptCount = 2,
+            generation = 0
+        )
+        assertEquals(TanBoardDownloadStatus.RETRYING, TanBoardResourceWorker.workInfoToProgress(retryInfo).status)
+
+        val cancelledInfo = androidx.work.WorkInfo(
+            id = baseId,
+            state = androidx.work.WorkInfo.State.CANCELLED,
+            tags = setOf(TanBoardResourceWorker.TAG_TANBOARD_RESOURCE, packTag),
+            outputData = androidx.work.Data.EMPTY,
+            progress = androidx.work.Data.EMPTY,
+            runAttemptCount = 0,
+            generation = 0
+        )
+        assertEquals(TanBoardDownloadStatus.CANCELLED, TanBoardResourceWorker.workInfoToProgress(cancelledInfo, null).status)
+        assertEquals(TanBoardDownloadStatus.PAUSED, TanBoardResourceWorker.workInfoToProgress(cancelledInfo, "backgrounds").status)
     }
 
     @Test
@@ -377,6 +547,27 @@ class TanBoardGatewayAndAckSaveTest {
             "External WebView must never call addJavascriptInterface",
             extWebViewSrc.contains("addJavascriptInterface(")
         )
+        assertTrue(
+            "External WebView must enforce strict default-deny HTTPS allowlist",
+            extWebViewSrc.contains("isAllowedExternalRoomResource(")
+        )
+
+        val interceptorSrc = stripComments(
+            File("src/main/java/com/magd/tanweer/data/tanboard/TanBoardAssetInterceptor.kt")
+                .readText(Charsets.UTF_8)
+        )
+        assertTrue(
+            "Asset interceptor must call resolveVerifiedInstalledFile",
+            interceptorSrc.contains("resolveVerifiedInstalledFile(")
+        )
+
+        val boardsSheetSrc = stripComments(
+            File("src/main/java/com/magd/tanweer/ui/screens/tanboard/TanBoardBoardsSheet.kt")
+                .readText(Charsets.UTF_8)
+        )
+        assertFalse("Boards sheet must not fall back to legacy sharedSessions", boardsSheetSrc.contains("sharedSessions"))
+        assertFalse("Boards sheet must not display room.mode", boardsSheetSrc.contains("room.mode"))
+        assertTrue("Boards sheet must filter hasExternalRoom", boardsSheetSrc.contains("hasExternalRoom"))
 
         val screenSrc = stripComments(
             File("src/main/java/com/magd/tanweer/ui/screens/tanboard/TanBoardScreen.kt")
@@ -384,7 +575,11 @@ class TanBoardGatewayAndAckSaveTest {
         )
         assertFalse("Local WebView must not load external share URLs directly", screenSrc.contains("webViewRef?.loadUrl(extUrl)"))
         assertFalse("Local WebView must not load shareUrl directly", screenSrc.contains("webViewRef?.loadUrl(shareUrl)"))
+        assertFalse("Screen must not match arbitrary local-* boards on save commit", screenSrc.contains("activeBoard?.id?.startsWith(\"local-\") == true"))
         assertTrue(screenSrc.contains("TanBoardExternalRoomWebView("))
+        assertTrue(screenSrc.contains("rememberUpdatedState"))
+        assertTrue(screenSrc.contains("TanBoardPendingRegistrationStore"))
+        assertTrue(screenSrc.contains("UUID.randomUUID()"))
 
         val resourceSheetSrc = stripComments(
             File("src/main/java/com/magd/tanweer/ui/screens/tanboard/TanBoardResourceSheet.kt")
@@ -392,6 +587,11 @@ class TanBoardGatewayAndAckSaveTest {
         )
         assertFalse("Resource sheet must use WorkManager only", resourceSheetSrc.contains("resourceManager.startDownload("))
         assertTrue(resourceSheetSrc.contains("TanBoardResourceWorker.observeAllWorkInfos"))
+        assertTrue(resourceSheetSrc.contains("awaitAllStopped("))
+        assertTrue(resourceSheetSrc.contains("enqueueDownloadOutcome("))
+        assertTrue(resourceSheetSrc.contains("clearResourceCacheSafely("))
+        assertTrue(resourceSheetSrc.contains("tanboard_clearing_status"))
+        assertTrue(resourceSheetSrc.contains("showClearTempConfirm"))
 
         val shareSheetSrc = stripComments(
             File("src/main/java/com/magd/tanweer/ui/screens/tanboard/TanBoardShareSheet.kt")
@@ -399,10 +599,19 @@ class TanBoardGatewayAndAckSaveTest {
         )
         assertFalse("Share sheet must not fall back to fake createShareSession", shareSheetSrc.contains("createShareSession("))
         assertFalse("Share sheet must not expose fake updateShareMode controls", shareSheetSrc.contains("updateShareMode("))
+        assertFalse("Share sheet must not display recordedMode", shareSheetSrc.contains("recordedMode"))
+        assertFalse("Share sheet must not display tanboard_share_mode_current", shareSheetSrc.contains("tanboard_share_mode_current"))
+        assertFalse("Share sheet must not display live participantCount", shareSheetSrc.contains("participantCount"))
+        assertFalse("Share sheet must not initialize registrationCount to 1", shareSheetSrc.contains("registrationCount = 1"))
+        assertTrue("Share sheet must initialize registrationCount to 0", shareSheetSrc.contains("registrationCount = 0"))
+        assertTrue("Share sheet must allow discarding pending room", shareSheetSrc.contains("onDiscardPendingRoom"))
 
         val workerSrc = File("src/main/java/com/magd/tanweer/data/tanboard/TanBoardResourceWorker.kt")
             .readText(Charsets.UTF_8)
         assertTrue(workerSrc.contains("cancelAllWorkByTag(TAG_TANBOARD_RESOURCE)"))
+        assertTrue(workerSrc.contains("sealed class EnqueueResult"))
+        assertTrue(workerSrc.contains("wm.enqueueUniqueWork(uniqueName, policy, request)"))
+        assertFalse("Worker must not coerce policies onto a shared GLOBAL_WORK_NAME", workerSrc.contains("GLOBAL_WORK_NAME"))
 
         val adapterJs = stripComments(
             File("src/main/assets/board/src/tanboard-bridge-adapter.js").readText(Charsets.UTF_8)
@@ -410,9 +619,10 @@ class TanBoardGatewayAndAckSaveTest {
         assertFalse(adapterJs.contains("window.getFirebaseDb"))
         assertFalse(adapterJs.contains("window.firebaseDb"))
         assertTrue(adapterJs.contains("startOfficialShare"))
+        assertTrue("Bridge adapter must scope pendingSaves by boardId", adapterJs.contains("entry.boardId === state.boardId"))
 
-        val mainJsLines = File("src/main/assets/board/src/main.js").readLines(Charsets.UTF_8)
-        val mainJsCode = stripComments(mainJsLines.dropWhile { it.length > 5_000 }.joinToString("\n"))
+        // Scan the ENTIRE main.js file without skipping long lines.
+        val mainJsCode = stripComments(File("src/main/assets/board/src/main.js").readText(Charsets.UTF_8))
         assertFalse("Legacy firebase.initializeApp must be removed", mainJsCode.contains("firebase.initializeApp"))
         assertFalse("Legacy _tbNoopDb must be removed", mainJsCode.contains("_tbNoopDb"))
         assertFalse("Legacy _0xpixabayRequest must be removed", mainJsCode.contains("_0xpixabayRequest"))

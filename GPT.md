@@ -32,7 +32,7 @@
 - Kotlin وJetpack Compose.
 - تطبيق واحد وApplication ID واحد؛ لا توجد Product Flavors لبيئات Production/Staging ولا source set باسم app/src/staging.
 - Debug وRelease نوعا بناء اعتياديان.
-- إصدار مخطط Room الحالي: 30. راجع TanweerDatabase.kt وترحيلاته قبل أي تعديل قاعدة محلية.
+- إصدار مخطط Room الحالي: 33. راجع TanweerDatabase.kt وترحيلاته قبل أي تعديل قاعدة محلية.
 - المسارات الأساسية:
   - app/src/main/java/com/magd/tanweer/data/ لتخزين Room والنماذج والاتصال البعيد وتشخيص الشبكة (`data/network/`) والمستودعات والمحاكاة والمزامنة.
   - app/src/main/java/com/magd/tanweer/ui/ للواجهات والتنقل والمكونات والشاشات (بما فيها `AuthUiState` ومركز «مساعدة الاتصال» `SubScreen.CONNECTION_HELP`).
@@ -62,7 +62,7 @@
 - Runtime: Cloudflare Worker بـTypeScript.
 - قاعدة D1 المعتمدة: tanweer-staging-db، UUID: 603edee6-c5f7-4158-8256-24b109110ec0.
 - كلمة staging في اسم مورد D1 اسم داخلي قديم فقط؛ هذه قاعدة البيانات النشطة المعتمدة وليست بيئة Staging.
-- ترحيلات D1 في server/src/db/migrations/. توجد 49 ملفات SQL حتى `0051_auth_idempotency.sql` (مع أرقام تاريخية محجوزة قبل 0023). أعد قراءة حالة D1 الفعلية قبل تطبيق أي migration على قاعدة بعيدة.
+- ترحيلات D1 في server/src/db/migrations/. توجد 55 ملف SQL محلياً حتى `0057_tanboard_nullable_external_mode.sql` (مع أرقام تاريخية محجوزة قبل 0023؛ الهجرة `0057` محلية فقط ولم تُطبَّق على D1 البعيد). أعد قراءة حالة D1 الفعلية قبل تطبيق أي migration على قاعدة بعيدة.
 - ربط Durable Object النشط: CHAT إلى GroupChatDO في Worker الرئيسي. راجع server/wrangler.jsonc والربط المنشور قبل أي تغيير.
 - Worker السابق tanweer-staging متقاعد؛ endpoint العام يعيد HTTP 410 ولا توجد له bindings نشطة إلى D1/DO. Namespace التجريبي لـDurable Objects تم إنهاؤه بعد حفظ نسخة صالحة.
 - قاعدة Production السابقة tanweer-db، UUID: c937c1d8-77dd-4292-a27c-43cf4bd78eae، محفوظة دون ربط كخيار رجوع مؤقت. لا تطبق عليها migrations ولا تحذفها أثناء التطوير الاعتيادي.

@@ -37,11 +37,11 @@ export interface GatewayCapabilities {
   host: string;
   requiresTopLevelLoad: true;
   externalEnforcesTanweerJwt: false;
-  modes: {
-    VIEW_ONLY: string;
-    INTERACTIVE: string;
-    COLLABORATIVE: string;
-  };
+  externalOwnsShareModes: true;
+  externalOwnsRoomLifecycle: true;
+  externalSyncsLocalSnapshot: false;
+  modePolicy: string;
+  lifecycleNote: string;
 }
 
 export function getGatewayCapabilities(): GatewayCapabilities {
@@ -50,11 +50,11 @@ export function getGatewayCapabilities(): GatewayCapabilities {
     host: OFFICIAL_SHARE_HOST,
     requiresTopLevelLoad: true,
     externalEnforcesTanweerJwt: false,
-    modes: {
-      VIEW_ONLY: 'Enforced in Tanweer API and Android bridge; external share worker does not verify Tanweer JWTs.',
-      INTERACTIVE: 'Enforced in Tanweer API with optimistic version checks; external room uses live relay sync.',
-      COLLABORATIVE: 'Active classroom collaboration bridged via official spahboard-meeting rooms.',
-    },
+    externalOwnsShareModes: true,
+    externalOwnsRoomLifecycle: true,
+    externalSyncsLocalSnapshot: false,
+    modePolicy: 'Sharing modes (VIEW_ONLY, INTERACTIVE, COLLABORATIVE) are controlled solely inside the official Spahboard interface; Tanweer does not read, override, or enforce them.',
+    lifecycleNote: 'Closing or expiring a record in Tanweer only hides the link from Tanweer student lists; it does not close the external Spahboard room.',
   };
 }
 

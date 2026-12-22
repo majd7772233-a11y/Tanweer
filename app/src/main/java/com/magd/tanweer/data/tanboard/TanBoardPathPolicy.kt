@@ -30,6 +30,24 @@ object TanBoardPathPolicy {
         "sapah-board-95e6d-default-rtdb.firebaseio.com"
     )
 
+    /**
+     * Subresource hosts explicitly required by the official external Spahboard live room page
+     * (`https://spahboard-meeting.ninjascribe.workers.dev/share`).
+     * NEVER allowed inside the privileged local TanBoardHost WebView.
+     */
+    val EXTERNAL_SHARE_ALLOWED_SUBRESOURCE_HOSTS: Set<String> = setOf(
+        "sapah-board-95e6d-default-rtdb.firebaseio.com"
+    )
+
+    /**
+     * Strict default-deny allowlist for ALL requests inside the isolated external Spahboard WebView.
+     * Any host or scheme not listed here is rejected with HTTP 403.
+     */
+    val EXTERNAL_SHARE_ALLOWED_HOSTS: Set<String> = setOf(
+        OFFICIAL_SHARE_HOST,
+        "sapah-board-95e6d-default-rtdb.firebaseio.com"
+    )
+
     private val SAFE_ROOM_CODE_REGEX = Regex("^[A-Z0-9][A-Z0-9_-]{2,39}$")
 
     private val SAFE_VERSION_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
@@ -170,6 +188,10 @@ object TanBoardPathPolicy {
         }
     }
 
+    /**
+     * Host blocklist for the LOCAL privileged TanBoardHost WebView.
+     * Blocks all removed AI, Pixabay, legacy worker, and legacy Firebase hosts.
+     */
     fun isBlockedHost(host: String?): Boolean {
         val lower = host?.lowercase(Locale.ROOT)?.trim() ?: return false
         return lower in BLOCKED_EXTERNAL_HOSTS ||
@@ -180,12 +202,36 @@ object TanBoardPathPolicy {
     }
 
     /**
+     * Strict default-deny host policy for the ISOLATED EXTERNAL Spahboard room WebView (no JS bridge).
+     * Returns `false` (allowed) ONLY for exact matches in [EXTERNAL_SHARE_ALLOWED_HOSTS].
+     * All unknown hosts, lookalike domains, subdomains, and blank hosts are blocked by default.
+     */
+    fun isBlockedHostForExternalRoom(host: String?): Boolean {
+        val lower = host?.lowercase(Locale.ROOT)?.trim()?.trimEnd('.').orEmpty()
+        if (lower.isEmpty()) return true
+        return lower !in EXTERNAL_SHARE_ALLOWED_HOSTS
+    }
+
+    /**
+     * Strict default-deny resource check for the ISOLATED EXTERNAL Spahboard room WebView.
+     * Allows ONLY HTTPS requests to exact hosts listed in [EXTERNAL_SHARE_ALLOWED_HOSTS].
+     * Rejects HTTP, file://, content://, data://, javascript://, unknown schemes, and all unlisted hosts.
+     */
+    fun isAllowedExternalRoomResource(scheme: String?, host: String?): Boolean {
+        if (!scheme.equals("https", ignoreCase = true)) return false
+        val lower = host?.lowercase(Locale.ROOT)?.trim()?.trimEnd('.').orEmpty()
+        if (lower.isEmpty()) return false
+        return lower in EXTERNAL_SHARE_ALLOWED_HOSTS
+    }
+
+    /**
      * Strictly allows navigation only to the official external sharing service's
      * `/share` or `/share.html` endpoints over HTTPS.
      */
     fun isAllowedExternalShareNavigation(scheme: String?, host: String?, path: String?): Boolean {
         if (!scheme.equals("https", ignoreCase = true)) return false
-        if (!host.equals(OFFICIAL_SHARE_HOST, ignoreCase = true)) return false
+        val lowerHost = host?.lowercase(Locale.ROOT)?.trim()?.trimEnd('.').orEmpty()
+        if (lowerHost != OFFICIAL_SHARE_HOST) return false
         val normalizedPath = path?.lowercase(Locale.ROOT).orEmpty()
         return normalizedPath == "/share" || normalizedPath == "/share.html"
     }
