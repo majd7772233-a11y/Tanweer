@@ -132,19 +132,33 @@ fun ProfileScreen(
             return@LaunchedEffect
         }
 
-        profileStatsSyncState = if (verifiedProfileStats != null) SyncState.Refreshing else SyncState.Loading
+        val cachedStats = viewModel.repository.getStoredProfileStats(currentUserId)
+        if (cachedStats != null) {
+            verifiedProfileStats = cachedStats
+            profileStatsSyncState = SyncState.Success()
+        } else if (verifiedProfileStats == null) {
+            profileStatsSyncState = SyncState.Loading
+        }
         when (val result = viewModel.repository.syncProfile()) {
             is SyncResult.Success -> {
                 val confirmedStats = viewModel.repository.getStoredProfileStats(currentUserId)
                 if (confirmedStats != null) {
                     verifiedProfileStats = confirmedStats
                     profileStatsSyncState = SyncState.Success()
-                } else {
+                } else if (verifiedProfileStats == null) {
                     profileStatsSyncState = SyncState.Error(context.getString(R.string.profile_stats_sync_read_error))
                 }
             }
-            is SyncResult.Offline -> profileStatsSyncState = SyncState.OfflineCached()
-            is SyncResult.Error -> profileStatsSyncState = SyncState.Error(result.message, result.isNetworkError)
+            is SyncResult.Offline -> {
+                if (verifiedProfileStats == null) {
+                    profileStatsSyncState = SyncState.OfflineCached()
+                }
+            }
+            is SyncResult.Error -> {
+                if (verifiedProfileStats == null) {
+                    profileStatsSyncState = SyncState.Error(result.message, result.isNetworkError)
+                }
+            }
         }
     }
 

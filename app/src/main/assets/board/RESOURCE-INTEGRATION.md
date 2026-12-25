@@ -10,7 +10,7 @@
 - تُحمَّل السبورة المحلية داخل `WebView` رئيسي عبر النطاق الآمن: `https://appassets.androidplatform.net/assets/board/index.html`، ويُربط جسر `window.TanBoardHost` بهذا النطاق المحلي **حصراً**.
 - تُبقي `TanBoardPathPolicy.isBlockedHost(host)` جميع مضيفي الذكاء الاصطناعي وPixabay وFirebase/RTDB المحليين محجوبين داخل `WebView` المحلي.
 - تُفتح خدمة المشاركة الخارجية (`https://spahboard-meeting.ninjascribe.workers.dev/share(.html)`) في `WebView` ثانوي معزول (`TanBoardExternalRoomWebView`) **دون أي `addJavascriptInterface`**، مع تعطيل `databaseEnabled` و`allowFileAccess` و`allowContentAccess` والمحتوى المختلط.
-- تستخدم `TanBoardExternalRoomWebView` الدالة المنفصلة `TanBoardPathPolicy.isBlockedHostForExternalRoom(host)` للسماح بالمورد الفرعي المؤكد `sapah-board-95e6d-default-rtdb.firebaseio.com` **فقط** لتمكين مزامنة Spahboard الحية، مع استمرار حجب بقية المضيفين غير المعتمدين بـ `403`.
+- تستخدم `TanBoardExternalRoomWebView` قائمة سماح HTTPS صارمة افتراضية الرفض عبر `TanBoardPathPolicy.isAllowedExternalRoomResource(scheme, host)` (و`isBlockedHostForExternalRoom(host)`)، وتسمح فقط بـ `spahboard-meeting.ninjascribe.workers.dev` و`sapah-board-95e6d-default-rtdb.firebaseio.com` عبر HTTPS، مع حجب كل المضيفين أو البروتوكولات الأخرى بـ `403`.
 - يعرض شريط الغرفة الخارجية حالات تحميل الصفحة بصراحة (`جارٍ التحميل` / `تم تحميل الصفحة` / `خطأ في التحميل` + زر إعادة تحميل) دون الادعاء بتأكيد المزامنة الحية لمجرد تحميل الرابط.
 - يعترض `TanBoardAssetInterceptor` طلبات السبورة المحلية ويستدعي `resolveVerifiedInstalledFile(relativePath)` الذي يتحقق من **وجود الملف في manifest + الحجم الدقيق + `SHA-256`** قبل تقديم أي ملف من التخزين الخاص، وإلا يعود إلى أصول APK المدمجة أو `404` (لا يقدّم `.part` أو ملفات staging أبداً).
 - يعطَّل فحص `WebView` في نسخ Release (`WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)`).
@@ -26,15 +26,18 @@
   - يحفظ `TanBoardPendingRegistrationStore` بيانات `(ownerId, boardId) → (roomCode, shareUrl, lastError)` محلياً لاستعادة **نفس** الرمز بعد إعادة إنشاء الشاشة أو إعادة تشغيل التطبيق، مع أزرار صريحة لإعادة المحاولة أو الإلغاء (ودون تسجيل رموز الغرف في السجلات).
   - يتحقق `triggerOneTapOfficialShare()` من قيمة إرجاع `evaluateJavascript` (`"true"`) مع مهلة 4 ثوانٍ لالتقاط `onShareRoomCreated`.
 
-### 3. إدارة الموارد والتنزيل المتسلسل عبر `WorkManager`
+### 3. إدارة الموارد والتنزيل عبر `WorkManager` (لكل حزمة على حدة)
 - Manifest الرسمي: `https://raw.githubusercontent.com/majd7772233-a11y/Tanweer-Board/main/manifest.json`.
 - قاعدة الموارد: `https://raw.githubusercontent.com/majd7772233-a11y/Tanweer-Board/main/resources/`.
 - السياسة الافتراضية: **Wi-Fi فقط** (`NetworkType.UNMETERED`) مع خيار صريح للموافقة على بيانات الهاتف (`NetworkType.CONNECTED`).
 - `TanBoardResourceWorker` هو المسار **الوحيد** (المسار المباشر `TanBoardResourceManager.startDownload` مُوسَم `@Deprecated`).
-- تسلسل التنزيلات عبر طابور عام واحد (`GLOBAL_WORK_NAME` + `ExistingWorkPolicy.APPEND`) مع قفل عام مشترك `TanBoardResourceManager.GLOBAL_OP_LOCK` ومجلد staging منفصل لكل حزمة `stage-${version}-${packKey}`.
+- لكل حزمة **اسم WorkManager فريد مستقل** (`buildUniqueWorkName`) و**وسم مستقل** (`buildPackTag`) حتى لا يؤدي إلغاء حزمة أو فشلها إلى إلغاء الحزم الأخرى، ولا تتسبب `KEEP` في إسقاط `CORE` عند نشاط حزمة اختيارية.
+- يقفل `TanBoardResourceManager.GLOBAL_OP_LOCK` عمليات الملفات والتفعيل (`stage-${version}-${packKey}` وتنشيط الإصدار والتنظيف) لمنع أي تعارض بين Workers متزامنين.
+- تُمرَّر سياسات `ExistingWorkPolicy` (`KEEP` و`REPLACE` و`APPEND` و`APPEND_OR_REPLACE`) كما طُلبت دون تحويل قسري.
 - يميّز `workInfoToProgress` بين `QUEUED` و`WAITING_FOR_WIFI` و`RETRYING` و`DOWNLOADING` و`VERIFYING` و`PAUSED` و`CANCELLED` و`FAILED`، وتعرض `TanBoardResourceSheet` جميع مهام `WorkInfo` النشطة والمنتظِرة والفاشلة والمتوقفة مؤقتاً.
 - يُحفظ `pausedPackId` في `SharedPreferences`.
-- لا يبتلع `enqueueDownloadResult` أخطاء `WorkManager`، وينتظر حذف الحزم المثبّتة `awaitAllStopped(context)` قبل الحذف تحت `GLOBAL_OP_LOCK`.
+- تعيد `enqueueDownloadOutcome` نتيجة صريحة عبر `EnqueueResult` (`Enqueued` / `AlreadyScheduled` / `Ignored` / `Failed`) دون ابتلاع أخطاء `WorkManager` أو إظهار رسالة جدولة جديدة لمهمة موجودة مسبقاً.
+- يفصل `TanBoardResourceManager` مجلد الكاش `boardCacheDir` (`filesDir/board-assets/cache/`) عن مجلد التنزيل المؤقت `tempDir` (`stage-*` / `.part`)، وتطلب `TanBoardResourceSheet` تأكيداً وتنتظر `awaitAllStopped(context)` قبل التنظيف تحت `GLOBAL_OP_LOCK` مع حماية ملفات أي حزمة نشطة.
 
 ### 4. عقد جسر JavaScript (`window.TanBoardHost`) وتأكيد الحفظ
 - يُحدَّث سياق الجسر داخل `TanBoardScreen` عبر `rememberUpdatedState` حتى لا يبقى `ownerId` أو `userRole` أو `activeBoard` قديماً بعد تبديل الحساب أو الدور أو اللوحة.

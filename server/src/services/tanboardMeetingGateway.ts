@@ -6,16 +6,21 @@
  * whiteboard sharing service:
  *   https://spahboard-meeting.ninjascribe.workers.dev
  *
- * HONEST EXTERNAL LIMITATION:
+ * HONEST EXTERNAL LIMITATION & OWNERSHIP BOUNDARY:
  * The live external `/share?room=<CODE>` page (307 target of `/share.html`)
  * uses Firebase Realtime Database client-side and does NOT validate Tanweer
- * JWTs or server-side VIEW_ONLY permissions. Therefore:
- * - Tanweer enforces identity, active group membership, and mode authorization
- *   strictly inside its own API and Android WebView bridge.
- * - Raw external room codes/URLs are never listed to unjoined students and are
- *   released only through `POST /api/v1/tanboard/sessions/:id/join`.
+ * JWTs or Tanweer permissions. Therefore:
+ * - Tanweer is responsible strictly for authenticating user identity, verifying
+ *   active group membership and teacher assignments, gating access to the
+ *   external room link, and recording join requests (raw room codes/URLs are
+ *   never listed to unjoined students and are released only via
+ *   `POST /api/v1/tanboard/sessions/:id/join`).
+ * - Spahboard is the sole owner of sharing modes (`VIEW_ONLY`, `INTERACTIVE`,
+ *   `COLLABORATIVE`), drawing permissions inside external rooms, and external
+ *   room lifecycle. Tanweer rejects legacy mode changes and legacy drawing ops
+ *   (`POST`/`GET /sessions/:id/ops`) on external rooms with HTTP 409.
  * - External frame-ancestors CSP excludes `appassets.androidplatform.net`, so
- *   joining loads the official URL top-level inside the WebView container.
+ *   joining loads the official URL top-level inside the isolated WebView container.
  */
 
 export const OFFICIAL_SHARE_PROVIDER = 'spahboard-meeting';

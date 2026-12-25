@@ -423,8 +423,8 @@ fun LibraryScreen(
                 }
             }
 
-            // Syncing Indicator
-            if (isSyncing) {
+            // Syncing Indicator (only when no cached books are available yet)
+            if (isSyncing && gradeBooks.isEmpty()) {
                 item {
                     Box(
                         modifier = Modifier

@@ -171,7 +171,7 @@ fun TanBoardBoardsSheet(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                stringResource(R.string.tanboard_rooms_error, activeRoomsError),
+                                stringResource(R.string.tanboard_rooms_error),
                                 fontSize = tanweerTextSize(11f),
                                 color = WarmAmber,
                                 modifier = Modifier.weight(1f).padding(end = 8.dp)

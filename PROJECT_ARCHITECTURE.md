@@ -45,10 +45,10 @@
 - PR #6 الخاص بالتوحيد أُغلق بصفته Merged في 6 ديسمبر 2026.
 - Merge commit: 325c7aafaee33987d76b85ff2164c9e4d0d486e1.
 - الدمج احتفظ بتاريخ commits باستخدام Merge Commit؛ لم يحدث force push.
-- فرع work/release-readiness احتُفظ به بعد الدمج كمرجع رجوع. تحقق من حالته الحالية قبل استخدامه.
-- في نقطة التحقق وقت إعداد الوثائق كان main وorigin/main متطابقين محلياً على Merge Commit وكان working tree نظيفاً.
-- GitHub metadata أعاد protected=false لكل من main وwork/release-readiness. حراس Workflows لا تعادل GitHub Branch Protection أو Rulesets أو Required Status Checks.
-- لا تفترض أن push المباشر محظور. لا تحذف الفرع المرجعي أو تغير حماية الفروع دون قرار واضح.
+- تم حذف فروع العمل السابقة بعد الدمج؛ الفرع المعتمد والوحيد للتطوير حالياً هو `main`.
+- في نقطة التحقق وقت إعداد الوثائق كان `main` و`origin/main` متطابقين محلياً على Merge Commit وكان working tree نظيفاً.
+- GitHub metadata أعاد `protected=false` لفرع `main`. حراس Workflows لا تعادل GitHub Branch Protection أو Rulesets أو Required Status Checks.
+- لا تفترض أن push المباشر محظور، ولا تنشئ فروع تطوير إضافية أو تغيّر حماية الفروع دون قرار صريح جديد.
 
 ## 4. تطبيق Android
 

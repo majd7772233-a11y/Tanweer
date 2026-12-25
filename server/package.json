@@ -16,7 +16,7 @@
     "@cloudflare/workers-types": "^5.20261101.1",
     "picomatch": "file:vendor/picomatch-4.0.8+tanweer.1.tgz",
     "typescript": "^5.6.2",
-    "vite": "^8.3.5",
+    "vite": "^8.4.5",
     "vitest": "^5.0.5",
     "wrangler": "^4.171.0"
   },

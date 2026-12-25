@@ -719,16 +719,71 @@ describe('TanBoard boards, permissions, sharing & conflict handling', () => {
     const outsiderActive = await handleListActiveRoomsForStudent(outsider, env);
     expect(((await outsiderActive.json()) as any).rooms).toHaveLength(0);
 
-    // Authorized 1-tap join releases the canonical externalShareUrl
+    // Authorized 1-tap join releases the canonical externalShareUrl.
+    // For external Spahboard rooms, API returns permission=null (Spahboard owns modes/drawing),
+    // while DB participants table retains least-privilege 'VIEW' for legacy schema compatibility.
     const joinRes = await handleJoinShareSession(sessionId, stu, env);
     expect(joinRes.status).toBe(200);
     const joinData = await joinRes.json() as any;
     expect(joinData.session.externalShareUrl).toBe('https://spahboard-meeting.ninjascribe.workers.dev/share.html?room=LIVE99');
+    expect(joinData.permission).toBeNull();
+    expect(joinData.externalManagedModes).toBe(true);
+
+    // Confirm student is recorded with VIEW permission in participants table
+    const stuParticipant = db.participants.find(p => p.session_id === sessionId && p.user_id === stu.userId);
+    expect(stuParticipant?.permission).toBe('VIEW');
 
     // After 1 student joins, registrationCount becomes 1 (host still excluded)
     const detailAfterJoin = await handleGetShareSession(sessionId, teacher, env);
     expect(detailAfterJoin.status).toBe(200);
     expect(((await detailAfterJoin.json()) as any).registrationCount).toBe(1);
+
+    // Legacy ops API (POST & GET) MUST be rejected on external Spahboard rooms
+    const opsCountBefore = db.ops.length;
+    const boardVersionBefore = db.boards.find(b => b.id === boardId)?.version;
+
+    const extPostStu = await handlePostSessionOps(
+      sessionId,
+      stu,
+      jsonReq('POST', `https://t/api/v1/tanboard/sessions/${sessionId}/ops`, {
+        ops: [{ clientOpId: 'op-ext-stu-1', opType: 'STROKE', payloadJson: '{"x":1}', baseVersion: boardVersionBefore }],
+      }),
+      env
+    );
+    expect(extPostStu.status).toBe(409);
+    expect(((await extPostStu.json()) as any).error.code).toBe('EXTERNAL_ROOM_OPS_MANAGED_BY_PROVIDER');
+
+    const extPostHost = await handlePostSessionOps(
+      sessionId,
+      teacher,
+      jsonReq('POST', `https://t/api/v1/tanboard/sessions/${sessionId}/ops`, {
+        ops: [{ clientOpId: 'op-ext-host-1', opType: 'STROKE', payloadJson: '{"x":2}', baseVersion: boardVersionBefore }],
+      }),
+      env
+    );
+    expect(extPostHost.status).toBe(409);
+    expect(((await extPostHost.json()) as any).error.code).toBe('EXTERNAL_ROOM_OPS_MANAGED_BY_PROVIDER');
+
+    expect(db.ops.length).toBe(opsCountBefore);
+    expect(db.boards.find(b => b.id === boardId)?.version).toBe(boardVersionBefore);
+
+    const extGetStu = await handleGetSessionOps(
+      sessionId,
+      stu,
+      new Request(`https://t/api/v1/tanboard/sessions/${sessionId}/ops?afterSeq=0`),
+      env
+    );
+    expect(extGetStu.status).toBe(409);
+    expect(((await extGetStu.json()) as any).error.code).toBe('EXTERNAL_ROOM_OPS_MANAGED_BY_PROVIDER');
+
+    const extGetHost = await handleGetSessionOps(
+      sessionId,
+      teacher,
+      new Request(`https://t/api/v1/tanboard/sessions/${sessionId}/ops?afterSeq=0`),
+      env
+    );
+    expect(extGetHost.status).toBe(409);
+    expect(((await extGetHost.json()) as any).error.code).toBe('EXTERNAL_ROOM_OPS_MANAGED_BY_PROVIDER');
 
     // Reject oversized snapshot > 512 KiB
     const oversized = JSON.stringify({ data: 'x'.repeat(512 * 1024 + 10) });

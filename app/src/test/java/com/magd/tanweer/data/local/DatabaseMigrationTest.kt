@@ -105,7 +105,8 @@ class DatabaseMigrationTest {
                 TanweerDatabase.MIGRATION_28_29,
                 TanweerDatabase.MIGRATION_29_30,
                 TanweerDatabase.MIGRATION_30_31,
-                TanweerDatabase.MIGRATION_31_32
+                TanweerDatabase.MIGRATION_31_32,
+                TanweerDatabase.MIGRATION_32_33
             )
             .build()
 
@@ -399,6 +400,74 @@ class DatabaseMigrationTest {
         assertNotNull(progress)
         assertEquals("COMPLETED", progress?.progressStage)
         assertEquals("page_2", progress?.lastVerifiedPageId)
+
+        // 7. Verify MIGRATION_32_33 TanBoard tables exist and support CRUD without altering legacy data
+        assertEquals(33, roomDb.openHelper.readableDatabase.version)
+
+        val tanBoardColumns = mutableSetOf<String>()
+        val tbPragma = roomDb.openHelper.readableDatabase.query("PRAGMA table_info(tanboard_boards)")
+        while (tbPragma.moveToNext()) tanBoardColumns.add(tbPragma.getString(1))
+        tbPragma.close()
+        assertTrue(
+            tanBoardColumns.containsAll(
+                setOf("id", "ownerId", "title", "snapshotJson", "pageCount", "version", "isSynced", "isLocalOnly", "hasConflict", "updatedAt")
+            )
+        )
+
+        val tbPendingOpColumns = mutableSetOf<String>()
+        val tbOpPragma = roomDb.openHelper.readableDatabase.query("PRAGMA table_info(tanboard_pending_ops)")
+        while (tbOpPragma.moveToNext()) tbPendingOpColumns.add(tbOpPragma.getString(1))
+        tbOpPragma.close()
+        assertTrue(
+            tbPendingOpColumns.containsAll(
+                setOf("clientOpId", "sessionId", "boardId", "opType", "payloadJson", "baseVersion", "createdAt")
+            )
+        )
+
+        val tanBoardDao = roomDb.tanBoardDao()
+        tanBoardDao.upsertBoard(
+            TanBoardEntity(
+                id = "board_mig_33",
+                ownerId = "teacher_1",
+                groupId = "class_10_A",
+                subjectId = "sub_math",
+                title = "لوحة ما بعد الترقية 33",
+                snapshotJson = "{\"pages\":[]}",
+                pageCount = 1,
+                version = 1,
+                isSynced = false,
+                isLocalOnly = true,
+                hasConflict = false,
+                updatedAt = 5_000L
+            )
+        )
+        val savedBoard = tanBoardDao.getBoardById("board_mig_33")
+        assertNotNull(savedBoard)
+        assertEquals("لوحة ما بعد الترقية 33", savedBoard?.title)
+        assertEquals(1, tanBoardDao.countBoards())
+
+        tanBoardDao.enqueuePendingOp(
+            TanBoardPendingOpEntity(
+                clientOpId = "op_mig_33",
+                sessionId = "sess_mig_33",
+                boardId = "board_mig_33",
+                opType = "STROKE",
+                payloadJson = "{}",
+                baseVersion = 1,
+                createdAt = 5_100L
+            )
+        )
+        val pendingOps = tanBoardDao.getPendingOps("sess_mig_33")
+        assertEquals(1, pendingOps.size)
+        assertEquals("op_mig_33", pendingOps[0].clientOpId)
+        tanBoardDao.deletePendingOps(listOf("op_mig_33"))
+        assertTrue(tanBoardDao.getPendingOps("sess_mig_33").isEmpty())
+        tanBoardDao.deleteBoard("board_mig_33")
+        assertNull(tanBoardDao.getBoardById("board_mig_33"))
+
+        // Re-confirm previously migrated records remained intact after v33 upgrade
+        assertEquals(1, outboxDao.getPendingItemsSync().size)
+        assertEquals(1, dailyPlanDao.getPlanForDateSync("user_1", "2026-10-19").size)
 
         roomDb.close()
         context.deleteDatabase(dbName)

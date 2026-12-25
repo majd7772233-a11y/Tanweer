@@ -1,9 +1,12 @@
 /* TanBoard <-> Tanweer Android Bridge Adapter
  * - Keeps https://spahboard-meeting.ninjascribe.workers.dev as the official external sharing provider
  *   (path-scoped strictly to /share and /share.html), while blocking removed AI/Pixabay/legacy endpoints.
- * - Syncs language (ar/en), UI direction (without flipping canvas coordinates), theme, font scale.
- * - Uses ack-based board persistence (requestId + Room commit confirmation) with unified 512 KiB snapshot limit.
- * - Auto-captures generated share ROOMCODE via window.TanBoardHost.onShareRoomCreated without exposing secrets.
+ * - Syncs language (ar/en) bidirectionally with Tanweer app settings (no standalone board language/heart buttons).
+ * - Applies Tanweer's global font scale across all board UI components without distorting canvas geometry.
+ * - Auto-dismisses the offline mode banner after 5 seconds.
+ * - Shows clear in-place download placeholders for undownloaded sticker/encouragement/media resources.
+ * - Uses ack-based board persistence backed by StateManager.saveProjectState() / loadProjectState().
+ * - Suppresses legacy sunrise loader overlay so Tanweer's native Compose splash handles startup cleanly.
  */
 (function () {
   'use strict';
@@ -11,6 +14,7 @@
   var OFFICIAL_SHARE_HOST = 'spahboard-meeting.ninjascribe.workers.dev';
   var MAX_SNAPSHOT_BYTES = 512 * 1024;
   var SAVE_TIMEOUT_MS = 10000;
+  var OFFLINE_BANNER_DURATION_MS = 5000;
 
   var BLOCKED_HOSTS = [
     'generativelanguage.googleapis.com',
@@ -45,8 +49,6 @@
       return nativeFetch(input, init);
     };
   }
-
-  // Legacy Firebase globals intentionally removed; live sharing runs only on the official Spahboard origin.
 
   function getHost() {
     return window.TanBoardHost || null;
@@ -96,6 +98,14 @@
 
   var pendingSaves = {};
   var saveSeq = 0;
+  var offlineBannerTimer = null;
+  var lastOnlineState = null;
+  var isSyncingNativeLang = false;
+  var originalTextNodes = typeof WeakMap === 'function' ? new WeakMap() : null;
+  var pendingSnapshotToRestore = null;
+  var restoreRetryTimer = null;
+  var fontScaleObserver = null;
+  var fontScaleDebounceTimer = null;
 
   var UI_TRANSLATIONS_EN = {
     'السبورة': 'TanBoard',
@@ -125,17 +135,36 @@
     'المؤشر': 'Cursor',
     'انضمام للسبورة': 'Join TanBoard',
     'السبورة — انضمام للدرس': 'TanBoard — Join Lesson',
-    'البث المباشر نشط': 'Live session active'
+    'البث المباشر نشط': 'Live session active',
+    'شاطر': 'Bravo',
+    'ممتاز': 'Great',
+    'إعجاب': 'Like',
+    'لايك': 'Like',
+    'قلوب': 'Hearts',
+    'نجمة': 'Star',
+    'بيضة': 'Egg',
+    'صافرة': 'Whistle',
+    'طوب': 'Brick',
+    'طماطم': 'Tomato',
+    'تحذير': 'Alert',
+    'خطأ': 'Wrong',
+    'كروت': 'Cards',
+    'شرف': 'Honor',
+    'فقاعات': 'Bubbles',
+    'بالونات': 'Balloons',
+    'طائرة': 'Plane',
+    'تصفيق': 'Clap',
+    'احتفال': 'Celebrate',
+    'عصا المعلم': 'Pointer',
+    'شاكوش': 'Gavel',
+    'ختامة': 'Stamp',
+    'الغرفة': '3D Room',
+    'تشجيع': 'Praise',
+    'تهيئة': 'Reset',
+    'المظهر': 'Theme'
   };
 
-  function applyDirectionAndLocale(lang) {
-    var normalized = String(lang || 'ar').toLowerCase() === 'en' ? 'en' : 'ar';
-    state.lang = normalized;
-    document.documentElement.lang = normalized;
-    document.documentElement.dir = normalized === 'en' ? 'ltr' : 'rtl';
-    document.documentElement.setAttribute('data-tanboard-lang', normalized);
-
-    // Ensure canvas & drawing layers keep LTR coordinate geometry regardless of UI direction.
+  function ensureInjectedStyles() {
     var styleId = 'tanboard-coord-guard';
     var styleEl = document.getElementById(styleId);
     if (!styleEl) {
@@ -144,16 +173,66 @@
       styleEl.textContent =
         'canvas, #canvas-container, .canvas-wrapper, .drawing-layer { direction: ltr !important; } ' +
         ':root { --tanboard-font-scale: 1; } ' +
+        '#whiteboard-loader-overlay { display: none !important; opacity: 0 !important; pointer-events: none !important; } ' +
+        '#btn-lang-toggle, #btn-heart-about, .item-toggle-lang, .item-about-me { display: none !important; } ' +
         'body.tanboard-theme-light { filter: none; } ' +
         'body.tanboard-theme-amoled { background: #000000 !important; } ' +
         '.tanboard-read-only #canvas-container, .tanboard-read-only .floating-toolbar { pointer-events: none; opacity: 0.92; } ' +
         '.tanboard-read-only #toolbar-show-btn { pointer-events: none; } ' +
-        '#tanboard-offline-chip { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 1000002; ' +
-        '  padding: 5px 14px; border-radius: 999px; font-family: system-ui, sans-serif; font-size: calc(12px * var(--tanboard-font-scale, 1)); ' +
-        '  font-weight: 700; color: #0b0f19; background: #fbbf24; box-shadow: 0 6px 18px rgba(0,0,0,0.35); display: none; pointer-events: none; } ' +
-        '.tanboard-offline #tanboard-offline-chip { display: inline-flex; align-items: center; gap: 6px; }';
-      document.head.appendChild(styleEl);
+        '#tanboard-offline-chip { position: fixed; top: 10px; left: 50%; transform: translate(-50%, -12px); z-index: 1000002; ' +
+        '  padding: 6px 14px; border-radius: 999px; font-family: system-ui, sans-serif; ' +
+        '  font-size: calc(12px * var(--tanboard-font-scale, 1)); font-weight: 700; color: #0b0f19; ' +
+        '  background: #fbbf24; box-shadow: 0 6px 18px rgba(0,0,0,0.35); display: inline-flex; align-items: center; gap: 6px; ' +
+        '  pointer-events: none; opacity: 0; visibility: hidden; transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s ease; } ' +
+        '#tanboard-offline-chip.tanboard-offline-banner-visible { opacity: 1; visibility: visible; transform: translate(-50%, 0); } ' +
+        '.tb-missing-asset-placeholder { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; ' +
+        '  gap: 2px; min-width: 28px; min-height: 28px; padding: 3px 4px; border-radius: 6px; ' +
+        '  border: 1px dashed rgba(251,191,36,0.55); background: rgba(251,191,36,0.12); color: #fde68a; ' +
+        '  font-size: calc(9px * var(--tanboard-font-scale, 1)); font-weight: 700; line-height: 1.1; text-align: center; pointer-events: none; } ' +
+        '.tb-missing-resource-banner { grid-column: 1 / -1; width: 100%; box-sizing: border-box; ' +
+        '  display: flex; align-items: center; justify-content: space-between; gap: 8px; ' +
+        '  padding: 8px 10px; margin-bottom: 6px; border-radius: 10px; ' +
+        '  background: rgba(251,191,36,0.14); border: 1px solid rgba(251,191,36,0.4); color: #fef3c7; ' +
+        '  font-size: calc(11px * var(--tanboard-font-scale, 1)); font-weight: 600; } ' +
+        '.tb-missing-resource-banner button { flex-shrink: 0; border: none; border-radius: 8px; padding: 5px 10px; ' +
+        '  background: #fbbf24; color: #0b0f19; font-weight: 800; font-size: calc(10.5px * var(--tanboard-font-scale, 1)); ' +
+        '  cursor: pointer; min-height: 30px; }';
+      (document.head || document.documentElement).appendChild(styleEl);
     }
+  }
+
+  function suppressLegacyLoader() {
+    window.whiteboardLoadProgress = 100;
+    var overlay = document.getElementById('whiteboard-loader-overlay');
+    if (overlay) {
+      overlay.style.display = 'none';
+      overlay.style.opacity = '0';
+      overlay.style.pointerEvents = 'none';
+    }
+  }
+
+  function syncLegacyLanguageStorage(lang) {
+    var normalized = String(lang || 'ar').toLowerCase() === 'en' ? 'en' : 'ar';
+    var upper = normalized === 'en' ? 'EN' : 'AR';
+    try {
+      localStorage.setItem('sapah_lang', upper);
+    } catch (_) {}
+    return { normalized: normalized, upper: upper };
+  }
+
+  function applyDirectionAndLocale(lang) {
+    var synced = syncLegacyLanguageStorage(lang);
+    var normalized = synced.normalized;
+    var upper = synced.upper;
+    var previousLang = state.lang;
+    state.lang = normalized;
+
+    document.documentElement.lang = normalized;
+    document.documentElement.dir = normalized === 'en' ? 'ltr' : 'rtl';
+    document.documentElement.setAttribute('data-tanboard-lang', normalized);
+
+    ensureInjectedStyles();
+    suppressLegacyLoader();
 
     document.title = normalized === 'en' ? 'TanBoard' : 'السبورة | TanBoard';
     var copyright = document.getElementById('canvas-copyright');
@@ -161,19 +240,50 @@
       copyright.textContent = normalized === 'en' ? 'TanBoard' : 'السبورة';
     }
 
-    if (normalized === 'en') {
+    // Trigger board's internal language switcher if loaded and mismatched with app language.
+    if (!isSyncingNativeLang && typeof window.toggleLanguage === 'function') {
+      var nativeMarker = document.documentElement.getAttribute('data-tb-native-lang') || '';
+      if (nativeMarker && nativeMarker !== upper) {
+        isSyncingNativeLang = true;
+        try {
+          window.toggleLanguage();
+          document.documentElement.setAttribute('data-tb-native-lang', upper);
+        } catch (_) {} finally {
+          isSyncingNativeLang = false;
+        }
+      } else if (!nativeMarker) {
+        document.documentElement.setAttribute('data-tb-native-lang', upper);
+      }
+    }
+
+    if (document.body && (normalized === 'en' || previousLang === 'en')) {
       try {
-        var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+        var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
         var node;
         while ((node = walker.nextNode())) {
-          var trimmed = (node.nodeValue || '').trim();
-          if (trimmed && Object.prototype.hasOwnProperty.call(UI_TRANSLATIONS_EN, trimmed)) {
-            node.nodeValue = node.nodeValue.replace(trimmed, UI_TRANSLATIONS_EN[trimmed]);
+          var parent = node.parentElement;
+          if (!parent) continue;
+          var tag = parent.tagName;
+          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEXTAREA') continue;
+
+          if (normalized === 'en') {
+            var trimmed = (node.nodeValue || '').trim();
+            if (trimmed && Object.prototype.hasOwnProperty.call(UI_TRANSLATIONS_EN, trimmed)) {
+              if (originalTextNodes && !originalTextNodes.has(node)) {
+                originalTextNodes.set(node, node.nodeValue);
+              }
+              node.nodeValue = node.nodeValue.replace(trimmed, UI_TRANSLATIONS_EN[trimmed]);
+            }
+          } else if (originalTextNodes && originalTextNodes.has(node)) {
+            node.nodeValue = originalTextNodes.get(node);
           }
         }
       } catch (_) {}
     }
+
     ensureOfflineChip();
+    refreshMissingResourceLabels();
+    scheduleFontScaleApply();
   }
 
   function applyTheme(theme) {
@@ -187,17 +297,162 @@
     }
   }
 
+  var FONT_SCALE_SELECTOR = [
+    '.floating-toolbar button',
+    '.floating-toolbar span',
+    '.dropdown-menu',
+    '.dropdown-menu button',
+    '.dropdown-menu span',
+    '.dropdown-menu div',
+    '.dropdown-item',
+    '.stamp-dropdown-item',
+    '.enc-btn-label',
+    '.modal-overlay h1',
+    '.modal-overlay h2',
+    '.modal-overlay h3',
+    '.modal-overlay h4',
+    '.modal-overlay p',
+    '.modal-overlay label',
+    '.modal-overlay button',
+    '.modal-overlay span',
+    '.modal-overlay input',
+    '.modal-overlay select',
+    '.modal-overlay textarea',
+    '.glass-panel button',
+    '.glass-panel label',
+    '.glass-panel p',
+    '.glass-panel span',
+    '.glass-panel h3',
+    '.glass-panel h4',
+    '.neumorphic-tooltip',
+    '.top-info-bar span',
+    '.top-info-bar button',
+    '#page-counter',
+    '.page-counter',
+    '#toast-container',
+    '#toast-container div'
+  ].join(',');
+
+  function isExcludedFromFontScaling(el) {
+    if (!el || el.nodeType !== 1) return true;
+    var tag = el.tagName;
+    if (tag === 'CANVAS' || tag === 'SVG' || tag === 'PATH' || tag === 'SCRIPT' || tag === 'STYLE') return true;
+    if (el.id === 'canvas-container' || el.id === 'whiteboard-canvas' || el.id === 'whiteboard-overlay') return true;
+    if (el.id === 'tanboard-offline-chip' || el.closest('#tanboard-offline-chip')) return true;
+    if (el.classList.contains('tb-missing-asset-placeholder') || el.closest('.tb-missing-resource-banner')) return true;
+    return false;
+  }
+
+  function applyBoardFontScaleToDom(scale) {
+    if (!document.body) return;
+    var nodes;
+    try {
+      nodes = document.body.querySelectorAll(FONT_SCALE_SELECTOR);
+    } catch (_) {
+      return;
+    }
+
+    var toUpdate = [];
+    // Pass 1: capture baseline font sizes BEFORE mutating any element (prevents compounding).
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (isExcludedFromFontScaling(el)) continue;
+      var baseFs = el.getAttribute('data-tb-base-fs');
+      if (!baseFs) {
+        var prevInline = el.style.getPropertyValue('font-size');
+        var prevPriority = el.style.getPropertyPriority('font-size');
+        if (el.getAttribute('data-tb-scaled') === '1') {
+          el.style.removeProperty('font-size');
+        }
+        var computed = parseFloat(window.getComputedStyle(el).fontSize);
+        if (prevInline && el.getAttribute('data-tb-scaled') === '1') {
+          el.style.setProperty('font-size', prevInline, prevPriority);
+        }
+        if (Number.isFinite(computed) && computed > 0) {
+          baseFs = String(computed);
+          el.setAttribute('data-tb-base-fs', baseFs);
+        } else {
+          continue;
+        }
+      }
+      toUpdate.push({ el: el, base: parseFloat(baseFs) });
+    }
+
+    // Pass 2: apply scaled font-size (or restore original when scale ~ 1.0).
+    var isDefault = Math.abs(scale - 1.0) <= 0.01;
+    for (var j = 0; j < toUpdate.length; j++) {
+      var item = toUpdate[j];
+      if (!Number.isFinite(item.base) || item.base <= 0) continue;
+      if (isDefault) {
+        if (item.el.getAttribute('data-tb-scaled') === '1') {
+          item.el.style.removeProperty('font-size');
+          item.el.removeAttribute('data-tb-scaled');
+          var orig = item.el.getAttribute('data-tb-orig-fs');
+          if (orig !== null) {
+            if (orig) item.el.style.setProperty('font-size', orig, item.el.getAttribute('data-tb-orig-fs-prio') || '');
+            item.el.removeAttribute('data-tb-orig-fs');
+            item.el.removeAttribute('data-tb-orig-fs-prio');
+          }
+        }
+      } else {
+        if (item.el.getAttribute('data-tb-scaled') !== '1') {
+          item.el.setAttribute('data-tb-orig-fs', item.el.style.getPropertyValue('font-size') || '');
+          item.el.setAttribute('data-tb-orig-fs-prio', item.el.style.getPropertyPriority('font-size') || '');
+          item.el.setAttribute('data-tb-scaled', '1');
+        }
+        var scaledPx = Math.max(7, Math.min(48, item.base * scale));
+        item.el.style.setProperty('font-size', scaledPx.toFixed(2) + 'px', 'important');
+      }
+    }
+  }
+
+  function scheduleFontScaleApply() {
+    if (fontScaleDebounceTimer) clearTimeout(fontScaleDebounceTimer);
+    fontScaleDebounceTimer = setTimeout(function () {
+      applyBoardFontScaleToDom(state.fontScale);
+    }, 60);
+  }
+
   function applyFontScale(scale) {
     var numeric = Number(scale);
     if (!Number.isFinite(numeric) || numeric < 0.75 || numeric > 1.8) numeric = 1.0;
     state.fontScale = numeric;
     document.documentElement.style.setProperty('--tanboard-font-scale', String(numeric));
+    scheduleFontScaleApply();
+  }
+
+  function hideOfflineBanner() {
+    if (offlineBannerTimer) {
+      clearTimeout(offlineBannerTimer);
+      offlineBannerTimer = null;
+    }
+    var chip = document.getElementById('tanboard-offline-chip');
+    if (chip) {
+      chip.classList.remove('tanboard-offline-banner-visible');
+    }
+  }
+
+  function showOfflineBannerTemporarily() {
+    ensureOfflineChip();
+    var chip = document.getElementById('tanboard-offline-chip');
+    if (!chip) return;
+    if (offlineBannerTimer) clearTimeout(offlineBannerTimer);
+    chip.classList.add('tanboard-offline-banner-visible');
+    offlineBannerTimer = setTimeout(hideOfflineBanner, OFFLINE_BANNER_DURATION_MS);
   }
 
   function applyOnlineState(online) {
-    state.online = Boolean(online);
-    document.documentElement.classList.toggle('tanboard-offline', !state.online);
+    var isNowOnline = Boolean(online);
+    var shouldAnnounceOffline = !isNowOnline && (lastOnlineState === null || lastOnlineState === true);
+    state.online = isNowOnline;
+    lastOnlineState = isNowOnline;
+    document.documentElement.classList.toggle('tanboard-offline', !isNowOnline);
     ensureOfflineChip();
+    if (isNowOnline) {
+      hideOfflineBanner();
+    } else if (shouldAnnounceOffline) {
+      showOfflineBannerTemporarily();
+    }
   }
 
   function ensureOfflineChip() {
@@ -211,6 +466,149 @@
     chip.textContent = state.lang === 'en'
       ? 'Offline mode — local changes are saved on device'
       : 'وضع عدم الاتصال — يتم حفظ التغييرات محلياً على الجهاز';
+  }
+
+  // ---- Undownloaded resource placeholders (in original panels/dropdowns) ----
+
+  function getMissingResourceCopy() {
+    if (state.lang === 'en') {
+      return {
+        badge: 'Download',
+        banner: 'Some resources are not downloaded yet',
+        button: 'Download now'
+      };
+    }
+    return {
+      badge: 'يتطلب تحميل',
+      banner: 'بعض الموارد غير محمّلة بعد على جهازك',
+      button: 'تحميل الموارد'
+    };
+  }
+
+  function ensureMissingBannerForContainer(container) {
+    if (!container) return;
+    var copy = getMissingResourceCopy();
+    var banner = container.querySelector(':scope > .tb-missing-resource-banner');
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.className = 'tb-missing-resource-banner';
+      var label = document.createElement('span');
+      label.className = 'tb-missing-resource-label';
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tb-missing-resource-btn';
+      btn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (window.TanBoardBridge && typeof window.TanBoardBridge.openResourceSettings === 'function') {
+          window.TanBoardBridge.openResourceSettings();
+        }
+      });
+      banner.appendChild(label);
+      banner.appendChild(btn);
+      container.insertBefore(banner, container.firstChild);
+    }
+    var lbl = banner.querySelector('.tb-missing-resource-label');
+    if (lbl) lbl.textContent = '⬇️ ' + copy.banner;
+    var actionBtn = banner.querySelector('.tb-missing-resource-btn');
+    if (actionBtn) actionBtn.textContent = copy.button;
+  }
+
+  function markImageAsMissing(img) {
+    if (!img || img.tagName !== 'IMG') return;
+    var src = img.getAttribute('src') || '';
+    if (!src || src.indexOf('data:') === 0 || src.indexOf('blob:') === 0) return;
+    if (img.dataset.tbMissingMarked === '1') return;
+    img.dataset.tbMissingMarked = '1';
+    img.style.display = 'none';
+
+    var parent = img.parentElement;
+    if (!parent) return;
+
+    var copy = getMissingResourceCopy();
+    var placeholder = document.createElement('span');
+    placeholder.className = 'tb-missing-asset-placeholder';
+    placeholder.setAttribute('data-tb-missing-src', src);
+    placeholder.title = copy.banner;
+    placeholder.innerHTML = '<span>⬇️</span><span class="tb-missing-asset-text">' + copy.badge + '</span>';
+    parent.insertBefore(placeholder, img);
+
+    var menu = parent.closest('#stamp-dropdown-menu, #encouragement-dropdown-menu, #room-dropdown-menu, #games-dropdown-menu, .dropdown-menu');
+    if (menu) {
+      ensureMissingBannerForContainer(menu);
+    }
+  }
+
+  function scanBrokenImages() {
+    if (!document.body) return;
+    var imgs = document.body.querySelectorAll('img');
+    for (var i = 0; i < imgs.length; i++) {
+      var img = imgs[i];
+      var src = img.getAttribute('src') || '';
+      if (!src || src.indexOf('data:') === 0 || src.indexOf('blob:') === 0) continue;
+      if (img.complete && img.naturalWidth === 0) {
+        markImageAsMissing(img);
+      }
+    }
+  }
+
+  function refreshMissingResourceLabels() {
+    var copy = getMissingResourceCopy();
+    var texts = document.querySelectorAll('.tb-missing-asset-text');
+    for (var i = 0; i < texts.length; i++) {
+      texts[i].textContent = copy.badge;
+    }
+    var banners = document.querySelectorAll('.tb-missing-resource-banner');
+    for (var j = 0; j < banners.length; j++) {
+      var lbl = banners[j].querySelector('.tb-missing-resource-label');
+      if (lbl) lbl.textContent = '⬇️ ' + copy.banner;
+      var btn = banners[j].querySelector('.tb-missing-resource-btn');
+      if (btn) btn.textContent = copy.button;
+    }
+  }
+
+  function retryMissingImages() {
+    var marked = document.querySelectorAll('img[data-tb-missing-marked="1"]');
+    for (var i = 0; i < marked.length; i++) {
+      var img = marked[i];
+      var origSrc = img.getAttribute('src');
+      if (!origSrc) continue;
+      delete img.dataset.tbMissingMarked;
+      img.style.display = '';
+      var placeholder = img.parentElement ? img.parentElement.querySelector('.tb-missing-asset-placeholder') : null;
+      if (placeholder) placeholder.remove();
+      img.setAttribute('src', origSrc);
+    }
+    setTimeout(function () {
+      scanBrokenImages();
+      // Remove banners whose menus have no remaining missing placeholders.
+      var banners = document.querySelectorAll('.tb-missing-resource-banner');
+      for (var k = 0; k < banners.length; k++) {
+        var menu = banners[k].parentElement;
+        if (menu && !menu.querySelector('.tb-missing-asset-placeholder')) {
+          banners[k].remove();
+        }
+      }
+    }, 600);
+  }
+
+  function installImageErrorListener() {
+    document.addEventListener('error', function (ev) {
+      var target = ev.target;
+      if (target && target.tagName === 'IMG') {
+        markImageAsMissing(target);
+      }
+    }, true);
+  }
+
+  function installFontScaleObserver() {
+    if (fontScaleObserver || typeof MutationObserver !== 'function' || !document.body) return;
+    fontScaleObserver = new MutationObserver(function () {
+      if (Math.abs(state.fontScale - 1.0) > 0.01) {
+        scheduleFontScaleApply();
+      }
+    });
+    fontScaleObserver.observe(document.body, { childList: true, subtree: true });
   }
 
   function applySessionConfig(cfg) {
@@ -227,10 +625,14 @@
     }
   }
 
+  // ---- Snapshot Capture & Restore (StateManager.saveProjectState / loadProjectState) ----
+
   function captureBoardSnapshot() {
     try {
       var data = null;
-      if (window.stateManager && typeof window.stateManager.serialize === 'function') {
+      if (window.stateManager && typeof window.stateManager.saveProjectState === 'function') {
+        data = window.stateManager.saveProjectState();
+      } else if (window.stateManager && typeof window.stateManager.serialize === 'function') {
         data = window.stateManager.serialize();
       } else if (window.stateManager && typeof window.stateManager.exportState === 'function') {
         data = window.stateManager.exportState();
@@ -248,7 +650,7 @@
           currentPageIndex: Number(window.currentPageIndex || 0)
         };
       }
-      if (data === null) {
+      if (data === null || data === undefined) {
         var lsKeys = ['tanboard_pages', 'sapah_board_pages', 'boardState'];
         for (var i = 0; i < lsKeys.length; i++) {
           var raw = localStorage.getItem(lsKeys[i]);
@@ -258,26 +660,85 @@
           }
         }
       }
-      return data;
-    } catch (_) {
+      return data === undefined ? null : data;
+    } catch (e) {
+      if (typeof console !== 'undefined' && console.warn) {
+        console.warn('TanBoard captureBoardSnapshot failed:', e);
+      }
       return null;
     }
   }
 
+  function applyRestoreNow(parsed, rawJson) {
+    if (window.stateManager && typeof window.stateManager.loadProjectState === 'function') {
+      var result = window.stateManager.loadProjectState(typeof rawJson === 'string' ? rawJson : parsed);
+      if (result && typeof result.then === 'function') {
+        result.catch(function (err) {
+          if (typeof console !== 'undefined' && console.warn) {
+            console.warn('TanBoard loadProjectState failed:', err);
+          }
+        });
+      }
+      state.dirty = false;
+      pendingSnapshotToRestore = null;
+      return true;
+    }
+    if (window.stateManager && typeof window.stateManager.deserialize === 'function') {
+      window.stateManager.deserialize(parsed);
+      state.dirty = false;
+      pendingSnapshotToRestore = null;
+      return true;
+    }
+    return false;
+  }
+
   function restoreBoardSnapshot(snapshotJson) {
+    if (!snapshotJson || snapshotJson === '{}' || snapshotJson === 'null') {
+      pendingSnapshotToRestore = null;
+      state.dirty = false;
+      return true;
+    }
+    var rawStr = typeof snapshotJson === 'string' ? snapshotJson : '';
     var parsed = typeof snapshotJson === 'string' ? safeJsonParse(snapshotJson, null) : snapshotJson;
-    if (!parsed) return false;
+    if (!parsed || (typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).length === 0)) {
+      pendingSnapshotToRestore = null;
+      state.dirty = false;
+      return true;
+    }
     try {
-      if (window.stateManager && typeof window.stateManager.deserialize === 'function') {
-        window.stateManager.deserialize(parsed);
-        state.dirty = false;
+      if (applyRestoreNow(parsed, rawStr)) {
         return true;
       }
       if (parsed.storageKey && typeof parsed.raw === 'string') {
         localStorage.setItem(parsed.storageKey, parsed.raw);
+        state.dirty = false;
+        document.dispatchEvent(new CustomEvent('tanboard:snapshot-loaded', { detail: parsed }));
+        return true;
       }
-      state.dirty = false;
-      document.dispatchEvent(new CustomEvent('tanboard:snapshot-loaded', { detail: parsed }));
+      // StateManager may not be constructed yet while main.js finishes boot: retry briefly.
+      pendingSnapshotToRestore = { parsed: parsed, rawStr: rawStr, attempts: 0 };
+      if (!restoreRetryTimer) {
+        restoreRetryTimer = setInterval(function () {
+          if (!pendingSnapshotToRestore) {
+            clearInterval(restoreRetryTimer);
+            restoreRetryTimer = null;
+            return;
+          }
+          pendingSnapshotToRestore.attempts++;
+          try {
+            if (applyRestoreNow(pendingSnapshotToRestore.parsed, pendingSnapshotToRestore.rawStr)) {
+              clearInterval(restoreRetryTimer);
+              restoreRetryTimer = null;
+              return;
+            }
+          } catch (_) {}
+          if (pendingSnapshotToRestore.attempts >= 25) {
+            pendingSnapshotToRestore = null;
+            clearInterval(restoreRetryTimer);
+            restoreRetryTimer = null;
+          }
+        }, 200);
+      }
       return true;
     } catch (_) {
       return false;
@@ -484,8 +945,28 @@
       state.dirty = true;
     },
     captureSnapshot: captureBoardSnapshot,
-    restoreSnapshot: restoreBoardSnapshot
+    restoreSnapshot: restoreBoardSnapshot,
+    rescanResources: retryMissingImages
   };
+
+  // Pre-seed sapah_lang BEFORE main.js runs its top-level init!
+  (function preSeedFromHost() {
+    ensureInjectedStyles();
+    suppressLegacyLoader();
+    var host = getHost();
+    if (host && typeof host.getSessionContext === 'function') {
+      var ctx = safeJsonParse(host.getSessionContext(), null);
+      if (ctx && ctx.language) {
+        syncLegacyLanguageStorage(ctx.language);
+      }
+      if (ctx && ctx.fontScale != null) {
+        var sc = Number(ctx.fontScale);
+        if (Number.isFinite(sc) && sc >= 0.75 && sc <= 1.8) {
+          document.documentElement.style.setProperty('--tanboard-font-scale', String(sc));
+        }
+      }
+    }
+  })();
 
   // Native host -> WebView event hooks
   window.addEventListener('online', function () { applyOnlineState(true); });
@@ -493,6 +974,9 @@
   document.addEventListener('tanboard:apply-config', function (e) { applySessionConfig(e.detail); });
   document.addEventListener('tanboard:network-state', function (e) {
     applyOnlineState(e.detail && typeof e.detail.online === 'boolean' ? e.detail.online : navigator.onLine);
+  });
+  document.addEventListener('tanboard:resources-ready', function () {
+    retryMissingImages();
   });
   document.addEventListener('tanboard:load-board', function (e) {
     if (e.detail && e.detail.boardId != null) state.boardId = String(e.detail.boardId);
@@ -503,7 +987,11 @@
     window.TanBoardBridge.saveBoard(undefined, reqId);
   });
 
+  installImageErrorListener();
+
   function bootstrapFromHost() {
+    ensureInjectedStyles();
+    suppressLegacyLoader();
     var host = getHost();
     if (host && typeof host.getSessionContext === 'function') {
       var ctx = safeJsonParse(host.getSessionContext(), null);
@@ -512,6 +1000,9 @@
       applyOnlineState(navigator.onLine !== false);
     }
     ensureOfflineChip();
+    installFontScaleObserver();
+    setTimeout(scanBrokenImages, 700);
+    setTimeout(scheduleFontScaleApply, 500);
   }
 
   if (document.readyState === 'loading') {

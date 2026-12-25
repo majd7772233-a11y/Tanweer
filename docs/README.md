@@ -14,7 +14,8 @@
 | [Simulations Integration](SIMULATIONS_INTEGRATION.md)                             | خدمة المحاكاة المستقلة وتكامل Android                           |
 | [Homework System v2](HOMEWORK_SYSTEM_V2.md)                                       | نظام الواجبات الذكية والتصحيح والتقارير (v2)                     |
 | [Picomatch security patch](../server/vendor/picomatch/UPSTREAM_SECURITY_PATCH.md) | نطاق التصحيح الأمني المحلي وحدوده                               |
-| [Change Log 1.2.0](../Change%20Log/1.2.0.md)                                      | سجل تغييرات الإصدار 1.2.0                                       |
+| [Change Log 1.2.2](../Change%20Log/1.2.2.md)                                      | سجل تغييرات الإصدار 1.2.2 (السبورة التفاعلية TanBoard)          |
+| [Change Log 1.2.0](../Change%20Log/1.2.0.md)                                      | سجل تغييرات الإصدار 1.2.0 (تاريخي)                              |
 
 ## الأرشيف التاريخي
 

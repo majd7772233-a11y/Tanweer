@@ -296,7 +296,7 @@ fun TanBoardShareSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        stringResource(R.string.tanboard_share_assignments_error, assignmentsError),
+                                        stringResource(R.string.tanboard_share_assignments_error),
                                         fontSize = tanweerTextSize(12f),
                                         color = WarmAmber,
                                         modifier = Modifier.weight(1f)
@@ -351,7 +351,11 @@ fun TanBoardShareSheet(
                     }
 
                     if (!errorMsg.isNullOrBlank()) {
-                        Text(errorMsg.orEmpty(), color = RubyRed, fontSize = tanweerTextSize(12f))
+                        Text(
+                            stringResource(R.string.tanboard_share_js_failed_msg),
+                            color = RubyRed,
+                            fontSize = tanweerTextSize(12f)
+                        )
                     }
 
                     Button(
@@ -417,7 +421,11 @@ fun TanBoardShareSheet(
                     }
 
                     if (!errorMsg.isNullOrBlank()) {
-                        Text(errorMsg.orEmpty(), color = RubyRed, fontSize = tanweerTextSize(12f))
+                        Text(
+                            stringResource(R.string.tanboard_share_js_failed_msg),
+                            color = RubyRed,
+                            fontSize = tanweerTextSize(12f)
+                        )
                     }
 
                     Button(

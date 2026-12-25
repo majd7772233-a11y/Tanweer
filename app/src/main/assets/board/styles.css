@@ -134,9 +134,6 @@ body {
   cursor: crosshair;
   touch-action: none;
   z-index: 4; /* Explicitly place canvas on top of map (z-index: 3) and background */
-  transform: translateZ(0);
-  backface-visibility: hidden;
-  contain: paint;
 }
 
 #whiteboard-overlay {
@@ -146,9 +143,6 @@ body {
   height: 100%;
   pointer-events: none;
   z-index: 5;
-  transform: translateZ(0);
-  backface-visibility: hidden;
-  contain: paint;
 }
 
 .board-background {

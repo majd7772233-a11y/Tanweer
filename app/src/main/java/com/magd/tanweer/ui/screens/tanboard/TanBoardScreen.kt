@@ -12,9 +12,15 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -22,9 +28,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,6 +149,17 @@ fun TanBoardScreen(
     var activeExternalRoomCode by remember { mutableStateOf<String?>(null) }
     var previousOwnerId by remember { mutableStateOf(ownerId) }
     var isPageReady by remember { mutableStateOf(false) }
+    var minSplashElapsed by remember { mutableStateOf(false) }
+    var maxSplashElapsed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(550L)
+        minSplashElapsed = true
+    }
+    LaunchedEffect(Unit) {
+        delay(8_000L)
+        maxSplashElapsed = true
+    }
+    val showSplashOverlay = !((isPageReady && minSplashElapsed) || maxSplashElapsed)
     var showBoardsSheet by remember { mutableStateOf(false) }
     var showResourceSheet by remember { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
@@ -643,12 +665,17 @@ fun TanBoardScreen(
         )
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MidnightBackground)
-            .imePadding()
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MidnightBackground)
+                .imePadding()
+        ) {
         // Compact glass top control bar (all interactive targets >= 48.dp)
         Row(
             modifier = Modifier
@@ -876,6 +903,73 @@ fun TanBoardScreen(
                         }
                     }
                 )
+            }
+        }
+        }
+
+        // Custom Tanweer-branded splash shown immediately when opening TanBoard
+        AnimatedVisibility(
+            visible = showSplashOverlay,
+            exit = fadeOut(animationSpec = tween(durationMillis = 350)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(MidnightBackground, MidnightSurface, MidnightBackground)
+                        )
+                    )
+                    .testTag("tanboard_splash_overlay"),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.padding(horizontal = 32.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(104.dp)
+                            .clip(CircleShape)
+                            .background(CyanAccent.copy(alpha = 0.14f))
+                            .border(2.dp, CyanAccent.copy(alpha = 0.55f), CircleShape)
+                            .padding(6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.tanweer_logo_1790347505073),
+                            contentDescription = stringResource(R.string.tanboard_splash_title),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.tanboard_splash_title),
+                        fontSize = tanweerTextSize(20f),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = stringResource(R.string.tanboard_splash_subtitle),
+                        fontSize = tanweerTextSize(13f),
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        color = CyanAccent,
+                        trackColor = CyanAccent.copy(alpha = 0.18f),
+                        modifier = Modifier
+                            .width(180.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                    )
+                }
             }
         }
     }

@@ -33,15 +33,16 @@ import com.magd.tanweer.data.model.SyncState
 import com.magd.tanweer.ui.theme.*
 
 /**
- * The global sync banner is intentionally silent for initial/background loading and success.
- * Explicit refresh gets a short-lived busy banner; offline and error states remain actionable.
+ * The global sync banner stays completely silent during background loading, refreshing, and success
+ * so cached data stays front and center without distracting banners on every screen entry.
+ * Only offline and error states remain visible for recovery.
  */
 fun shouldShowSyncStatusBar(syncState: SyncState): Boolean = when (syncState) {
-    is SyncState.Refreshing,
     is SyncState.OfflineCached,
     is SyncState.Error -> true
     is SyncState.Idle,
     is SyncState.Loading,
+    is SyncState.Refreshing,
     is SyncState.Success -> false
 }
 

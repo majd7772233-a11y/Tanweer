@@ -14,8 +14,8 @@ class SyncStatusBarVisibilityPolicyTest {
     }
 
     @Test
-    fun explicitRefreshShowsOnlyWhileRefreshIsInProgress() {
-        assertTrue(shouldShowSyncStatusBar(SyncState.Refreshing))
+    fun backgroundRefreshRemainsSilentWhileCachedContentShows() {
+        assertFalse(shouldShowSyncStatusBar(SyncState.Refreshing))
         assertFalse(shouldShowSyncStatusBar(SyncState.Success(lastSyncedAt = 200L)))
     }
 

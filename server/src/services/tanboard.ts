@@ -965,6 +965,13 @@ export async function handlePostSessionOps(
   if (!session) {
     return errorResponse('SESSION_NOT_FOUND', 'جلسة المشاركة غير موجودة.', 404);
   }
+  if (session.external_room_code) {
+    return errorResponse(
+      'EXTERNAL_ROOM_OPS_MANAGED_BY_PROVIDER',
+      'عمليات الرسم للغرف الخارجية تُدار حصراً داخل واجهة Spahboard الرسمية ولا يمكن إرسالها عبر مسار Tanweer القديم.',
+      409
+    );
+  }
   if (session.status !== 'ACTIVE') {
     return errorResponse('SESSION_CLOSED', 'تم إنهاء جلسة المشاركة ولا يمكن إرسال تعديلات جديدة.', 409);
   }
@@ -1109,6 +1116,13 @@ export async function handleGetSessionOps(
     .bind(sessionId).first<SessionRow>();
   if (!session) {
     return errorResponse('SESSION_NOT_FOUND', 'جلسة المشاركة غير موجودة.', 404);
+  }
+  if (session.external_room_code) {
+    return errorResponse(
+      'EXTERNAL_ROOM_OPS_MANAGED_BY_PROVIDER',
+      'عمليات الرسم للغرف الخارجية تُدار حصراً داخل واجهة Spahboard الرسمية ولا يمكن قراءتها عبر مسار Tanweer القديم.',
+      409
+    );
   }
   const member = await isActiveGroupMember(user.userId, session.group_id, env.DB);
   if (!member && live.role !== Role.ADMIN && live.role !== Role.SYSTEM_OWNER) {
