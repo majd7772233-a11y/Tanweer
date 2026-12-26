@@ -785,6 +785,36 @@ describe('TanBoard boards, permissions, sharing & conflict handling', () => {
     expect(extGetHost.status).toBe(409);
     expect(((await extGetHost.json()) as any).error.code).toBe('EXTERNAL_ROOM_OPS_MANAGED_BY_PROVIDER');
 
+    // Outsider MUST receive 403 before 409 on external room mode & ops endpoints
+    const extModeOutsider = await handleUpdateShareSessionMode(
+      sessionId,
+      outsider,
+      jsonReq('PATCH', `https://t/api/v1/tanboard/sessions/${sessionId}/mode`, { mode: 'VIEW_ONLY' }),
+      env
+    );
+    expect(extModeOutsider.status).toBe(403);
+    expect(((await extModeOutsider.json()) as any).error.code).toBe('FORBIDDEN');
+
+    const extPostOutsider = await handlePostSessionOps(
+      sessionId,
+      outsider,
+      jsonReq('POST', `https://t/api/v1/tanboard/sessions/${sessionId}/ops`, {
+        ops: [{ clientOpId: 'op-ext-out-1', opType: 'STROKE', payloadJson: '{"x":9}', baseVersion: boardVersionBefore }],
+      }),
+      env
+    );
+    expect(extPostOutsider.status).toBe(403);
+    expect(((await extPostOutsider.json()) as any).error.code).toBe('FORBIDDEN_NOT_MEMBER');
+
+    const extGetOutsider = await handleGetSessionOps(
+      sessionId,
+      outsider,
+      new Request(`https://t/api/v1/tanboard/sessions/${sessionId}/ops?afterSeq=0`),
+      env
+    );
+    expect(extGetOutsider.status).toBe(403);
+    expect(((await extGetOutsider.json()) as any).error.code).toBe('FORBIDDEN_NOT_MEMBER');
+
     // Reject oversized snapshot > 512 KiB
     const oversized = JSON.stringify({ data: 'x'.repeat(512 * 1024 + 10) });
     const bigRes = await handleCreateTanBoard(

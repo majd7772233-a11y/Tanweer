@@ -70,6 +70,8 @@ object SchoolHierarchy {
             GradeInfo(12, getGradeName(12), listOf("A", "B", "C"))
         )
 
+    val curriculumGradeIds: List<Int> = (0..12).toList()
+
     fun getSectionArabicName(sectionCode: String): String {
         return when (sectionCode.uppercase()) {
             "A" -> AppLocaleManager.str(R.string.school_section_a, "أ")
@@ -82,6 +84,11 @@ object SchoolHierarchy {
 
     fun getGradeName(gradeId: Int): String {
         return when (gradeId) {
+            0 -> AppLocaleManager.str(R.string.school_grade_0, "رياض الأطفال")
+            1 -> AppLocaleManager.str(R.string.school_grade_1, "الصف الأول")
+            2 -> AppLocaleManager.str(R.string.school_grade_2, "الصف الثاني")
+            3 -> AppLocaleManager.str(R.string.school_grade_3, "الصف الثالث")
+            4 -> AppLocaleManager.str(R.string.school_grade_4, "الصف الرابع")
             5 -> AppLocaleManager.str(R.string.school_grade_5, "الصف الخامس")
             6 -> AppLocaleManager.str(R.string.school_grade_6, "الصف السادس")
             7 -> AppLocaleManager.str(R.string.school_grade_7, "الصف السابع")
@@ -619,7 +626,35 @@ data class BookItem(
     val fileUrl: String = "",
     val thumbnailUrl: String? = null,
     val subjectName: String = "",
-    val subjectIcon: String = "📕"
+    val subjectIcon: String = "📕",
+    val bookFamilyId: String = "",
+    val editionId: String = "",
+    val editionLabel: String = "",
+    val publicationYear: Int? = null,
+    val curriculumYear: String? = null,
+    val track: String = "GENERAL",
+    val partNumber: Int? = null,
+    val bookType: String = "STUDENT",
+    val language: String = "ar",
+    val sizeBytes: Long = 0L,
+    val sha256: String? = null,
+    val pageCount: Int = 0,
+    val originalFileName: String? = null,
+    val originalTitle: String = "",
+    val sourceName: String? = null,
+    val releaseTag: String? = null,
+    val reviewStatus: String = "CONFIRMED",
+    val reviewReason: String? = null,
+    val needsReview: Boolean = false,
+    val isDefaultEdition: Boolean = true,
+    val supersededByEditionId: String? = null,
+    val availableEditionsCount: Int = 1,
+    val hasNewerEdition: Boolean = false,
+    val readingProgressPercent: Int = 0,
+    val isFavorite: Boolean = false,
+    val isPinnedOffline: Boolean = false,
+    val isDownloadedOffline: Boolean = false,
+    val lastOpenedAt: Long = 0L
 )
 
 // GitHub auto-generated catalog.json models for tanweer-books

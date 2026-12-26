@@ -514,6 +514,53 @@
     if (actionBtn) actionBtn.textContent = copy.button;
   }
 
+  function classifyMissingAsset(src) {
+    var host = getHost();
+    if (host && typeof host.classifyResourceStatus === 'function') {
+      try {
+        var parsed = safeJsonParse(host.classifyResourceStatus(src), null);
+        if (parsed && parsed.status) return parsed;
+      } catch (_) {}
+    }
+    return { status: 'UNKNOWN', packId: '', isInstalled: false, reason: 'bridge_unavailable' };
+  }
+
+  function getStatusSpecificCopy(status) {
+    var isEn = String(state.language || 'ar').toLowerCase().indexOf('en') === 0;
+    switch (status) {
+      case 'UNINSTALLED_PACK':
+        return getMissingResourceCopy();
+      case 'CORRUPT_FILE':
+        return {
+          icon: '⚠️',
+          badge: isEn ? 'Corrupt file' : 'ملف تالف',
+          banner: isEn ? 'A resource file appears corrupted and needs repair.' : 'يبدو أن ملف مورد تالف ويحتاج إعادة تثبيت.',
+          showBanner: true
+        };
+      case 'MISSING_FILE':
+        return {
+          icon: '📄',
+          badge: isEn ? 'Missing file' : 'ملف مفقود',
+          banner: isEn ? 'A resource file is missing from storage.' : 'ملف مورد مفقود من التخزين المحلي.',
+          showBanner: true
+        };
+      case 'INVALID_URL':
+        return {
+          icon: '🚫',
+          badge: isEn ? 'Blocked URL' : 'رابط غير صالح',
+          banner: isEn ? 'Resource URL was blocked for safety.' : 'تم حجب رابط مورد غير صالح.',
+          showBanner: false
+        };
+      default:
+        return {
+          icon: '❓',
+          badge: isEn ? 'Unavailable' : 'غير متوفر',
+          banner: isEn ? 'This item is currently unavailable.' : 'هذا العنصر غير متوفر حالياً.',
+          showBanner: false
+        };
+    }
+  }
+
   function markImageAsMissing(img) {
     if (!img || img.tagName !== 'IMG') return;
     var src = img.getAttribute('src') || '';
@@ -525,17 +572,21 @@
     var parent = img.parentElement;
     if (!parent) return;
 
-    var copy = getMissingResourceCopy();
+    var info = classifyMissingAsset(src);
+    var copy = getStatusSpecificCopy(info.status);
     var placeholder = document.createElement('span');
     placeholder.className = 'tb-missing-asset-placeholder';
     placeholder.setAttribute('data-tb-missing-src', src);
+    placeholder.setAttribute('data-tb-missing-status', info.status);
     placeholder.title = copy.banner;
-    placeholder.innerHTML = '<span>⬇️</span><span class="tb-missing-asset-text">' + copy.badge + '</span>';
+    placeholder.innerHTML = '<span>' + (copy.icon || '⬇️') + '</span><span class="tb-missing-asset-text">' + copy.badge + '</span>';
     parent.insertBefore(placeholder, img);
 
-    var menu = parent.closest('#stamp-dropdown-menu, #encouragement-dropdown-menu, #room-dropdown-menu, #games-dropdown-menu, .dropdown-menu');
-    if (menu) {
-      ensureMissingBannerForContainer(menu);
+    if (info.status === 'UNINSTALLED_PACK' || copy.showBanner) {
+      var menu = parent.closest('#stamp-dropdown-menu, #encouragement-dropdown-menu, #room-dropdown-menu, #games-dropdown-menu, .dropdown-menu');
+      if (menu) {
+        ensureMissingBannerForContainer(menu);
+      }
     }
   }
 
@@ -669,15 +720,34 @@
     }
   }
 
-  function applyRestoreNow(parsed, rawJson) {
+  function scheduleRestoreRetry(parsed, rawJson, attempts) {
+    var nextAttempt = (attempts || 0) + 1;
+    if (nextAttempt > 5) return;
+    pendingSnapshotToRestore = { parsed: parsed, rawStr: rawJson, attempts: nextAttempt };
+    setTimeout(function () {
+      if (!pendingSnapshotToRestore) return;
+      try {
+        applyRestoreNow(pendingSnapshotToRestore.parsed, pendingSnapshotToRestore.rawStr, pendingSnapshotToRestore.attempts);
+      } catch (_) {}
+    }, 350 * nextAttempt);
+  }
+
+  function applyRestoreNow(parsed, rawJson, attempts) {
     if (window.stateManager && typeof window.stateManager.loadProjectState === 'function') {
       var result = window.stateManager.loadProjectState(typeof rawJson === 'string' ? rawJson : parsed);
       if (result && typeof result.then === 'function') {
-        result.catch(function (err) {
+        result.then(function () {
+          state.dirty = false;
+          pendingSnapshotToRestore = null;
+          document.dispatchEvent(new CustomEvent('tanboard:snapshot-loaded', { detail: { ok: true } }));
+        }).catch(function (err) {
+          state.dirty = true;
           if (typeof console !== 'undefined' && console.warn) {
             console.warn('TanBoard loadProjectState failed:', err);
           }
+          scheduleRestoreRetry(parsed, rawJson, attempts || 0);
         });
+        return true;
       }
       state.dirty = false;
       pendingSnapshotToRestore = null;
@@ -797,9 +867,33 @@
       if (typeof host.reportSaveSkipped === 'function') {
         try { host.reportSaveSkipped(reqId, 'PAYLOAD_TOO_LARGE'); } catch (_) {}
       }
-      document.dispatchEvent(new CustomEvent('tanboard:save-ack', {
-        detail: { requestId: reqId, ok: false, error: 'PAYLOAD_TOO_LARGE', byteLength: bytes, maxBytes: MAX_SNAPSHOT_BYTES }
-      }));
+      var dispatchTooLarge = function (gzipBytes) {
+        var detail = {
+          requestId: reqId,
+          ok: false,
+          error: 'PAYLOAD_TOO_LARGE',
+          byteLength: bytes,
+          gzipBytes: gzipBytes,
+          maxBytes: MAX_SNAPSHOT_BYTES
+        };
+        document.dispatchEvent(new CustomEvent('tanboard:snapshot-too-large', { detail: detail }));
+        document.dispatchEvent(new CustomEvent('tanboard:save-ack', { detail: detail }));
+      };
+      if (typeof CompressionStream === 'function' && typeof Blob === 'function' && typeof Response === 'function') {
+        try {
+          var cs = new CompressionStream('gzip');
+          var compressedStream = new Blob([json]).stream().pipeThrough(cs);
+          new Response(compressedStream).arrayBuffer().then(function (buf) {
+            dispatchTooLarge(buf.byteLength);
+          }).catch(function () {
+            dispatchTooLarge(null);
+          });
+        } catch (_) {
+          dispatchTooLarge(null);
+        }
+      } else {
+        dispatchTooLarge(null);
+      }
       return Promise.resolve({ ok: false, requestId: reqId, error: 'PAYLOAD_TOO_LARGE', byteLength: bytes });
     }
 

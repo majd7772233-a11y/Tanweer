@@ -127,7 +127,11 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
     private val db = TanweerDatabase.getInstance(application)
     private val networkHealthMonitor = NetworkHealthMonitor.getInstance(application)
     val networkRecoveryCenter = NetworkRecoveryCenter.getInstance(application)
-    val repository = TanweerRepository(db, networkMonitor = networkHealthMonitor)
+    val repository = TanweerRepository(
+        db,
+        networkMonitor = networkHealthMonitor,
+        appContext = application.applicationContext
+    )
     val homeworkV2Repository = com.magd.tanweer.data.repository.HomeworkV2Repository(db)
 
     val networkEnvironment: StateFlow<NetworkEnvironmentSnapshot> = networkHealthMonitor.environmentFlow
@@ -2230,6 +2234,42 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
                     onResult?.invoke(false, message)
                 }
             }
+        }
+    }
+
+    // Phase 2: Family-grouped textbook catalog & per-user edition preferences/flags
+    fun observeLibraryBookFamilies(userId: String) =
+        repository.observeLibraryBookFamilies(userId)
+
+    fun observeEditionsForFamily(familyId: String) =
+        repository.observeEditionsForFamily(familyId)
+
+    fun observeReadingStatesForUser(userId: String) =
+        repository.observeAllReadingStatesForUser(userId)
+
+    fun setUserPreferredEdition(userId: String, bookFamilyId: String, editionId: String) {
+        viewModelScope.launch {
+            repository.setUserPreferredEdition(userId, bookFamilyId, editionId)
+        }
+    }
+
+    fun toggleBookFavorite(userId: String, editionId: String) {
+        viewModelScope.launch {
+            repository.toggleBookFavorite(userId, editionId)
+        }
+    }
+
+    fun toggleBookPinOffline(userId: String, editionId: String, onDone: ((Boolean) -> Unit)? = null) {
+        viewModelScope.launch {
+            val pinned = repository.toggleBookPinOffline(userId, editionId)
+            onDone?.invoke(pinned)
+        }
+    }
+
+    fun claimLegacyReadingRecordsForUser(userId: String, onDone: (() -> Unit)? = null) {
+        viewModelScope.launch {
+            repository.claimLegacyReadingRecordsForUser(userId)
+            onDone?.invoke()
         }
     }
 

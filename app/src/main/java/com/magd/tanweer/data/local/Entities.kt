@@ -240,15 +240,19 @@ data class ChatMessageEntity(
     val attachmentDurationMs: Long? = null
 )
 
-@Entity(tableName = "book_reading_state")
+@Entity(tableName = "book_reading_state", primaryKeys = ["userId", "bookId"])
 data class BookReadingStateEntity(
-    @PrimaryKey val bookId: String,
+    val bookId: String,
     val lastPage: Int = 0,
     val zoom: Float = 1.0f,
     val theme: String = "LIGHT",
     val totalStudySeconds: Long = 0L,
     val uniquePagesCount: Int = 1,
-    val lastReadAt: Long = System.currentTimeMillis()
+    val lastReadAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "'__legacy_unassigned__'")
+    val userId: String = LEGACY_UNASSIGNED_USER_ID,
+    @ColumnInfo(defaultValue = "''")
+    val editionId: String = ""
 )
 
 @Entity(tableName = "book_drawings")
@@ -257,7 +261,11 @@ data class BookDrawingEntity(
     val bookId: String,
     val pageIndex: Int,
     val strokesJson: String,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "'__legacy_unassigned__'")
+    val userId: String = LEGACY_UNASSIGNED_USER_ID,
+    @ColumnInfo(defaultValue = "''")
+    val editionId: String = ""
 )
 
 @Entity(tableName = "book_bookmarks")
@@ -266,7 +274,11 @@ data class BookBookmarkEntity(
     val bookId: String,
     val pageIndex: Int,
     val title: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "'__legacy_unassigned__'")
+    val userId: String = LEGACY_UNASSIGNED_USER_ID,
+    @ColumnInfo(defaultValue = "''")
+    val editionId: String = ""
 )
 
 @Entity(tableName = "book_notes")
@@ -275,7 +287,11 @@ data class BookNoteEntity(
     val bookId: String,
     val pageIndex: Int,
     val noteText: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "'__legacy_unassigned__'")
+    val userId: String = LEGACY_UNASSIGNED_USER_ID,
+    @ColumnInfo(defaultValue = "''")
+    val editionId: String = ""
 )
 
 @Entity(tableName = "book_vocabulary")
@@ -285,17 +301,23 @@ data class BookVocabularyEntity(
     val word: String,
     val meaning: String,
     val pageIndex: Int,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "'__legacy_unassigned__'")
+    val userId: String = LEGACY_UNASSIGNED_USER_ID,
+    @ColumnInfo(defaultValue = "''")
+    val editionId: String = ""
 )
 
 @Entity(tableName = "book_extracted_pages")
 data class BookExtractedPageEntity(
-    @PrimaryKey val id: String, // "${bookId}_${pageIndex}"
+    @PrimaryKey val id: String, // "${editionId}_${pageIndex}"
     val bookId: String,
     val pageIndex: Int,
     val extractedText: String,
     val extractionType: String = "PDFBOX",
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "''")
+    val editionId: String = ""
 )
 
 @Entity(tableName = "cached_sync_meta")

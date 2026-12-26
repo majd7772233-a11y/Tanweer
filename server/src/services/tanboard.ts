@@ -890,6 +890,9 @@ export async function handleUpdateShareSessionMode(
   if (!session) {
     return errorResponse('SESSION_NOT_FOUND', 'جلسة المشاركة غير موجودة.', 404);
   }
+  if (!(await canHostManageSession(user, session, env.DB))) {
+    return errorResponse('FORBIDDEN', 'تغيير وضع المشاركة مقتصر على المعلم المضيف أو الإدارة.', 403);
+  }
   if (session.external_room_code) {
     return errorResponse(
       'EXTERNAL_MODE_MANAGED_BY_PROVIDER',
@@ -899,9 +902,6 @@ export async function handleUpdateShareSessionMode(
   }
   if (session.status !== 'ACTIVE') {
     return errorResponse('SESSION_CLOSED', 'جلسة المشاركة مغلقة بالفعل.', 409);
-  }
-  if (!(await canHostManageSession(user, session, env.DB))) {
-    return errorResponse('FORBIDDEN', 'تغيير وضع المشاركة مقتصر على المعلم المضيف أو الإدارة.', 403);
   }
 
   const body = await parseJsonBody<{ mode?: string }>(request);
@@ -965,6 +965,10 @@ export async function handlePostSessionOps(
   if (!session) {
     return errorResponse('SESSION_NOT_FOUND', 'جلسة المشاركة غير موجودة.', 404);
   }
+  const member = await isActiveGroupMember(user.userId, session.group_id, env.DB);
+  if (!member && live.role !== Role.ADMIN && live.role !== Role.SYSTEM_OWNER) {
+    return errorResponse('FORBIDDEN_NOT_MEMBER', 'لست عضواً نشطاً في هذه الشعبة.', 403);
+  }
   if (session.external_room_code) {
     return errorResponse(
       'EXTERNAL_ROOM_OPS_MANAGED_BY_PROVIDER',
@@ -974,11 +978,6 @@ export async function handlePostSessionOps(
   }
   if (session.status !== 'ACTIVE') {
     return errorResponse('SESSION_CLOSED', 'تم إنهاء جلسة المشاركة ولا يمكن إرسال تعديلات جديدة.', 409);
-  }
-
-  const member = await isActiveGroupMember(user.userId, session.group_id, env.DB);
-  if (!member && live.role !== Role.ADMIN && live.role !== Role.SYSTEM_OWNER) {
-    return errorResponse('FORBIDDEN_NOT_MEMBER', 'لست عضواً نشطاً في هذه الشعبة.', 403);
   }
 
   const isHost = session.host_user_id === user.userId || live.role === Role.ADMIN || live.role === Role.SYSTEM_OWNER;
@@ -1117,16 +1116,16 @@ export async function handleGetSessionOps(
   if (!session) {
     return errorResponse('SESSION_NOT_FOUND', 'جلسة المشاركة غير موجودة.', 404);
   }
+  const member = await isActiveGroupMember(user.userId, session.group_id, env.DB);
+  if (!member && live.role !== Role.ADMIN && live.role !== Role.SYSTEM_OWNER) {
+    return errorResponse('FORBIDDEN_NOT_MEMBER', 'لست عضواً نشطاً في هذه الشعبة.', 403);
+  }
   if (session.external_room_code) {
     return errorResponse(
       'EXTERNAL_ROOM_OPS_MANAGED_BY_PROVIDER',
       'عمليات الرسم للغرف الخارجية تُدار حصراً داخل واجهة Spahboard الرسمية ولا يمكن قراءتها عبر مسار Tanweer القديم.',
       409
     );
-  }
-  const member = await isActiveGroupMember(user.userId, session.group_id, env.DB);
-  if (!member && live.role !== Role.ADMIN && live.role !== Role.SYSTEM_OWNER) {
-    return errorResponse('FORBIDDEN_NOT_MEMBER', 'لست عضواً نشطاً في هذه الشعبة.', 403);
   }
 
   const url = new URL(request.url);

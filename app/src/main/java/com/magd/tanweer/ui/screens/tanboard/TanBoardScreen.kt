@@ -5,11 +5,13 @@ import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.work.WorkInfo
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -149,17 +151,24 @@ fun TanBoardScreen(
     var activeExternalRoomCode by remember { mutableStateOf<String?>(null) }
     var previousOwnerId by remember { mutableStateOf(ownerId) }
     var isPageReady by remember { mutableStateOf(false) }
+    var pageLoadError by remember { mutableStateOf<String?>(null) }
+    var splashAttempt by remember { mutableIntStateOf(0) }
     var minSplashElapsed by remember { mutableStateOf(false) }
     var maxSplashElapsed by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(splashAttempt) {
+        minSplashElapsed = false
+        maxSplashElapsed = false
         delay(550L)
         minSplashElapsed = true
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(splashAttempt) {
         delay(8_000L)
-        maxSplashElapsed = true
+        if (!isPageReady) {
+            maxSplashElapsed = true
+        }
     }
-    val showSplashOverlay = !((isPageReady && minSplashElapsed) || maxSplashElapsed)
+    val showLoadErrorOverlay = pageLoadError != null || (maxSplashElapsed && !isPageReady)
+    val showSplashOverlay = !showLoadErrorOverlay && !(isPageReady && minSplashElapsed)
     var showBoardsSheet by remember { mutableStateOf(false) }
     var showResourceSheet by remember { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
@@ -318,6 +327,31 @@ fun TanBoardScreen(
     // Load teacher assignments for one-tap gateway room registration
     LaunchedEffect(ownerId, canHost) {
         refreshAssignments()
+    }
+
+    // Notify WebView whenever any TanBoard resource pack finishes installing via WorkManager
+    LaunchedEffect(context) {
+        val succeededIds = mutableSetOf<String>()
+        var initialized = false
+        TanBoardResourceWorker.observeAllWorkInfos(context).collect { infos ->
+            val currentSucceeded = infos.filter { it.state == WorkInfo.State.SUCCEEDED }.map { it.id.toString() }.toSet()
+            if (!initialized) {
+                succeededIds.addAll(currentSucceeded)
+                initialized = true
+                return@collect
+            }
+            val newlySucceeded = currentSucceeded - succeededIds
+            if (newlySucceeded.isNotEmpty()) {
+                succeededIds.addAll(newlySucceeded)
+                resourceManager.refreshVersionsFromPrefs()
+                webViewRef?.post {
+                    webViewRef?.evaluateJavascript(
+                        "document.dispatchEvent(new CustomEvent('tanboard:resources-ready'));",
+                        null
+                    )
+                }
+            }
+        }
     }
 
     // Structured periodic polling of active shared rooms while screen is open and online
@@ -845,9 +879,36 @@ fun TanBoardScreen(
                                 return true
                             }
 
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                super.onReceivedError(view, request, error)
+                                if (request?.isForMainFrame == true) {
+                                    isPageReady = false
+                                    pageLoadError = error?.description?.toString()?.takeIf { it.isNotBlank() }
+                                        ?: "MAIN_FRAME_ERROR"
+                                }
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                errorResponse: WebResourceResponse?
+                            ) {
+                                super.onReceivedHttpError(view, request, errorResponse)
+                                if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 400) {
+                                    isPageReady = false
+                                    pageLoadError = "HTTP_${errorResponse?.statusCode}"
+                                }
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
+                                if (pageLoadError != null) return
                                 isPageReady = true
+                                maxSplashElapsed = false
                                 val currentUrl = url.orEmpty()
                                 if (currentUrl.startsWith("https://${TanBoardPathPolicy.LOCAL_HOST}")) {
                                     pushHostConfig(view)
@@ -969,6 +1030,72 @@ fun TanBoardScreen(
                             .height(4.dp)
                             .clip(RoundedCornerShape(999.dp))
                     )
+                }
+            }
+        }
+
+        // Honest error / timeout overlay — never reveal a blank WebView when the page failed to boot
+        AnimatedVisibility(
+            visible = showLoadErrorOverlay,
+            exit = fadeOut(animationSpec = tween(durationMillis = 250)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MidnightBackground)
+                    .testTag("tanboard_load_error_overlay"),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(horizontal = 32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ErrorOutline,
+                        contentDescription = null,
+                        tint = WarmAmber,
+                        modifier = Modifier.size(52.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.tanboard_load_error_title),
+                        fontSize = tanweerTextSize(18f),
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = stringResource(R.string.tanboard_load_error_subtitle),
+                        fontSize = tanweerTextSize(13f),
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(top = 8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                pageLoadError = null
+                                isPageReady = false
+                                maxSplashElapsed = false
+                                splashAttempt++
+                                webViewRef?.reload()
+                            },
+                            modifier = Modifier.testTag("tanboard_retry_load_button")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.common_retry))
+                        }
+                        OutlinedButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("tanboard_error_back_button")
+                        ) {
+                            Text(stringResource(R.string.pdf_back_btn))
+                        }
+                    }
                 }
             }
         }

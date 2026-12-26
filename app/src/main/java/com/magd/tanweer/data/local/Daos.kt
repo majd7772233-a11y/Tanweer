@@ -488,6 +488,15 @@ interface BookDao {
 
 @Dao
 interface BookReadingDao {
+    @Query("SELECT * FROM book_reading_state WHERE bookId = :bookId AND userId = :userId LIMIT 1")
+    fun getReadingStateForUser(bookId: String, userId: String): Flow<BookReadingStateEntity?>
+
+    @Query("SELECT * FROM book_reading_state WHERE bookId = :bookId AND userId = :userId LIMIT 1")
+    suspend fun getReadingStateSyncForUser(bookId: String, userId: String): BookReadingStateEntity?
+
+    @Query("SELECT * FROM book_reading_state WHERE userId = :userId ORDER BY lastReadAt DESC")
+    fun observeAllReadingStatesForUser(userId: String): Flow<List<BookReadingStateEntity>>
+
     @Query("SELECT * FROM book_reading_state WHERE bookId = :bookId LIMIT 1")
     fun getReadingState(bookId: String): Flow<BookReadingStateEntity?>
 
@@ -497,6 +506,9 @@ interface BookReadingDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveReadingState(state: BookReadingStateEntity)
 
+    @Query("SELECT * FROM book_bookmarks WHERE bookId = :bookId AND userId = :userId ORDER BY pageIndex ASC")
+    fun getBookmarksForUser(bookId: String, userId: String): Flow<List<BookBookmarkEntity>>
+
     @Query("SELECT * FROM book_bookmarks WHERE bookId = :bookId ORDER BY pageIndex ASC")
     fun getBookmarks(bookId: String): Flow<List<BookBookmarkEntity>>
 
@@ -505,6 +517,9 @@ interface BookReadingDao {
 
     @Query("DELETE FROM book_bookmarks WHERE id = :id")
     suspend fun deleteBookmark(id: String)
+
+    @Query("SELECT * FROM book_notes WHERE bookId = :bookId AND userId = :userId ORDER BY pageIndex ASC, createdAt ASC, id ASC")
+    fun getNotesForUser(bookId: String, userId: String): Flow<List<BookNoteEntity>>
 
     @Query("SELECT * FROM book_notes WHERE bookId = :bookId ORDER BY pageIndex ASC, createdAt ASC, id ASC")
     fun getNotes(bookId: String): Flow<List<BookNoteEntity>>
@@ -518,6 +533,9 @@ interface BookReadingDao {
     @Query("DELETE FROM book_notes WHERE id = :id")
     suspend fun deleteNote(id: String)
 
+    @Query("SELECT * FROM book_vocabulary WHERE bookId = :bookId AND userId = :userId ORDER BY pageIndex ASC")
+    fun getVocabularyForUser(bookId: String, userId: String): Flow<List<BookVocabularyEntity>>
+
     @Query("SELECT * FROM book_vocabulary WHERE bookId = :bookId ORDER BY pageIndex ASC")
     fun getVocabulary(bookId: String): Flow<List<BookVocabularyEntity>>
 
@@ -526,6 +544,12 @@ interface BookReadingDao {
 
     @Query("DELETE FROM book_vocabulary WHERE id = :id")
     suspend fun deleteVocabulary(id: String)
+
+    @Query("SELECT * FROM book_drawings WHERE bookId = :bookId AND userId = :userId")
+    fun getDrawingsForUser(bookId: String, userId: String): Flow<List<BookDrawingEntity>>
+
+    @Query("SELECT * FROM book_drawings WHERE bookId = :bookId AND userId = :userId")
+    suspend fun getDrawingsSyncForUser(bookId: String, userId: String): List<BookDrawingEntity>
 
     @Query("SELECT * FROM book_drawings WHERE bookId = :bookId")
     fun getDrawings(bookId: String): Flow<List<BookDrawingEntity>>
@@ -536,17 +560,54 @@ interface BookReadingDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveDrawing(drawing: BookDrawingEntity)
 
+    @Query("DELETE FROM book_drawings WHERE bookId = :bookId AND pageIndex = :pageIndex AND userId = :userId")
+    suspend fun clearDrawingForPageForUser(bookId: String, pageIndex: Int, userId: String)
+
     @Query("DELETE FROM book_drawings WHERE bookId = :bookId AND pageIndex = :pageIndex")
     suspend fun clearDrawingForPage(bookId: String, pageIndex: Int)
 
     @Query("SELECT * FROM book_extracted_pages WHERE bookId = :bookId AND pageIndex = :pageIndex LIMIT 1")
     suspend fun getExtractedPage(bookId: String, pageIndex: Int): BookExtractedPageEntity?
 
+    @Query("SELECT * FROM book_extracted_pages WHERE (editionId = :editionId OR bookId = :editionId) AND instr(LOWER(extractedText), LOWER(:query)) > 0 ORDER BY pageIndex ASC LIMIT 100")
+    suspend fun searchExtractedPages(editionId: String, query: String): List<BookExtractedPageEntity>
+
+    @Query("SELECT COUNT(*) FROM book_extracted_pages WHERE editionId = :editionId OR bookId = :editionId")
+    suspend fun countExtractedPages(editionId: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertExtractedPage(page: BookExtractedPageEntity)
 
     @Query("DELETE FROM book_extracted_pages WHERE bookId = :bookId")
     suspend fun clearExtractedPages(bookId: String)
+
+    @Query("SELECT COUNT(*) FROM book_reading_state WHERE userId = '__legacy_unassigned__'")
+    suspend fun countLegacyUnassignedReadingStates(): Int
+
+    @Query("UPDATE OR IGNORE book_reading_state SET userId = :targetUserId WHERE userId = '__legacy_unassigned__'")
+    suspend fun claimLegacyReadingStates(targetUserId: String)
+
+    @Query("UPDATE book_bookmarks SET userId = :targetUserId WHERE userId = '__legacy_unassigned__'")
+    suspend fun claimLegacyBookmarks(targetUserId: String)
+
+    @Query("UPDATE book_notes SET userId = :targetUserId WHERE userId = '__legacy_unassigned__'")
+    suspend fun claimLegacyNotes(targetUserId: String)
+
+    @Query("UPDATE book_vocabulary SET userId = :targetUserId WHERE userId = '__legacy_unassigned__'")
+    suspend fun claimLegacyVocabulary(targetUserId: String)
+
+    @Query("UPDATE book_drawings SET userId = :targetUserId WHERE userId = '__legacy_unassigned__'")
+    suspend fun claimLegacyDrawings(targetUserId: String)
+
+    @Transaction
+    suspend fun claimAllLegacyRecordsForUser(targetUserId: String) {
+        require(targetUserId.isNotBlank() && targetUserId != LEGACY_UNASSIGNED_USER_ID)
+        claimLegacyReadingStates(targetUserId)
+        claimLegacyBookmarks(targetUserId)
+        claimLegacyNotes(targetUserId)
+        claimLegacyVocabulary(targetUserId)
+        claimLegacyDrawings(targetUserId)
+    }
 }
 
 @Dao

@@ -246,6 +246,81 @@ class TanBoardResourceManager(
         }
     }
 
+    /**
+     * Classifies a board resource path into a precise status so the UI never labels
+     * corrupt, missing, or invalid URLs as "needs download".
+     */
+    fun classifyResourceStatus(relativePath: String): String {
+        val raw = relativePath.trim()
+        val json = JSONObject()
+        if (raw.isEmpty() || raw.contains("://") && !raw.startsWith("https://${TanBoardPathPolicy.LOCAL_HOST}/")) {
+            return json
+                .put("status", "INVALID_URL")
+                .put("packId", "")
+                .put("isInstalled", false)
+                .put("reason", "external_or_empty")
+                .toString()
+        }
+        val stripped = raw
+            .removePrefix("https://${TanBoardPathPolicy.LOCAL_HOST}/board/")
+            .removePrefix("https://${TanBoardPathPolicy.LOCAL_HOST}/")
+            .substringBefore("?")
+            .substringBefore("#")
+        val normalized = TanBoardPathPolicy.normalizeRelativePath(stripped)
+            ?: return json
+                .put("status", "INVALID_URL")
+                .put("packId", "")
+                .put("isInstalled", false)
+                .put("reason", "path_rejected")
+                .toString()
+
+        val manifestEntry = _cachedManifest.value?.files?.firstOrNull { it.path == normalized }
+            ?: return json
+                .put("status", "UNKNOWN")
+                .put("packId", "")
+                .put("isInstalled", false)
+                .put("reason", "not_in_manifest")
+                .toString()
+
+        val packId = manifestEntry.packId.id
+        val activeDir = getActiveVersionDir()
+        if (activeDir == null) {
+            return json
+                .put("status", "UNINSTALLED_PACK")
+                .put("packId", packId)
+                .put("isInstalled", false)
+                .put("reason", "no_active_version")
+                .toString()
+        }
+        val candidate = TanBoardPathPolicy.resolveConfinedFile(activeDir, manifestEntry.path)
+        if (candidate == null || !candidate.isFile) {
+            val packSummary = getPackSummaries().firstOrNull { it.packId == manifestEntry.packId }
+            val status = if (packSummary != null && !packSummary.isInstalled) "UNINSTALLED_PACK" else "MISSING_FILE"
+            return json
+                .put("status", status)
+                .put("packId", packId)
+                .put("isInstalled", false)
+                .put("reason", if (status == "UNINSTALLED_PACK") "pack_not_installed" else "file_absent")
+                .toString()
+        }
+        val verified = isInstalledFileVerified(activeDir, manifestEntry.path, manifestEntry.sizeBytes, manifestEntry.sha256)
+        return if (verified) {
+            json
+                .put("status", "INSTALLED")
+                .put("packId", packId)
+                .put("isInstalled", true)
+                .put("reason", "verified")
+                .toString()
+        } else {
+            json
+                .put("status", "CORRUPT_FILE")
+                .put("packId", packId)
+                .put("isInstalled", false)
+                .put("reason", "hash_or_size_mismatch")
+                .toString()
+        }
+    }
+
     private fun isInstalledFileVerified(activeDir: File?, relativePath: String, expectedSize: Long, expectedSha256: String): Boolean {
         if (activeDir == null) return false
         val local = TanBoardPathPolicy.resolveConfinedFile(activeDir, relativePath) ?: return false

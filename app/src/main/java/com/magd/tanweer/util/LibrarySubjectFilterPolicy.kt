@@ -7,30 +7,12 @@ package com.magd.tanweer.util
  * absorbs a sub-subject merely because its identifier contains the parent ID.
  */
 object LibrarySubjectFilterPolicy {
-    private val aliases = mapOf(
-        "neighborhoods" to "biology",
-        "neighborhoodsactivities" to "biology_act",
-        "chemistryactivities" to "chemistry_act",
-        "physicsactivities" to "physics_act",
-        "englishwork" to "english_work",
-        "englishpupils" to "english"
-    )
-
-    private val subSubjectsByParent = mapOf(
-        "biology" to setOf("biology_act"),
-        "chemistry" to setOf("chemistry_act"),
-        "physics" to setOf("physics_act"),
-        "english" to setOf("english_work")
-    )
-
     /** Normalize complete, known aliases only; never infer a subject from a substring. */
-    fun canonicalSubjectId(rawSubjectId: String): String {
-        val key = rawSubjectId.trim().lowercase().replace("-", "_")
-        return aliases[key] ?: key
-    }
+    fun canonicalSubjectId(rawSubjectId: String): String =
+        SubjectNormalizer.normalizeKey(rawSubjectId)
 
     fun subSubjectIds(parentSubjectId: String): Set<String> =
-        subSubjectsByParent[canonicalSubjectId(parentSubjectId)].orEmpty()
+        SubjectNormalizer.subSubjectIds(parentSubjectId)
 
     fun hasAvailableSubSubjects(
         parentSubjectId: String,

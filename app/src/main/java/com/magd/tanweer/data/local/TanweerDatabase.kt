@@ -43,9 +43,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HomeworkComposerDraftEntity::class,
         StudentContentProgressEntity::class,
         TanBoardEntity::class,
-        TanBoardPendingOpEntity::class
+        TanBoardPendingOpEntity::class,
+        BookCatalogSnapshotEntity::class,
+        BookFamilyEntity::class,
+        BookEditionEntity::class,
+        LegacyBookMappingEntity::class,
+        UserBookEditionPreferenceEntity::class,
+        UserBookFlagEntity::class,
+        DownloadedEditionFileEntity::class
     ],
-    version = 33,
+    version = 34,
     exportSchema = false
 )
 abstract class TanweerDatabase : RoomDatabase() {
@@ -69,6 +76,7 @@ abstract class TanweerDatabase : RoomDatabase() {
     abstract fun dailyPlanDao(): DailyPlanDao
     abstract fun homeworkV2Dao(): HomeworkV2Dao
     abstract fun tanBoardDao(): TanBoardDao
+    abstract fun libraryCatalogDao(): LibraryCatalogDao
 
     companion object {
         @Volatile
@@ -572,6 +580,127 @@ abstract class TanweerDatabase : RoomDatabase() {
                 )
             }
         }
+
+        val MIGRATION_33_34 = object : Migration(33, 34) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. Catalog v2 snapshot, families, editions, legacy mapping, preferences, flags, and downloaded files.
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `book_catalog_snapshots` (" +
+                        "`snapshotId` TEXT NOT NULL, `schemaVersion` INTEGER NOT NULL, `catalogVersion` TEXT NOT NULL, " +
+                        "`generatedAt` TEXT NOT NULL, `contentHash` TEXT NOT NULL, `etag` TEXT, `lastModified` TEXT, " +
+                        "`releaseTag` TEXT, `totalFamilies` INTEGER NOT NULL, `totalEditions` INTEGER NOT NULL, " +
+                        "`needsReviewCount` INTEGER NOT NULL, `isActive` INTEGER NOT NULL, `isPreviousValid` INTEGER NOT NULL, " +
+                        "`downloadedAt` INTEGER NOT NULL, `validationSummary` TEXT NOT NULL, PRIMARY KEY(`snapshotId`))"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_catalog_snapshots_isActive` ON `book_catalog_snapshots` (`isActive`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_catalog_snapshots_isPreviousValid` ON `book_catalog_snapshots` (`isPreviousValid`)")
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `book_families` (" +
+                        "`bookFamilyId` TEXT NOT NULL, `curriculum` TEXT NOT NULL, `gradeId` INTEGER NOT NULL, " +
+                        "`track` TEXT NOT NULL, `subjectId` TEXT NOT NULL, `subjectNameAr` TEXT NOT NULL, " +
+                        "`subjectNameEn` TEXT NOT NULL, `subjectIcon` TEXT NOT NULL, `titleAr` TEXT NOT NULL, " +
+                        "`titleEn` TEXT NOT NULL, `partNumber` INTEGER, `bookType` TEXT NOT NULL, " +
+                        "`language` TEXT NOT NULL, `status` TEXT NOT NULL, `snapshotId` TEXT NOT NULL, " +
+                        "PRIMARY KEY(`bookFamilyId`))"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_families_snapshotId` ON `book_families` (`snapshotId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_families_gradeId_subjectId` ON `book_families` (`gradeId`, `subjectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_families_track` ON `book_families` (`track`)")
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `book_editions` (" +
+                        "`editionId` TEXT NOT NULL, `bookFamilyId` TEXT NOT NULL, `legacyBookId` TEXT, " +
+                        "`editionLabel` TEXT NOT NULL, `title` TEXT NOT NULL, `originalTitle` TEXT NOT NULL, " +
+                        "`titleEn` TEXT, `publicationYear` INTEGER, `curriculumYear` TEXT, `track` TEXT NOT NULL, " +
+                        "`gradeId` INTEGER NOT NULL, `subjectId` TEXT NOT NULL, `subjectName` TEXT NOT NULL, " +
+                        "`subjectIcon` TEXT NOT NULL, `partNumber` INTEGER, `bookType` TEXT NOT NULL, " +
+                        "`originalFileName` TEXT, `sourceName` TEXT, `downloadUrl` TEXT NOT NULL, " +
+                        "`sizeBytes` INTEGER NOT NULL, `sha256` TEXT, `pageCount` INTEGER NOT NULL, " +
+                        "`language` TEXT NOT NULL, `coverUrl` TEXT, `reviewStatus` TEXT NOT NULL, " +
+                        "`reviewReason` TEXT, `needsReview` INTEGER NOT NULL, `releaseTag` TEXT, " +
+                        "`isDefault` INTEGER NOT NULL, `previousEditionId` TEXT, `supersededByEditionId` TEXT, " +
+                        "`updatedAt` TEXT, `snapshotId` TEXT NOT NULL, PRIMARY KEY(`editionId`))"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_editions_bookFamilyId` ON `book_editions` (`bookFamilyId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_editions_snapshotId` ON `book_editions` (`snapshotId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_editions_gradeId_subjectId` ON `book_editions` (`gradeId`, `subjectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_editions_publicationYear` ON `book_editions` (`publicationYear`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_editions_sha256` ON `book_editions` (`sha256`)")
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `legacy_book_id_mappings` (" +
+                        "`legacyBookId` TEXT NOT NULL, `confirmedEditionId` TEXT, `mappingStatus` TEXT NOT NULL, " +
+                        "`reason` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`legacyBookId`))"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_legacy_book_id_mappings_confirmedEditionId` ON `legacy_book_id_mappings` (`confirmedEditionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_legacy_book_id_mappings_mappingStatus` ON `legacy_book_id_mappings` (`mappingStatus`)")
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `user_book_edition_preferences` (" +
+                        "`userId` TEXT NOT NULL, `bookFamilyId` TEXT NOT NULL, `selectedEditionId` TEXT NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, PRIMARY KEY(`userId`, `bookFamilyId`))"
+                )
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `user_book_flags` (" +
+                        "`userId` TEXT NOT NULL, `editionId` TEXT NOT NULL, `isFavorite` INTEGER NOT NULL, " +
+                        "`isPinnedOffline` INTEGER NOT NULL, `lastOpenedAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`userId`, `editionId`))"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_user_book_flags_userId_isFavorite` ON `user_book_flags` (`userId`, `isFavorite`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_user_book_flags_userId_lastOpenedAt` ON `user_book_flags` (`userId`, `lastOpenedAt`)")
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `downloaded_edition_files` (" +
+                        "`editionId` TEXT NOT NULL, `localPath` TEXT NOT NULL, `sha256` TEXT, " +
+                        "`sizeBytes` INTEGER NOT NULL, `pageCount` INTEGER NOT NULL, `isPinnedOffline` INTEGER NOT NULL, " +
+                        "`lastAccessedAt` INTEGER NOT NULL, `verificationStatus` TEXT NOT NULL, " +
+                        "`verifiedAt` INTEGER NOT NULL, `failureReason` TEXT, PRIMARY KEY(`editionId`))"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_downloaded_edition_files_sha256` ON `downloaded_edition_files` (`sha256`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_downloaded_edition_files_verificationStatus` ON `downloaded_edition_files` (`verificationStatus`)")
+
+                // 2. Rebuild book_reading_state with composite PK(userId, bookId), quarantining legacy rows safely.
+                val readingCols = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`book_reading_state`)").use { c ->
+                    while (c.moveToNext()) readingCols.add(c.getString(1))
+                }
+                if (!readingCols.contains("userId") || !readingCols.contains("editionId")) {
+                    db.execSQL(
+                        "CREATE TABLE IF NOT EXISTS `book_reading_state_v34` (" +
+                            "`bookId` TEXT NOT NULL, `lastPage` INTEGER NOT NULL, `zoom` REAL NOT NULL, " +
+                            "`theme` TEXT NOT NULL, `totalStudySeconds` INTEGER NOT NULL, `uniquePagesCount` INTEGER NOT NULL, " +
+                            "`lastReadAt` INTEGER NOT NULL, `userId` TEXT NOT NULL DEFAULT '__legacy_unassigned__', " +
+                            "`editionId` TEXT NOT NULL DEFAULT '', PRIMARY KEY(`userId`, `bookId`))"
+                    )
+                    if (readingCols.isNotEmpty()) {
+                        db.execSQL(
+                            "INSERT OR IGNORE INTO `book_reading_state_v34` " +
+                                "(`bookId`, `lastPage`, `zoom`, `theme`, `totalStudySeconds`, `uniquePagesCount`, `lastReadAt`, `userId`, `editionId`) " +
+                                "SELECT `bookId`, `lastPage`, `zoom`, `theme`, `totalStudySeconds`, `uniquePagesCount`, `lastReadAt`, '__legacy_unassigned__', '' " +
+                                "FROM `book_reading_state`"
+                        )
+                    }
+                    db.execSQL("DROP TABLE IF EXISTS `book_reading_state`")
+                    db.execSQL("ALTER TABLE `book_reading_state_v34` RENAME TO `book_reading_state`")
+                }
+
+                // 3. Add non-destructive userId/editionId isolation columns to all annotation & extraction tables.
+                val scopedTables = listOf("book_drawings", "book_bookmarks", "book_notes", "book_vocabulary")
+                for (tbl in scopedTables) {
+                    try {
+                        db.execSQL("ALTER TABLE `$tbl` ADD COLUMN `userId` TEXT NOT NULL DEFAULT '__legacy_unassigned__'")
+                    } catch (_: Exception) {}
+                    try {
+                        db.execSQL("ALTER TABLE `$tbl` ADD COLUMN `editionId` TEXT NOT NULL DEFAULT ''")
+                    } catch (_: Exception) {}
+                }
+                try {
+                    db.execSQL("ALTER TABLE `book_extracted_pages` ADD COLUMN `editionId` TEXT NOT NULL DEFAULT ''")
+                } catch (_: Exception) {}
+            }
+        }
         fun getInstance(context: Context): TanweerDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -606,6 +735,7 @@ abstract class TanweerDatabase : RoomDatabase() {
                         MIGRATION_30_31,
                         MIGRATION_31_32,
                         MIGRATION_32_33,
+                        MIGRATION_33_34,
                     )
                     // Never silently erase a user's academic cache on an app downgrade.
                     // Unsupported schema transitions must fail visibly until a preserving

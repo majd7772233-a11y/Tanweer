@@ -33,16 +33,29 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.magd.tanweer.data.local.LEGACY_UNASSIGNED_USER_ID
 import com.magd.tanweer.data.model.BookItem
 import com.magd.tanweer.data.model.SchoolHierarchy
 import com.magd.tanweer.data.model.SyncState
 import com.magd.tanweer.data.pdf.PdfBookManager
 import com.magd.tanweer.ui.TanweerViewModel
+import com.magd.tanweer.util.BookCatalogResolver
 import com.magd.tanweer.util.LibrarySubjectFilterPolicy
+import com.magd.tanweer.util.SubjectNormalizer
 import com.magd.tanweer.ui.components.*
 import com.magd.tanweer.ui.theme.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.platform.testTag
+
+private enum class LibrarySortOption(@StringRes val labelRes: Int) {
+    TITLE(R.string.library_sort_title),
+    SUBJECT(R.string.library_sort_subject),
+    GRADE(R.string.library_sort_grade),
+    EDITION(R.string.library_sort_edition),
+    RECENT(R.string.library_sort_recent)
+}
 
 enum class LibraryViewMode(@StringRes val titleRes: Int, val icon: String, @StringRes val descRes: Int) {
     WOODEN_SHELF(R.string.library_mode_wooden_title, "🪵", R.string.library_mode_wooden_desc),
@@ -66,6 +79,8 @@ fun LibraryScreen(
     val libraryNavigationRequest by viewModel.libraryNavigationRequest.collectAsStateWithLifecycle()
     val pdfManager = remember { PdfBookManager(context) }
 
+    val scope = rememberCoroutineScope()
+    val activeUserId = currentUser?.id?.takeIf { it.isNotBlank() } ?: LEGACY_UNASSIGNED_USER_ID
     var selectedGradeId by remember(currentUser?.gradeId) { mutableIntStateOf(currentUser?.gradeId ?: 10) }
 
     LaunchedEffect(currentUser?.gradeId) {
@@ -76,6 +91,14 @@ fun LibraryScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedSubjectFilter by remember { mutableStateOf<String?>(null) }
     var includeSubSubjects by remember { mutableStateOf(false) }
+    var selectedTrackFilter by remember { mutableStateOf("ALL") }
+    var selectedEditionFilter by remember { mutableStateOf("ALL") }
+    var filterDownloadedOnly by remember { mutableStateOf(false) }
+    var filterFavoritesOnly by remember { mutableStateOf(false) }
+    var filterRecentOnly by remember { mutableStateOf(false) }
+    var selectedSortOption by remember { mutableStateOf(LibrarySortOption.SUBJECT) }
+    var offlineBannerDismissed by remember { mutableStateOf(false) }
+    var legacyUnassignedCount by remember { mutableIntStateOf(0) }
     // DEFAULT VIEW MODE IS WOODEN BOOKSHELF AS REQUESTED
     var currentViewMode by remember { mutableStateOf(LibraryViewMode.WOODEN_SHELF) }
     var isViewModeSheetOpen by remember { mutableStateOf(false) }
@@ -88,13 +111,24 @@ fun LibraryScreen(
         searchQuery = ""
         selectedSubjectFilter = request.subjectId?.let(LibrarySubjectFilterPolicy::canonicalSubjectId)
         includeSubSubjects = false
+        selectedTrackFilter = "ALL"
+        selectedEditionFilter = "ALL"
+        filterDownloadedOnly = false
+        filterFavoritesOnly = false
+        filterRecentOnly = false
         // The destination entry hook already fetched the all-grades catalogue. Do not
         // race it with a second grade-scoped request that would replace its coverage marker.
         viewModel.consumeLibraryNavigationRequest(request.requestId)
     }
 
-    // Fetch all books
-    val allBooks by viewModel.repository.getAllBooks().collectAsStateWithLifecycle(initialValue = emptyList())
+    // Fetch one display card per Book Family scoped to active user preferences
+    val allBooks by remember(viewModel, activeUserId) {
+        viewModel.observeLibraryBookFamilies(activeUserId)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val readingStates by remember(viewModel, activeUserId) {
+        viewModel.observeReadingStatesForUser(activeUserId)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     // Track downloaded books dynamically
     var downloadedBooksMap by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
@@ -114,29 +148,66 @@ fun LibraryScreen(
         }
     }
 
-    LaunchedEffect(allBooks, refreshTrigger) {
+    LaunchedEffect(allBooks, refreshTrigger, activeUserId) {
         withContext(Dispatchers.IO) {
-            val map = allBooks.associate { it.id to pdfManager.isBookDownloaded(it.id) }
+            val map = allBooks.associate {
+                it.id to (it.isDownloadedOffline || pdfManager.isBookDownloaded(it.id))
+            }
             val relTag = viewModel.repository.getStoredBooksReleaseTag()
+            val unassigned = if (activeUserId != LEGACY_UNASSIGNED_USER_ID) {
+                viewModel.repository.countLegacyUnassignedReadingRecords()
+            } else 0
             withContext(Dispatchers.Main) {
                 downloadedBooksMap = map
                 storedReleaseTag = relTag
+                legacyUnassignedCount = unassigned
             }
         }
     }
 
-    val gradeIds = remember { listOf(7, 8, 9, 10, 11, 12, 6, 5) }
-
-    val distinctAllBooks = remember(allBooks) { allBooks.distinctBy { it.id } }
-    val gradeBooks = remember(allBooks, selectedGradeId) {
-        allBooks.filter { it.gradeId == selectedGradeId }.distinctBy { it.id }
+    val gradeIds = remember(allBooks) {
+        val availableFromCatalog = allBooks.map { it.gradeId }.distinct()
+        (SchoolHierarchy.curriculumGradeIds + availableFromCatalog)
+            .distinct()
+            .sorted()
     }
 
-    val filteredBooks = remember(gradeBooks, searchQuery, selectedSubjectFilter, includeSubSubjects) {
-        gradeBooks.filter { book ->
-            val matchesSearch = searchQuery.isBlank() ||
-                    book.title.contains(searchQuery, ignoreCase = true) ||
-                    book.subjectName.contains(searchQuery, ignoreCase = true)
+    val distinctAllBooks = remember(allBooks) { allBooks.distinctBy { it.bookFamilyId.ifBlank { it.id } } }
+    val gradeBooks = remember(allBooks, selectedGradeId) {
+        allBooks.filter { it.gradeId == selectedGradeId }.distinctBy { it.bookFamilyId.ifBlank { it.id } }
+    }
+
+    val availableTracks = remember(gradeBooks) {
+        gradeBooks.map { SubjectNormalizer.normalizeTrack(it.track) }.distinct()
+    }
+    val hasMultipleTracks = availableTracks.size > 1
+
+    val filteredBooks = remember(
+        gradeBooks,
+        searchQuery,
+        selectedSubjectFilter,
+        includeSubSubjects,
+        selectedTrackFilter,
+        selectedEditionFilter,
+        filterDownloadedOnly,
+        filterFavoritesOnly,
+        filterRecentOnly,
+        selectedSortOption,
+        downloadedBooksMap
+    ) {
+        val q = searchQuery.trim()
+        val matched = gradeBooks.filter { book ->
+            val gradeName = SchoolHierarchy.getGradeName(book.gradeId)
+            val matchesSearch = q.isBlank() ||
+                book.title.contains(q, ignoreCase = true) ||
+                book.originalTitle.contains(q, ignoreCase = true) ||
+                (book.originalFileName?.contains(q, ignoreCase = true) == true) ||
+                book.subjectName.contains(q, ignoreCase = true) ||
+                book.track.contains(q, ignoreCase = true) ||
+                SubjectNormalizer.trackDisplayName(book.track).contains(q, ignoreCase = true) ||
+                book.editionLabel.contains(q, ignoreCase = true) ||
+                (book.publicationYear?.toString()?.contains(q) == true) ||
+                gradeName.contains(q, ignoreCase = true)
             val matchesSubject = selectedSubjectFilter?.let { selectedId ->
                 LibrarySubjectFilterPolicy.matches(
                     bookSubjectId = book.subjectId,
@@ -144,9 +215,35 @@ fun LibraryScreen(
                     includeSubSubjects = includeSubSubjects
                 )
             } ?: true
-            matchesSearch && matchesSubject
+            val matchesTrack = selectedTrackFilter == "ALL" ||
+                SubjectNormalizer.normalizeTrack(book.track) == selectedTrackFilter
+            val matchesEdition = when (selectedEditionFilter) {
+                "2017" -> book.publicationYear == 2017 || book.editionLabel.contains("2017")
+                "2014" -> book.publicationYear == 2014 || book.editionLabel.contains("2014")
+                else -> true
+            }
+            val matchesDownloaded = !filterDownloadedOnly || (downloadedBooksMap[book.id] == true)
+            val matchesFavorite = !filterFavoritesOnly || book.isFavorite
+            val matchesRecent = !filterRecentOnly || book.lastOpenedAt > 0L
+            matchesSearch && matchesSubject && matchesTrack && matchesEdition &&
+                matchesDownloaded && matchesFavorite && matchesRecent
+        }
+        when (selectedSortOption) {
+            LibrarySortOption.TITLE -> matched.sortedBy { it.title }
+            LibrarySortOption.SUBJECT -> matched.sortedWith(compareBy({ it.subjectName }, { it.partNumber ?: 0 }, { it.title }))
+            LibrarySortOption.GRADE -> matched.sortedWith(compareBy({ it.gradeId }, { it.subjectName }, { it.title }))
+            LibrarySortOption.EDITION -> matched.sortedWith(compareByDescending<BookItem> { it.publicationYear ?: 0 }.thenBy { it.title })
+            LibrarySortOption.RECENT -> matched.sortedWith(compareByDescending<BookItem> { it.lastOpenedAt }.thenBy { it.title })
         }
     }
+
+    val hasActiveFilter = searchQuery.isNotBlank() ||
+        selectedSubjectFilter != null ||
+        selectedTrackFilter != "ALL" ||
+        selectedEditionFilter != "ALL" ||
+        filterDownloadedOnly ||
+        filterFavoritesOnly ||
+        filterRecentOnly
 
     val distinctSubjects = remember(gradeBooks) {
         gradeBooks
@@ -158,6 +255,14 @@ fun LibraryScreen(
         selectedSubjectFilter?.let {
             LibrarySubjectFilterPolicy.countAvailableSubSubjectBooks(it, availableSubjectIds)
         } ?: 0
+    }
+
+    val startedBooksCount = remember(readingStates) { readingStates.size }
+    val totalPagesReadCount = remember(readingStates) { readingStates.sumOf { it.uniquePagesCount.coerceAtLeast(0) } }
+    val totalStudyMinutes = remember(readingStates) { (readingStates.sumOf { it.totalStudySeconds } / 60L).toInt() }
+    val totalOfflineCount = remember(downloadedBooksMap) { downloadedBooksMap.values.count { it } }
+    val gradeOfflineCount = remember(gradeBooks, downloadedBooksMap) {
+        gradeBooks.count { downloadedBooksMap[it.id] == true }
     }
 
     val currentGradeName = SchoolHierarchy.getGradeName(selectedGradeId)
@@ -220,6 +325,7 @@ fun LibraryScreen(
                                 .border(1.dp, GlassBorderSubtle, RoundedCornerShape(12.dp))
                                 .clickable { isStorageSheetOpen = true }
                                 .padding(horizontal = 9.dp, vertical = 7.dp)
+                                .testTag("library_storage_button")
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(text = "💾", fontSize = tanweerTextSize(13f))
@@ -239,6 +345,7 @@ fun LibraryScreen(
                                 .border(1.dp, CyanAccent, RoundedCornerShape(12.dp))
                                 .clickable { isViewModeSheetOpen = true }
                                 .padding(horizontal = 10.dp, vertical = 7.dp)
+                                .testTag("library_view_mode_button")
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(text = currentViewMode.icon, fontSize = tanweerTextSize(14f))
@@ -262,17 +369,104 @@ fun LibraryScreen(
                             },
                             enabled = !isSyncing,
                             modifier = Modifier
-                                .size(36.dp)
+                                .minimumInteractiveComponentSize()
                                 .clip(CircleShape)
                                 .background(GlassSurface)
+                                .testTag("library_sync_button")
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.common_refresh), tint = if (isSyncing) TextMuted else TextPrimary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.common_refresh), tint = if (isSyncing) TextMuted else TextPrimary, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
             }
 
-            // Grade Selector Scrollable Row
+            // Legacy Unassigned Reading Records Claim Card (non-destructive migration recovery)
+            if (legacyUnassignedCount > 0 && activeUserId != LEGACY_UNASSIGNED_USER_ID) {
+                item {
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        backgroundColor = WarmAmber.copy(alpha = 0.12f),
+                        borderColor = WarmAmber.copy(alpha = 0.5f)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Default.History, contentDescription = null, tint = WarmAmber)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.library_legacy_claim_title),
+                                    fontSize = tanweerTextSize(12f),
+                                    fontWeight = FontWeight.Bold,
+                                    color = WarmAmber
+                                )
+                                Text(
+                                    text = stringResource(R.string.library_legacy_claim_body, legacyUnassignedCount),
+                                    fontSize = tanweerTextSize(11f),
+                                    color = TextSecondary
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    viewModel.claimLegacyReadingRecordsForUser(activeUserId) {
+                                        legacyUnassignedCount = 0
+                                        refreshTrigger++
+                                    }
+                                },
+                                modifier = Modifier.testTag("library_claim_legacy_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.library_legacy_claim_btn),
+                                    fontSize = tanweerTextSize(11f),
+                                    fontWeight = FontWeight.Bold,
+                                    color = WarmAmber
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Compact Real Reading Stats Summary Card
+            if (startedBooksCount > 0 || totalOfflineCount > 0) {
+                item {
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        backgroundColor = GlassSurface,
+                        borderColor = CyanAccent.copy(alpha = 0.25f)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Default.AutoStories, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.library_stats_title),
+                                    fontSize = tanweerTextSize(11f),
+                                    fontWeight = FontWeight.Bold,
+                                    color = CyanAccent
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.library_stats_summary,
+                                        startedBooksCount,
+                                        totalPagesReadCount,
+                                        totalStudyMinutes,
+                                        totalOfflineCount
+                                    ),
+                                    fontSize = tanweerTextSize(11f),
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Grade Selector Scrollable Row (KG + Grades 1..12 dynamic)
             item {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
@@ -290,10 +484,11 @@ fun LibraryScreen(
                             val gName = SchoolHierarchy.getGradeName(gid)
                             val isSelected = gid == selectedGradeId
                             val count = allBooks.count { it.gradeId == gid }
-                            val isCountVerified = librarySyncState is SyncState.Success &&
-                                (librarySyncGradeId == 0 || librarySyncGradeId == gid)
+                            val isCountVerified = (librarySyncState is SyncState.Success &&
+                                (librarySyncGradeId == 0 || librarySyncGradeId == gid)) || count > 0
                             Box(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(if (isSelected) CyanGlow else MidnightSurface)
                                     .border(
@@ -306,6 +501,7 @@ fun LibraryScreen(
                                             selectedGradeId = gid
                                             selectedSubjectFilter = null
                                             includeSubSubjects = false
+                                            selectedTrackFilter = "ALL"
                                             if (!isFullCatalogScopeActive) {
                                                 viewModel.syncBooks(
                                                     gradeId = gid,
@@ -348,7 +544,37 @@ fun LibraryScreen(
                 }
             }
 
-            // Search Bar & Subject Filter
+            // Optional non-intrusive offline suggestion banner (manual only, never auto-downloads)
+            if (!offlineBannerDismissed && gradeBooks.isNotEmpty() && gradeOfflineCount == 0) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(EmeraldGreen.copy(alpha = 0.08f))
+                            .border(1.dp, EmeraldGreen.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.CloudDownload, contentDescription = null, tint = EmeraldGreen, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = stringResource(R.string.library_offline_suggest),
+                            fontSize = tanweerTextSize(11f),
+                            color = TextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { offlineBannerDismissed = true },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.common_cancel), tint = TextMuted, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+
+            // Search Bar, Track/Edition/Status Filters & Sorting
             if (gradeBooks.isNotEmpty()) {
                 item {
                     GlassTextField(
@@ -358,6 +584,116 @@ fun LibraryScreen(
                         placeholder = stringResource(R.string.library_search_placeholder),
                         leadingIcon = Icons.Default.Search
                     )
+                }
+
+                // Track, Edition, Status & Sort Row
+                item {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(CyanGlow)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.library_results_count, filteredBooks.size),
+                                    fontSize = tanweerTextSize(11f),
+                                    fontWeight = FontWeight.Bold,
+                                    color = CyanAccent
+                                )
+                            }
+                        }
+
+                        if (hasMultipleTracks) {
+                            items(listOf("ALL", "SCIENTIFIC", "LITERARY", "GENERAL")) { track ->
+                                if (track == "ALL" || track in availableTracks) {
+                                    val labelRes = when (track) {
+                                        "SCIENTIFIC" -> R.string.library_track_scientific
+                                        "LITERARY" -> R.string.library_track_literary
+                                        "GENERAL" -> R.string.library_track_general
+                                        else -> R.string.library_track_all
+                                    }
+                                    FilterChip(
+                                        selected = selectedTrackFilter == track,
+                                        onClick = { selectedTrackFilter = track },
+                                        label = { Text(stringResource(labelRes), fontSize = tanweerTextSize(11f)) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = PurpleAccent,
+                                            selectedLabelColor = Color.White
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        items(listOf("ALL" to R.string.library_edition_all, "2017" to R.string.library_edition_2017, "2014" to R.string.library_edition_2014)) { (key, res) ->
+                            FilterChip(
+                                selected = selectedEditionFilter == key,
+                                onClick = { selectedEditionFilter = key },
+                                label = { Text(stringResource(res), fontSize = tanweerTextSize(11f)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = WarmAmber,
+                                    selectedLabelColor = TextOnAccent
+                                )
+                            )
+                        }
+
+                        item {
+                            FilterChip(
+                                selected = filterDownloadedOnly,
+                                onClick = { filterDownloadedOnly = !filterDownloadedOnly },
+                                label = { Text(stringResource(R.string.library_filter_downloaded), fontSize = tanweerTextSize(11f)) }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = filterFavoritesOnly,
+                                onClick = { filterFavoritesOnly = !filterFavoritesOnly },
+                                label = { Text(stringResource(R.string.library_filter_favorites), fontSize = tanweerTextSize(11f)) }
+                            )
+                        }
+                        item {
+                            FilterChip(
+                                selected = filterRecentOnly,
+                                onClick = { filterRecentOnly = !filterRecentOnly },
+                                label = { Text(stringResource(R.string.library_filter_recent), fontSize = tanweerTextSize(11f)) }
+                            )
+                        }
+
+                        items(LibrarySortOption.entries) { option ->
+                            FilterChip(
+                                selected = selectedSortOption == option,
+                                onClick = { selectedSortOption = option },
+                                label = { Text(stringResource(option.labelRes), fontSize = tanweerTextSize(11f)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = EmeraldGreen,
+                                    selectedLabelColor = TextOnAccent
+                                )
+                            )
+                        }
+
+                        if (hasActiveFilter) {
+                            item {
+                                TextButton(onClick = {
+                                    searchQuery = ""
+                                    selectedSubjectFilter = null
+                                    includeSubSubjects = false
+                                    selectedTrackFilter = "ALL"
+                                    selectedEditionFilter = "ALL"
+                                    filterDownloadedOnly = false
+                                    filterFavoritesOnly = false
+                                    filterRecentOnly = false
+                                }) {
+                                    Text(stringResource(R.string.library_filter_clear), color = RubyRed, fontSize = tanweerTextSize(11f))
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if (distinctSubjects.size > 1) {
@@ -643,13 +979,16 @@ fun LibraryScreen(
 
         // Storage Management Bottom Sheet
         if (isStorageSheetOpen) {
-            val totalBytes = remember(refreshTrigger, allBooks) { pdfManager.getTotalBooksStorageBytes() }
+            val storageStats = remember(refreshTrigger, allBooks) { pdfManager.getStorageStats() }
+            val totalBytes = storageStats.totalUsedBytes
             val downloadedBooks = remember(allBooks, downloadedBooksMap) {
                 allBooks.filter { downloadedBooksMap[it.id] == true }
             }
             var confirmDeleteAll by remember { mutableStateOf(false) }
             var bookToDelete by remember { mutableStateOf<BookItem?>(null) }
-            var storageSortBy by remember { mutableStateOf("SIZE") } // SIZE, NAME, DATE
+            var storageSortBy by remember { mutableStateOf("SIZE") }
+            var wifiOnlyEnabled by remember { mutableStateOf(pdfManager.isWifiOnlyEnabled()) }
+            var cellularAllowed by remember { mutableStateOf(pdfManager.isCellularAllowed()) }
 
             val sortedDownloadedBooks = remember(downloadedBooks, storageSortBy) {
                 when (storageSortBy) {
@@ -669,7 +1008,7 @@ fun LibraryScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 12.dp)
                         .padding(bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Sheet Header
                     Row(
@@ -704,38 +1043,91 @@ fun LibraryScreen(
                         }
                     }
 
-                    // Total Size Card
+                    // Total Size & Device Free Space Card
                     GlassCard(
                         modifier = Modifier.fillMaxWidth(),
                         backgroundColor = GlassSurface,
                         borderColor = CyanAccent.copy(alpha = 0.3f)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(stringResource(R.string.library_storage_total_label), fontSize = tanweerTextSize(12f), color = TextSecondary)
-                                Text(
-                                    text = pdfManager.formatFileSize(totalBytes),
-                                    fontSize = tanweerTextSize(20f),
-                                    fontWeight = FontWeight.Black,
-                                    color = CyanAccent
-                                )
+                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(stringResource(R.string.library_storage_total_label), fontSize = tanweerTextSize(12f), color = TextSecondary)
+                                    Text(
+                                        text = pdfManager.formatFileSize(totalBytes),
+                                        fontSize = tanweerTextSize(20f),
+                                        fontWeight = FontWeight.Black,
+                                        color = CyanAccent
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(CyanGlow)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(if (totalBytes > 0) R.string.library_storage_safe_pill else R.string.library_storage_none_pill),
+                                        fontSize = tanweerTextSize(11f),
+                                        color = CyanAccent,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(CyanGlow)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            Text(
+                                text = stringResource(R.string.library_storage_free_space, pdfManager.formatFileSize(storageStats.freeDeviceBytes)),
+                                fontSize = tanweerTextSize(11f),
+                                color = TextSecondary
+                            )
+                        }
+                    }
+
+                    // Network Download Policy Controls (Wi-Fi-only default + explicit cellular override)
+                    GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = MidnightBackground) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = stringResource(if (totalBytes > 0) R.string.library_storage_safe_pill else R.string.library_storage_none_pill),
-                                    fontSize = tanweerTextSize(11f),
-                                    color = CyanAccent,
-                                    fontWeight = FontWeight.Bold
+                                    text = stringResource(R.string.library_storage_wifi_only),
+                                    fontSize = tanweerTextSize(12f),
+                                    color = TextPrimary,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Switch(
+                                    checked = wifiOnlyEnabled,
+                                    onCheckedChange = {
+                                        wifiOnlyEnabled = it
+                                        pdfManager.setWifiOnlyEnabled(it)
+                                    }
+                                )
+                            }
+                            if (wifiOnlyEnabled) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.library_storage_allow_cellular),
+                                        fontSize = tanweerTextSize(12f),
+                                        color = TextSecondary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Switch(
+                                        checked = cellularAllowed,
+                                        onCheckedChange = {
+                                            cellularAllowed = it
+                                            pdfManager.setCellularAllowed(it)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -779,17 +1171,18 @@ fun LibraryScreen(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 300.dp),
+                                .heightIn(max = 280.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(sortedDownloadedBooks) { b ->
+                            items(sortedDownloadedBooks, key = { it.id }) { b ->
                                 val fileSize = pdfManager.getBookFileSize(b.id)
+                                val edBadge = b.editionLabel.ifBlank { b.publicationYear?.toString().orEmpty() }
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth(),
                                     backgroundColor = MidnightBackground
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -804,30 +1197,48 @@ fun LibraryScreen(
                                                     text = b.title,
                                                     fontSize = tanweerTextSize(13f),
                                                     fontWeight = FontWeight.Bold,
-                                                    color = TextPrimary
+                                                    color = TextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
-                                                    text = "${b.subjectName} • ${pdfManager.formatFileSize(fileSize)}",
+                                                    text = listOfNotNull(
+                                                        b.subjectName.takeIf { it.isNotBlank() },
+                                                        edBadge.takeIf { it.isNotBlank() },
+                                                        pdfManager.formatFileSize(fileSize)
+                                                    ).joinToString(" • "),
                                                     fontSize = tanweerTextSize(11f),
                                                     color = TextSecondary
                                                 )
                                             }
                                         }
 
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            IconButton(
+                                                onClick = { viewModel.toggleBookPinOffline(activeUserId, b.id) },
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PushPin,
+                                                    contentDescription = stringResource(if (b.isPinnedOffline) R.string.library_unpin_offline else R.string.library_pin_offline),
+                                                    tint = if (b.isPinnedOffline) EmeraldGreen else TextMuted,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+
                                             IconButton(
                                                 onClick = {
                                                     isStorageSheetOpen = false
                                                     viewModel.openBookInPdfReader(b)
                                                 },
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier.minimumInteractiveComponentSize()
                                             ) {
                                                 Icon(Icons.Default.MenuBook, contentDescription = stringResource(R.string.library_storage_read_cd), tint = CyanAccent, modifier = Modifier.size(18.dp))
                                             }
 
                                             IconButton(
                                                 onClick = { bookToDelete = b },
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier.minimumInteractiveComponentSize()
                                             ) {
                                                 Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.library_storage_delete_cd), tint = RubyRed, modifier = Modifier.size(18.dp))
                                             }
@@ -840,17 +1251,18 @@ fun LibraryScreen(
                 }
             }
 
-            // Confirm Delete Single Book Dialog
+            // Confirm Delete Single Book Dialog (notes, bookmarks & progress preserved)
             if (bookToDelete != null) {
                 val b = bookToDelete!!
                 AlertDialog(
                     onDismissRequest = { bookToDelete = null },
                     title = { Text(stringResource(R.string.library_delete_book_title), fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold) },
-                    text = { Text(stringResource(R.string.library_delete_book_body, b.title)) },
+                    text = { Text(stringResource(R.string.library_delete_confirm_body, b.title)) },
                     confirmButton = {
                         Button(
                             onClick = {
                                 pdfManager.deleteBookFile(b.id)
+                                scope.launch { viewModel.repository.removeDownloadedEditionRecord(b.id) }
                                 refreshTrigger++
                                 bookToDelete = null
                                 Toast.makeText(context, context.getString(R.string.library_delete_book_success), Toast.LENGTH_SHORT).show()
@@ -876,6 +1288,9 @@ fun LibraryScreen(
                         Button(
                             onClick = {
                                 val count = pdfManager.deleteAllDownloadedBooks()
+                                scope.launch {
+                                    downloadedBooks.forEach { viewModel.repository.removeDownloadedEditionRecord(it.id) }
+                                }
                                 refreshTrigger++
                                 confirmDeleteAll = false
                                 Toast.makeText(context, context.getString(R.string.library_delete_all_success, count), Toast.LENGTH_SHORT).show()
@@ -893,7 +1308,12 @@ fun LibraryScreen(
         }
         if (selectedBookForDetail != null) {
             val book = selectedBookForDetail!!
+            val familyId = book.bookFamilyId.ifBlank { book.id }
+            val familyEditions by remember(viewModel, familyId) {
+                viewModel.observeEditionsForFamily(familyId)
+            }.collectAsStateWithLifecycle(initialValue = emptyList())
             val isDownloaded = downloadedBooksMap[book.id] == true
+            var confirmDeleteSingleDetail by remember(book.id) { mutableStateOf(false) }
 
             BookDetailsModal(
                 onDismissRequest = { selectedBookForDetail = null },
@@ -908,7 +1328,212 @@ fun LibraryScreen(
                     }
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                // Quick Favorite & Pin-Offline Actions
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.toggleBookFavorite(activeUserId, book.id)
+                            selectedBookForDetail = book.copy(isFavorite = !book.isFavorite)
+                        },
+                        modifier = Modifier.weight(1f).testTag("book_details_favorite_button")
+                    ) {
+                        Icon(
+                            imageVector = if (book.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = null,
+                            tint = if (book.isFavorite) RubyRed else TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(if (book.isFavorite) R.string.library_favorite_remove else R.string.library_favorite_add),
+                            fontSize = tanweerTextSize(11f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.toggleBookPinOffline(activeUserId, book.id) { pinned ->
+                                selectedBookForDetail = book.copy(isPinnedOffline = pinned)
+                            }
+                        },
+                        modifier = Modifier.weight(1f).testTag("book_details_pin_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PushPin,
+                            contentDescription = null,
+                            tint = if (book.isPinnedOffline) EmeraldGreen else TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(if (book.isPinnedOffline) R.string.library_unpin_offline else R.string.library_pin_offline),
+                            fontSize = tanweerTextSize(11f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Metadata details (track, pages, source, needs_review, original filename)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(GlassSurface)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val trackName = SubjectNormalizer.trackDisplayName(book.track)
+                    Text(
+                        text = listOfNotNull(
+                            SchoolHierarchy.getGradeName(book.gradeId),
+                            trackName.takeIf { it.isNotBlank() },
+                            book.pageCount.takeIf { it > 0 }?.let { "$it ص" }
+                        ).joinToString(" • "),
+                        fontSize = tanweerTextSize(11f),
+                        color = CyanAccent,
+                        fontWeight = FontWeight.Medium
+                    )
+                    if (!book.sourceName.isNullOrBlank()) {
+                        Text(
+                            text = stringResource(R.string.library_source_label, book.sourceName.orEmpty()),
+                            fontSize = tanweerTextSize(11f),
+                            color = TextSecondary
+                        )
+                    }
+                    if (book.needsReview) {
+                        Text(
+                            text = stringResource(R.string.library_needs_review_badge),
+                            fontSize = tanweerTextSize(11f),
+                            fontWeight = FontWeight.Bold,
+                            color = WarmAmber
+                        )
+                        if (!book.originalFileName.isNullOrBlank()) {
+                            Text(
+                                text = stringResource(R.string.library_original_name_label, book.originalFileName.orEmpty()),
+                                fontSize = tanweerTextSize(10f),
+                                color = TextMuted
+                            )
+                        }
+                    }
+                }
+
+                // Non-destructive newer edition notice (never auto-switches)
+                if (book.hasNewerEdition) {
+                    val newerLabel = familyEditions.maxByOrNull { it.publicationYear ?: 0 }?.editionLabel ?: "2017"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(WarmAmber.copy(alpha = 0.14f))
+                            .border(1.dp, WarmAmber.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.NewReleases, contentDescription = null, tint = WarmAmber, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = stringResource(R.string.library_newer_edition_available, newerLabel),
+                            fontSize = tanweerTextSize(11f),
+                            color = WarmAmber,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                // Edition Switcher (when the family has 2+ editions)
+                if (familyEditions.size > 1) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.library_edition_switch_title),
+                            fontSize = tanweerTextSize(12f),
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                        familyEditions.forEach { ed ->
+                            val isSelectedEd = ed.editionId == book.id
+                            val isEdDownloaded = pdfManager.isBookDownloaded(ed.editionId)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (isSelectedEd) CyanGlow else MidnightBackground)
+                                    .border(1.dp, if (isSelectedEd) CyanAccent else GlassBorderSubtle, RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        viewModel.setUserPreferredEdition(activeUserId, familyId, ed.editionId)
+                                        val projected = BookCatalogResolver.projectEditionToBookItem(
+                                            edition = ed,
+                                            family = null,
+                                            availableEditionsCount = familyEditions.size,
+                                            hasNewerEdition = (familyEditions.maxOfOrNull { it.publicationYear ?: 0 } ?: 0) > (ed.publicationYear ?: 0)
+                                        ).copy(isDownloadedOffline = isEdDownloaded)
+                                        selectedBookForDetail = projected
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                val hasDuplicateLabels = familyEditions.count {
+                                    it.editionLabel.ifBlank { it.publicationYear?.toString().orEmpty() } ==
+                                        ed.editionLabel.ifBlank { ed.publicationYear?.toString().orEmpty() }
+                                } > 1
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = ed.editionLabel.ifBlank { ed.publicationYear?.toString().orEmpty() },
+                                        fontSize = tanweerTextSize(12f),
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelectedEd) CyanAccent else TextPrimary
+                                    )
+                                    if (hasDuplicateLabels) {
+                                        val disambiguator = when {
+                                            ed.partNumber != null && ed.partNumber > 0 -> stringResource(R.string.book_part_numbered, ed.partNumber)
+                                            !ed.originalFileName.isNullOrBlank() -> ed.originalFileName.orEmpty().removeSuffix(".pdf")
+                                            else -> ed.title
+                                        }
+                                        Text(
+                                            text = disambiguator,
+                                            fontSize = tanweerTextSize(10f),
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (ed.isDefault) {
+                                            Text(
+                                                text = stringResource(R.string.library_edition_default_badge),
+                                                fontSize = tanweerTextSize(10f),
+                                                color = EmeraldGreen
+                                            )
+                                        }
+                                        if (isEdDownloaded) {
+                                            Text(
+                                                text = stringResource(R.string.library_offline_ready_badge),
+                                                fontSize = tanweerTextSize(10f),
+                                                color = CyanAccent
+                                            )
+                                        }
+                                    }
+                                }
+                                if (isSelectedEd) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = CyanAccent, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 GlassButton(
                     text = stringResource(if (isDownloaded) R.string.library_open_read_btn else R.string.library_download_read_btn),
@@ -921,6 +1546,42 @@ fun LibraryScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     testTag = "book_details_open_button"
+                )
+
+                if (isDownloaded) {
+                    TextButton(
+                        onClick = { confirmDeleteSingleDetail = true },
+                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, tint = RubyRed, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.library_delete_book_confirm), color = RubyRed, fontSize = tanweerTextSize(12f))
+                    }
+                }
+            }
+
+            if (confirmDeleteSingleDetail) {
+                AlertDialog(
+                    onDismissRequest = { confirmDeleteSingleDetail = false },
+                    title = { Text(stringResource(R.string.library_delete_book_title), fontSize = tanweerTextSize(16f), fontWeight = FontWeight.Bold) },
+                    text = { Text(stringResource(R.string.library_delete_confirm_body, book.title)) },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                pdfManager.deleteBookFile(book.id)
+                                scope.launch { viewModel.repository.removeDownloadedEditionRecord(book.id) }
+                                refreshTrigger++
+                                confirmDeleteSingleDetail = false
+                                Toast.makeText(context, context.getString(R.string.library_delete_book_success), Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = RubyRed)
+                        ) {
+                            Text(stringResource(R.string.library_delete_book_confirm), color = Color.White)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmDeleteSingleDetail = false }) { Text(stringResource(R.string.common_cancel)) }
+                    }
                 )
             }
         }

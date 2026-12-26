@@ -1453,6 +1453,14 @@ interface GitHubApiService {
     suspend fun getCatalog(
         @Url url: String = "https://raw.githubusercontent.com/majd7772233-a11y/tanweer-books/main/catalog.json"
     ): Response<BooksCatalogResponse>
+
+    @GET
+    suspend fun getCatalogV2Raw(
+        @Url url: String = com.magd.tanweer.data.model.CatalogV2ParserAndValidator.CATALOG_V2_URL,
+        @Header("If-None-Match") ifNoneMatch: String? = null,
+        @Header("If-Modified-Since") ifModifiedSince: String? = null,
+        @Header("Accept") accept: String = "application/json"
+    ): Response<ResponseBody>
 }
 
 object NetworkModule {

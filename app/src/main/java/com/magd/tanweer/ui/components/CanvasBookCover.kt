@@ -13,8 +13,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -302,11 +305,73 @@ fun Canvas3DBookCard(
                 )
 
                 Text(
-                    text = book.edition ?: stringResource(R.string.canvas_book_official_edition),
-                    fontSize = tanweerTextSize(12f),
+                    text = buildString {
+                        append(book.editionLabel.ifBlank { book.edition ?: stringResource(R.string.canvas_book_official_edition) })
+                        if (book.availableEditionsCount > 1) {
+                            append(" • ")
+                            append(stringResource(R.string.library_editions_count, book.availableEditionsCount))
+                        }
+                    },
+                    fontSize = tanweerTextSize(11f),
                     color = TextMuted,
-                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp)
                 )
+
+                // Phase 2 metadata pills: track, part, pinned, favorite, needs_review
+                Row(
+                    modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (book.track == "SCIENTIFIC" || book.track == "LITERARY") {
+                        GlassPill(
+                            text = com.magd.tanweer.util.SubjectNormalizer.trackDisplayName(book.track),
+                            color = WarmAmber,
+                            bgColor = WarmAmber.copy(alpha = 0.16f)
+                        )
+                    }
+                    if (book.isPinnedOffline) {
+                        Icon(
+                            Icons.Default.PushPin,
+                            contentDescription = stringResource(R.string.library_pinned_badge),
+                            tint = EmeraldGreen,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                    if (book.isFavorite) {
+                        Icon(
+                            Icons.Default.Favorite,
+                            contentDescription = stringResource(R.string.library_filter_favorites),
+                            tint = RubyRed,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                    if (book.needsReview) {
+                        GlassPill(
+                            text = stringResource(R.string.library_needs_review_badge),
+                            color = WarmAmber,
+                            bgColor = WarmAmber.copy(alpha = 0.16f)
+                        )
+                    }
+                }
+
+                if (book.readingProgressPercent > 0) {
+                    LinearProgressIndicator(
+                        progress = { (book.readingProgressPercent / 100f).coerceIn(0f, 1f) },
+                        color = EmeraldGreen,
+                        trackColor = GlassSurfaceLight,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .padding(bottom = 0.dp)
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                } else {
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
 
                 // Open Book in Internal Reader Button
                 GlassButton(

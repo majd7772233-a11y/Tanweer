@@ -62,6 +62,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.magd.tanweer.data.local.BookExtractedPageEntity
+import com.magd.tanweer.data.local.DownloadedEditionFileEntity
+import com.magd.tanweer.data.local.LEGACY_UNASSIGNED_USER_ID
 import com.magd.tanweer.data.local.TanweerDatabase
 import com.magd.tanweer.data.model.BookItem
 import com.magd.tanweer.data.model.SchoolHierarchy
@@ -134,6 +138,9 @@ fun PdfReaderScreen(
     val pdfManager = remember { PdfBookManager(context) }
     val db = remember { TanweerDatabase.getInstance(context) }
     val repository = remember { TanweerRepository(db) }
+    val activeUser by remember(db) { db.userDao().getUser() }.collectAsStateWithLifecycle(initialValue = null)
+    val activeUserId = activeUser?.id?.takeIf { it.isNotBlank() } ?: LEGACY_UNASSIGNED_USER_ID
+    val editionKey = book.editionId.ifBlank { book.id }
     val focusNoisePlayer = remember { FocusNoisePlayer() }
 
     DisposableEffect(focusNoisePlayer) {
@@ -284,6 +291,12 @@ fun PdfReaderScreen(
     var isVocabSheetOpen by remember { mutableStateOf(false) }
     var isJumpPageDialogOpen by remember { mutableStateOf(false) }
     var isBookInfoDialogOpen by remember { mutableStateOf(false) }
+    var isTocDialogOpen by remember { mutableStateOf(false) }
+    var isBookSearchDialogOpen by remember { mutableStateOf(false) }
+    var bookSearchQuery by remember { mutableStateOf("") }
+    var bookSearchResults by remember { mutableStateOf<List<BookExtractedPageEntity>>(emptyList()) }
+    var hasPerformedBookSearch by remember { mutableStateOf(false) }
+    var showAnnotationsLayer by remember { mutableStateOf(true) }
 
     // Reading Modes & Options (+50 Total Features)
     var pageTurnMode by remember { mutableStateOf(PageTurnMode.CANVAS_CURL_3D) }
@@ -445,7 +458,7 @@ fun PdfReaderScreen(
         val json = serializeStrokes(pageStrokesMap[pageIndex].orEmpty())
         coroutineScope.launch {
             drawingPersistenceMutex.withLock {
-                repository.saveBookDrawing(book.id, pageIndex, json)
+                repository.saveBookDrawing(book.id, pageIndex, json, userId = activeUserId, editionId = editionKey)
             }
         }
     }
@@ -455,7 +468,7 @@ fun PdfReaderScreen(
             val json = serializeStrokes(strokes)
             coroutineScope.launch {
                 drawingPersistenceMutex.withLock {
-                    repository.saveBookDrawing(book.id, pageIdx, json)
+                    repository.saveBookDrawing(book.id, pageIdx, json, userId = activeUserId, editionId = editionKey)
                 }
             }
         }
@@ -537,7 +550,7 @@ fun PdfReaderScreen(
                 isExtractingAudioText = true
                 val bookFile = pdfManager.getCachedFile(book.id)
                 val pageText = try {
-                    repository.getOrExtractPageText(context.applicationContext, book.id, requestedPageIndex, bookFile)
+                    repository.getOrExtractPageText(context.applicationContext, book.id, requestedPageIndex, bookFile, editionId = editionKey)
                 } finally {
                     isExtractingAudioText = false
                 }
@@ -633,7 +646,9 @@ fun PdfReaderScreen(
                 zoom = checkpoint.zoom,
                 theme = checkpoint.theme,
                 totalStudySeconds = checkpoint.totalStudySeconds,
-                uniquePagesCount = checkpoint.uniquePagesCount
+                uniquePagesCount = checkpoint.uniquePagesCount,
+                userId = activeUserId,
+                editionId = editionKey
             )
         }
     }
@@ -707,7 +722,7 @@ fun PdfReaderScreen(
         coroutineScope.launch {
             try {
                 val noteId = "note_${java.util.UUID.randomUUID()}"
-                val savedNote = repository.addNote(book.id, pageIndexToTag, noteText, noteId)
+                val savedNote = repository.addNote(book.id, pageIndexToTag, noteText, noteId, userId = activeUserId, editionId = editionKey)
                 withTimeout(5_000L) {
                     snapshotFlow { notesList.any { it.id == savedNote.id } }.first { it }
                 }
@@ -807,10 +822,13 @@ fun PdfReaderScreen(
         }
     }
 
-    // Initial Download & Render Flow, and Room State Synchronization
-    LaunchedEffect(book.id) {
+    // Initial Download & Render Flow, and User/Edition-Scoped Room State Synchronization
+    LaunchedEffect(book.id, activeUserId) {
+        // 0. Record last opened timestamp for this user/edition
+        repository.recordEditionOpened(activeUserId, editionKey)
+
         // 1. Restore persistent reading state from Room
-        val savedState = repository.getBookReadingStateSync(book.id)
+        val savedState = repository.getBookReadingStateSync(book.id, userId = activeUserId)
         if (savedState != null) {
             currentPageIndex = savedState.lastPage
             zoomScale = savedState.zoom
@@ -822,7 +840,7 @@ fun PdfReaderScreen(
 
         // 2. Observe bookmarks from Room
         launch {
-            repository.getBookBookmarks(book.id).collect { list ->
+            repository.getBookBookmarks(book.id, userId = activeUserId).collect { list ->
                 bookmarksList.clear()
                 bookmarksList.addAll(list.map { PageBookmark(it.id, it.pageIndex, it.title, it.createdAt) })
             }
@@ -830,7 +848,7 @@ fun PdfReaderScreen(
 
         // 3. Observe notes from Room
         launch {
-            repository.getBookNotes(book.id).collect { list ->
+            repository.getBookNotes(book.id, userId = activeUserId).collect { list ->
                 val orderedNotes = list.distinctBy { it.id }
                 notesList.clear()
                 notesList.addAll(orderedNotes.map { PageStudyNote(it.id, it.pageIndex, it.noteText, it.createdAt) })
@@ -839,7 +857,7 @@ fun PdfReaderScreen(
 
         // 4. Observe vocabulary from Room
         launch {
-            repository.getBookVocabulary(book.id).collect { list ->
+            repository.getBookVocabulary(book.id, userId = activeUserId).collect { list ->
                 vocabList.clear()
                 vocabList.addAll(list.map { PageVocabulary(it.id, it.pageIndex, it.word, it.meaning) })
             }
@@ -847,18 +865,38 @@ fun PdfReaderScreen(
 
         // 5. Restore drawings from Room
         launch {
-            val drawings = repository.getBookDrawingsSync(book.id)
+            val drawings = repository.getBookDrawingsSync(book.id, userId = activeUserId)
+            pageStrokesMap.clear()
             for (drawing in drawings) {
                 val strokes = deserializeStrokes(drawing.strokesJson)
                 pageStrokesMap[drawing.pageIndex] = strokes.toList()
             }
         }
 
-        // 6. Download and open PDF
-        pdfManager.downloadAndOpenBook(book.id, book.fileUrl).collect { state ->
+        // 6. Download (with SHA-256 & size integrity checks) and open PDF
+        pdfManager.downloadAndOpenBook(
+            bookId = book.id,
+            downloadUrl = book.fileUrl,
+            expectedSha256 = book.sha256,
+            expectedSizeBytes = book.sizeBytes
+        ).collect { state ->
             downloadState = state
             if (state is PdfDownloadState.Ready) {
                 totalPages = state.pageCount
+                launch {
+                    repository.upsertDownloadedEditionRecord(
+                        DownloadedEditionFileEntity(
+                            editionId = editionKey,
+                            localPath = state.file.absolutePath,
+                            sha256 = book.sha256,
+                            sizeBytes = state.file.length(),
+                            pageCount = state.pageCount,
+                            isPinnedOffline = book.isPinnedOffline,
+                            verificationStatus = "VERIFIED",
+                            verifiedAt = System.currentTimeMillis()
+                        )
+                    )
+                }
                 if (initialPageIndex != null) {
                     currentPageIndex = initialPageIndex.coerceIn(0, (totalPages - 1).coerceAtLeast(0))
                 } else if (savedState != null) {
@@ -1080,7 +1118,12 @@ fun PdfReaderScreen(
                                     text = stringResource(R.string.pdf_retry_btn),
                                     onClick = {
                                         coroutineScope.launch {
-                                            pdfManager.downloadAndOpenBook(book.id, book.fileUrl).collect { downloadState = it }
+                                            pdfManager.downloadAndOpenBook(
+                                                bookId = book.id,
+                                                downloadUrl = book.fileUrl,
+                                                expectedSha256 = book.sha256,
+                                                expectedSizeBytes = book.sizeBytes
+                                            ).collect { downloadState = it }
                                         }
                                     }
                                 )
@@ -1108,7 +1151,7 @@ fun PdfReaderScreen(
                     panOffset = panOffset,
                     rotationAngle = rotationAngle,
                     isDrawingMode = isDrawingMode,
-                    currentStrokes = pageStrokesMap[currentPageIndex] ?: emptyList(),
+                    currentStrokes = if (showAnnotationsLayer) (pageStrokesMap[currentPageIndex] ?: emptyList()) else emptyList(),
                     currentPenColor = currentPenColor,
                     currentPenWidth = currentPenWidth,
                     drawingTool = currentDrawingTool,
@@ -1237,7 +1280,9 @@ fun PdfReaderScreen(
                                     repository.addBookmark(
                                         bookId = book.id,
                                         pageIndex = currentPageIndex,
-                                        title = context.getString(R.string.pdf_bookmark_title_format, currentPageIndex + 1, book.subjectName)
+                                        title = context.getString(R.string.pdf_bookmark_title_format, currentPageIndex + 1, book.subjectName),
+                                        userId = activeUserId,
+                                        editionId = editionKey
                                     )
                                 }
                                 Toast.makeText(context, context.getString(R.string.pdf_bookmark_added_toast), Toast.LENGTH_SHORT).show()
@@ -1364,14 +1409,19 @@ fun PdfReaderScreen(
                         totalPages = totalPages,
                         sessionReadingSeconds = sessionReadingSeconds,
                         isDrawingMode = isDrawingMode,
+                        showAnnotationsLayer = showAnnotationsLayer,
                         onBack = { closeReaderAfterSaving() },
                         onToggleDrawing = { isDrawingMode = !isDrawingMode },
+                        onToggleAnnotationsLayer = { showAnnotationsLayer = !showAnnotationsLayer },
                         onOpenSettings = { isSettingsSheetOpen = true },
                         onOpenBookmarks = { isBookmarksSheetOpen = true },
                         onOpenNotes = { isNotesSheetOpen = true },
                         onOpenStudyTools = { isStudyToolsSheetOpen = true },
                         onOpenThumbnails = { isThumbnailsDrawerOpen = true },
-                        onOpenBookInfo = { isBookInfoDialogOpen = true }
+                        onOpenBookInfo = { isBookInfoDialogOpen = true },
+                        onOpenToc = { isTocDialogOpen = true },
+                        onOpenSearch = { isBookSearchDialogOpen = true },
+                        onOpenJumpPage = { isJumpPageDialogOpen = true }
                     )
                 }
 
@@ -1452,7 +1502,7 @@ fun PdfReaderScreen(
                             pageStrokesMap[pageToClear] = emptyList()
                             coroutineScope.launch {
                                 drawingPersistenceMutex.withLock {
-                                    repository.clearBookDrawing(book.id, pageToClear)
+                                    repository.clearBookDrawing(book.id, pageToClear, userId = activeUserId)
                                 }
                             }
                             Toast.makeText(context, context.getString(R.string.pdf_clear_drawings_toast), Toast.LENGTH_SHORT).show()
@@ -1663,7 +1713,9 @@ fun PdfReaderScreen(
                                     bookId = book.id,
                                     pageIndex = pageIndexToSave,
                                     noteText = noteText,
-                                    noteId = noteId
+                                    noteId = noteId,
+                                    userId = activeUserId,
+                                    editionId = editionKey
                                 )
                                 withTimeout(5_000L) {
                                     snapshotFlow { notesList.any { it.id == savedNote.id } }.first { it }
@@ -1692,7 +1744,9 @@ fun PdfReaderScreen(
                                         bookId = book.id,
                                         word = word,
                                         meaning = meaning,
-                                        pageIndex = currentPageIndex
+                                        pageIndex = currentPageIndex,
+                                        userId = activeUserId,
+                                        editionId = editionKey
                                     )
                                 }
                             },
@@ -1725,6 +1779,102 @@ fun PdfReaderScreen(
                         onDismiss = { isBookInfoDialogOpen = false }
                     )
                 }
+
+                // Table of Contents Dialog (graceful empty state for PDFs without embedded outlines)
+                if (isTocDialogOpen) {
+                    AlertDialog(
+                        onDismissRequest = { isTocDialogOpen = false },
+                        title = { Text(stringResource(R.string.reader_toc_title), fontWeight = FontWeight.Bold) },
+                        text = { Text(stringResource(R.string.reader_toc_empty), color = TextSecondary) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                isTocDialogOpen = false
+                                isJumpPageDialogOpen = true
+                            }) {
+                                Text(stringResource(R.string.reader_jump_page_title), color = CyanAccent)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { isTocDialogOpen = false }) {
+                                Text(stringResource(R.string.common_cancel))
+                            }
+                        }
+                    )
+                }
+
+                // In-Book Search Dialog (queries extracted pages; graceful note for image-only PDFs)
+                if (isBookSearchDialogOpen) {
+                    AlertDialog(
+                        onDismissRequest = { isBookSearchDialogOpen = false },
+                        title = { Text(stringResource(R.string.reader_search_hint), fontSize = tanweerTextSize(15f), fontWeight = FontWeight.Bold) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = bookSearchQuery,
+                                    onValueChange = { bookSearchQuery = it },
+                                    singleLine = true,
+                                    placeholder = { Text(stringResource(R.string.reader_search_hint)) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Button(
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            bookSearchResults = repository.searchBookExtractedPages(editionKey, bookSearchQuery)
+                                            hasPerformedBookSearch = true
+                                        }
+                                    },
+                                    enabled = bookSearchQuery.trim().length >= 2,
+                                    modifier = Modifier.align(Alignment.End)
+                                ) {
+                                    Text(stringResource(R.string.reader_jump_btn))
+                                }
+                                if (hasPerformedBookSearch && bookSearchResults.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.reader_search_empty),
+                                        fontSize = tanweerTextSize(12f),
+                                        color = TextSecondary
+                                    )
+                                } else if (bookSearchResults.isNotEmpty()) {
+                                    LazyColumn(modifier = Modifier.heightIn(max = 220.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(bookSearchResults, key = { it.id }) { hit ->
+                                            Surface(
+                                                color = GlassSurface,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        navigateToPage(hit.pageIndex)
+                                                        isBookSearchDialogOpen = false
+                                                    }
+                                            ) {
+                                                Column(modifier = Modifier.padding(10.dp)) {
+                                                    Text(
+                                                        text = stringResource(R.string.pdf_reader_page_count, hit.pageIndex + 1, totalPages),
+                                                        fontSize = tanweerTextSize(11f),
+                                                        color = CyanAccent,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    Text(
+                                                        text = hit.extractedText.take(120),
+                                                        fontSize = tanweerTextSize(11f),
+                                                        color = TextSecondary,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { isBookSearchDialogOpen = false }) {
+                                Text(stringResource(R.string.common_cancel))
+                            }
+                        }
+                    )
+                }
             }
         }
     }
@@ -1741,14 +1891,19 @@ fun TopReaderBar(
     totalPages: Int,
     sessionReadingSeconds: Long,
     isDrawingMode: Boolean,
+    showAnnotationsLayer: Boolean = true,
     onBack: () -> Unit,
     onToggleDrawing: () -> Unit,
+    onToggleAnnotationsLayer: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenNotes: () -> Unit,
     onOpenStudyTools: () -> Unit,
     onOpenThumbnails: () -> Unit,
-    onOpenBookInfo: () -> Unit
+    onOpenBookInfo: () -> Unit,
+    onOpenToc: () -> Unit = {},
+    onOpenSearch: () -> Unit = {},
+    onOpenJumpPage: () -> Unit = {}
 ) {
     var isToolsMenuExpanded by remember { mutableStateOf(false) }
     val backContentDescription = stringResource(R.string.pdf_reader_back_to_library)
@@ -1950,6 +2105,30 @@ fun TopReaderBar(
                             leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null, tint = WarmAmber) },
                             text = { Text(stringResource(R.string.pdf_reader_settings), color = TextPrimary, fontWeight = FontWeight.SemiBold) },
                             onClick = { isToolsMenuExpanded = false; onOpenSettings() },
+                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).heightIn(min = 48.dp)
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(if (showAnnotationsLayer) Icons.Default.Visibility else Icons.Default.VisibilityOff, contentDescription = null, tint = CyanAccent) },
+                            text = { Text(stringResource(R.string.reader_toggle_annotations_cd), color = TextPrimary, fontWeight = FontWeight.SemiBold) },
+                            onClick = { isToolsMenuExpanded = false; onToggleAnnotationsLayer() },
+                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).heightIn(min = 48.dp)
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CyanAccent) },
+                            text = { Text(stringResource(R.string.reader_search_hint), color = TextPrimary, fontWeight = FontWeight.SemiBold) },
+                            onClick = { isToolsMenuExpanded = false; onOpenSearch() },
+                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).heightIn(min = 48.dp)
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.FormatListBulleted, contentDescription = null, tint = WarmAmber) },
+                            text = { Text(stringResource(R.string.reader_toc_title), color = TextPrimary, fontWeight = FontWeight.SemiBold) },
+                            onClick = { isToolsMenuExpanded = false; onOpenToc() },
+                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).heightIn(min = 48.dp)
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.Tag, contentDescription = null, tint = PurpleAccent) },
+                            text = { Text(stringResource(R.string.reader_jump_page_title), color = TextPrimary, fontWeight = FontWeight.SemiBold) },
+                            onClick = { isToolsMenuExpanded = false; onOpenJumpPage() },
                             modifier = Modifier.clip(RoundedCornerShape(16.dp)).heightIn(min = 48.dp)
                         )
                     }

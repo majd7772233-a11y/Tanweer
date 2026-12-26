@@ -106,7 +106,8 @@ class DatabaseMigrationTest {
                 TanweerDatabase.MIGRATION_29_30,
                 TanweerDatabase.MIGRATION_30_31,
                 TanweerDatabase.MIGRATION_31_32,
-                TanweerDatabase.MIGRATION_32_33
+                TanweerDatabase.MIGRATION_32_33,
+                TanweerDatabase.MIGRATION_33_34
             )
             .build()
 
@@ -401,8 +402,8 @@ class DatabaseMigrationTest {
         assertEquals("COMPLETED", progress?.progressStage)
         assertEquals("page_2", progress?.lastVerifiedPageId)
 
-        // 7. Verify MIGRATION_32_33 TanBoard tables exist and support CRUD without altering legacy data
-        assertEquals(33, roomDb.openHelper.readableDatabase.version)
+        // 7. Verify MIGRATION_32_33 TanBoard & MIGRATION_33_34 Library Catalog v2 tables exist without altering legacy data
+        assertEquals(34, roomDb.openHelper.readableDatabase.version)
 
         val tanBoardColumns = mutableSetOf<String>()
         val tbPragma = roomDb.openHelper.readableDatabase.query("PRAGMA table_info(tanboard_boards)")
@@ -465,9 +466,25 @@ class DatabaseMigrationTest {
         tanBoardDao.deleteBoard("board_mig_33")
         assertNull(tanBoardDao.getBoardById("board_mig_33"))
 
-        // Re-confirm previously migrated records remained intact after v33 upgrade
+        // Re-confirm previously migrated records remained intact after v34 upgrade
         assertEquals(1, outboxDao.getPendingItemsSync().size)
         assertEquals(1, dailyPlanDao.getPlanForDateSync("user_1", "2026-10-19").size)
+
+        // 8. Verify MIGRATION_33_34 catalog v2 tables exist
+        val expectedV34Tables = listOf(
+            "book_catalog_snapshots",
+            "book_families",
+            "book_editions",
+            "legacy_book_id_mappings",
+            "user_book_edition_preferences",
+            "user_book_flags",
+            "downloaded_edition_files"
+        )
+        expectedV34Tables.forEach { table ->
+            val cursor = roomDb.openHelper.readableDatabase.query("PRAGMA table_info($table)")
+            assertTrue("Expected v34 table $table to exist after migration", cursor.moveToFirst())
+            cursor.close()
+        }
 
         roomDb.close()
         context.deleteDatabase(dbName)

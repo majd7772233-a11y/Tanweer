@@ -1,7 +1,12 @@
 package com.magd.tanweer.util
 
 import com.magd.tanweer.R
+import com.magd.tanweer.data.local.BookEditionEntity
 import com.magd.tanweer.data.local.BookEntity
+import com.magd.tanweer.data.local.BookFamilyEntity
+import com.magd.tanweer.data.local.DownloadedEditionFileEntity
+import com.magd.tanweer.data.local.UserBookFlagEntity
+import com.magd.tanweer.data.model.BookItem
 import com.magd.tanweer.data.model.CatalogBookItem
 import com.magd.tanweer.data.model.BooksCatalogResponse
 import com.magd.tanweer.data.model.GitHubRelease
@@ -57,67 +62,82 @@ object BookCatalogResolver {
         return "book_${gradeId}_${normalizedSubj}${partSuffix}"
     }
 
-    fun normalizeSubjectKey(raw: String): String {
-        val s = raw.lowercase().trim().replace("-", "_")
-        return when {
-            s.contains("neighborhoodsactivities") || s.contains("biology_act") -> "biology_act"
-            s.contains("neighborhoods") || s.contains("biology") || s.contains("أحياء") || s.contains("احياء") -> "biology"
-            s.contains("chemistryactivities") || s.contains("chemistry_act") -> "chemistry_act"
-            s.contains("chemistry") || s.contains("كيمياء") -> "chemistry"
-            s.contains("physicsactivities") || s.contains("physics_act") -> "physics_act"
-            s.contains("physics") || s.contains("فيزياء") -> "physics"
-            s.contains("englishwork") || s.contains("english_work") -> "english_work"
-            s.contains("englishpubils") || s.contains("englishpupils") || s.contains("english_pupils") || s.contains("english") || s.contains("إنجليزي") || s.contains("انجليزي") -> "english"
-            s.contains("syntax") || s.contains("نحو") -> "syntax"
-            s.contains("literature") || s.contains("أدب") || s.contains("ادب") -> "literature"
-            s.contains("reading") || s.contains("قراءة") -> "reading"
-            s.contains("arabic") || s.contains("عربي") || s.contains("عربية") -> "arabic"
-            s.contains("sirprophet") || s.contains("سيرة") -> "sirah"
-            s.contains("hadith") || s.contains("حديث") -> "hadith"
-            s.contains("eman") || s.contains("إيمان") || s.contains("ايمان") -> "eman"
-            s.contains("quran") || s.contains("قرآن") || s.contains("قران") -> "quran"
-            s.contains("islam") || s.contains("إسلام") || s.contains("اسلام") -> "islamic"
-            s.contains("nationaleducation") || s.contains("وطنية") -> "civics"
-            s.contains("ymenisociety") || s.contains("مجتمع") -> "yemen_society"
-            s.contains("geographic") || s.contains("geography") || s.contains("جغرافيا") -> "geography"
-            s.contains("history") || s.contains("تاريخ") -> "history"
-            s.contains("math") || s.contains("رياضيات") -> "math"
-            s.contains("science") || s.contains("علوم") -> "science"
-            s.contains("computer") || s.contains("حاسوب") -> "computer"
-            else -> s
-        }
+    fun normalizeSubjectKey(raw: String): String =
+        SubjectNormalizer.normalizeKey(raw)
+
+    fun mapSubjectMeta(subjectKey: String): Triple<String, String, String> =
+        SubjectNormalizer.subjectMeta(subjectKey)
+
+    fun projectEditionToBookEntity(edition: BookEditionEntity): BookEntity {
+        val sizeMb = if (edition.sizeBytes > 0L) {
+            Math.round((edition.sizeBytes.toDouble() / (1024.0 * 1024.0)) * 10.0) / 10.0
+        } else 0.0
+        return BookEntity(
+            id = edition.editionId,
+            gradeId = edition.gradeId,
+            subjectId = edition.subjectId,
+            title = edition.title,
+            edition = edition.editionLabel,
+            fileSizeMb = sizeMb,
+            fileUrl = edition.downloadUrl,
+            thumbnailUrl = edition.coverUrl,
+            subjectName = edition.subjectName,
+            subjectIcon = edition.subjectIcon
+        )
     }
 
-    fun mapSubjectMeta(subjectKey: String): Triple<String, String, String> {
-        val norm = normalizeSubjectKey(subjectKey)
-        return when (norm) {
-            "biology_act" -> Triple("biology_act", AppLocaleManager.str(R.string.book_subject_biology_act, "الأنشطة والتجارب - الأحياء"), "🧬")
-            "biology" -> Triple("biology", AppLocaleManager.str(R.string.book_subject_biology_full, "الأحياء (علم الأحياء)"), "🧬")
-            "chemistry_act" -> Triple("chemistry_act", AppLocaleManager.str(R.string.book_subject_chemistry_act, "الأنشطة والتجارب - الكيمياء"), "🧪")
-            "chemistry" -> Triple("chemistry", AppLocaleManager.str(R.string.school_subject_chemistry, "الكيمياء"), "🧪")
-            "physics_act" -> Triple("physics_act", AppLocaleManager.str(R.string.book_subject_physics_act, "الأنشطة والتجارب - الفيزياء"), "⚡")
-            "physics" -> Triple("physics", AppLocaleManager.str(R.string.school_subject_physics, "الفيزياء"), "⚡")
-            "english_pupils" -> Triple("english_pupils", AppLocaleManager.str(R.string.book_subject_english_pupil, "اللغة الإنجليزية (كتاب الطالب)"), "🇬🇧")
-            "english_work" -> Triple("english_work", AppLocaleManager.str(R.string.book_subject_english_work, "اللغة الإنجليزية (كتاب الأنشطة)"), "🇬🇧")
-            "english" -> Triple("english", AppLocaleManager.str(R.string.school_subject_english, "اللغة الإنجليزية"), "🇬🇧")
-            "syntax" -> Triple("syntax", AppLocaleManager.str(R.string.book_subject_syntax, "النحو والصرف والقواعد"), "📖")
-            "literature" -> Triple("literature", AppLocaleManager.str(R.string.book_subject_literature, "الأدب والنصوص والبلاغة"), "📖")
-            "reading" -> Triple("reading", AppLocaleManager.str(R.string.book_subject_reading, "القراءة والمطالعة"), "📖")
-            "arabic" -> Triple("arabic", AppLocaleManager.str(R.string.school_subject_arabic, "اللغة العربية"), "📖")
-            "sirah" -> Triple("sirah", AppLocaleManager.str(R.string.book_subject_sirah, "السيرة النبوية الشريفة"), "🕌")
-            "hadith" -> Triple("hadith", AppLocaleManager.str(R.string.book_subject_hadith, "الحديث الشريف وعلومه"), "🕌")
-            "eman" -> Triple("eman", AppLocaleManager.str(R.string.book_subject_eman, "الإيمان والتربية الإيمانية"), "✨")
-            "quran" -> Triple("quran", AppLocaleManager.str(R.string.book_subject_quran_recitation, "القرآن الكريم وتلاوته"), "✨")
-            "islamic" -> Triple("islamic", AppLocaleManager.str(R.string.school_subject_islamic, "التربية الإسلامية"), "🕌")
-            "civics" -> Triple("civics", AppLocaleManager.str(R.string.school_subject_civics, "التربية الوطنية"), "🇾🇪")
-            "yemen_society" -> Triple("yemen_society", AppLocaleManager.str(R.string.book_subject_yemen_society, "المجتمع اليمني والقضايا المعاصرة"), "🇾🇪")
-            "geography" -> Triple("geography", AppLocaleManager.str(R.string.school_subject_geography, "الجغرافيا"), "🧭")
-            "history" -> Triple("history", AppLocaleManager.str(R.string.school_subject_history, "التاريخ"), "🏛️")
-            "math" -> Triple("math", AppLocaleManager.str(R.string.school_subject_math, "الرياضيات"), "📐")
-            "science" -> Triple("science", AppLocaleManager.str(R.string.book_subject_science, "العلوم"), "🔬")
-            "computer" -> Triple("computer", AppLocaleManager.str(R.string.school_subject_computer, "الحاسوب وتكنولوجيا المعلومات"), "💻")
-            else -> Triple(norm, norm.replaceFirstChar { it.uppercase() }, "📕")
-        }
+    fun projectEditionToBookItem(
+        edition: BookEditionEntity,
+        family: BookFamilyEntity? = null,
+        availableEditionsCount: Int = 1,
+        hasNewerEdition: Boolean = false,
+        readingProgressPercent: Int = 0,
+        userFlag: UserBookFlagEntity? = null,
+        downloadedFile: DownloadedEditionFileEntity? = null
+    ): BookItem {
+        val sizeMb = if (edition.sizeBytes > 0L) {
+            Math.round((edition.sizeBytes.toDouble() / (1024.0 * 1024.0)) * 10.0) / 10.0
+        } else 0.0
+        return BookItem(
+            id = edition.editionId,
+            gradeId = edition.gradeId,
+            subjectId = edition.subjectId,
+            title = edition.title,
+            edition = edition.editionLabel,
+            fileSizeMb = sizeMb,
+            fileUrl = edition.downloadUrl,
+            thumbnailUrl = edition.coverUrl,
+            subjectName = edition.subjectName.ifBlank { family?.subjectNameAr.orEmpty() },
+            subjectIcon = edition.subjectIcon.ifBlank { family?.subjectIcon ?: "📕" },
+            bookFamilyId = edition.bookFamilyId,
+            editionId = edition.editionId,
+            editionLabel = edition.editionLabel,
+            publicationYear = edition.publicationYear,
+            curriculumYear = edition.curriculumYear,
+            track = edition.track,
+            partNumber = edition.partNumber,
+            bookType = edition.bookType,
+            language = edition.language,
+            sizeBytes = edition.sizeBytes,
+            sha256 = edition.sha256,
+            pageCount = if (edition.pageCount > 0) edition.pageCount else (downloadedFile?.pageCount ?: 0),
+            originalFileName = edition.originalFileName,
+            originalTitle = edition.originalTitle,
+            sourceName = edition.sourceName,
+            releaseTag = edition.releaseTag,
+            reviewStatus = edition.reviewStatus,
+            reviewReason = edition.reviewReason,
+            needsReview = edition.needsReview,
+            isDefaultEdition = edition.isDefault,
+            supersededByEditionId = edition.supersededByEditionId,
+            availableEditionsCount = availableEditionsCount,
+            hasNewerEdition = hasNewerEdition,
+            readingProgressPercent = readingProgressPercent.coerceIn(0, 100),
+            isFavorite = userFlag?.isFavorite == true,
+            isPinnedOffline = userFlag?.isPinnedOffline == true || downloadedFile?.isPinnedOffline == true,
+            isDownloadedOffline = downloadedFile?.verificationStatus == "VERIFIED",
+            lastOpenedAt = userFlag?.lastOpenedAt ?: 0L
+        )
     }
 
     /**
@@ -192,8 +212,9 @@ object BookCatalogResolver {
     }
 
     /**
-     * Merges catalog.json and GitHub Releases into a unified, pristine snapshot.
-     * Guaranteed zero duplicate books and complete 58-book metadata.
+     * Legacy compatibility fallback only. Do NOT merge legacy `catalog.json`
+     * with `catalog.v2.json`. Used solely when v2 is unreachable and no valid
+     * v2 snapshot is cached locally.
      */
     fun resolveAndMerge(
         catalogResponse: BooksCatalogResponse?,
@@ -201,7 +222,7 @@ object BookCatalogResolver {
     ): ResolvedBookCatalog {
         val mergedMap = LinkedHashMap<String, BookEntity>()
 
-        // 1. Authoritative base: Start with catalog.json if available (exactly 58 official curriculum books)
+        // 1. Legacy compatibility catalog fallback when v2 is unavailable
         if (catalogResponse != null && catalogResponse.books.isNotEmpty()) {
             catalogResponse.books.forEach { item ->
                 val catalogBook = parseCatalogItemToCanonical(item)

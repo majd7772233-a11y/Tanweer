@@ -3,25 +3,43 @@ package com.magd.tanweer.data.pdf
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.util.Log
 import android.util.LruCache
 import com.magd.tanweer.R
 import com.magd.tanweer.util.AppLocaleManager
+import com.magd.tanweer.util.PdfUrlSecurityPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.URI
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+
+data class PdfStorageStats(
+    val totalUsedBytes: Long,
+    val freeDeviceBytes: Long,
+    val downloadedFilesCount: Int,
+    val perEditionBytes: Map<String, Long>
+)
 
 internal data class PdfRenderDimensions(val width: Int, val height: Int)
 
@@ -73,7 +91,27 @@ class PdfBookManager(private val context: Context) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
+
+    private val prefs by lazy {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    companion object {
+        private const val PREFS_NAME = "tanweer_pdf_prefs"
+        private const val KEY_WIFI_ONLY = "pdf_wifi_only"
+        private const val KEY_ALLOW_CELLULAR = "pdf_allow_cellular"
+        private const val MAX_REDIRECTS = 5
+        private const val MAX_CONCURRENT_EDITIONS = 2
+
+        private val globalDownloadSemaphore = Semaphore(MAX_CONCURRENT_EDITIONS)
+        private val editionMutexMap = ConcurrentHashMap<String, Mutex>()
+
+        private fun mutexFor(editionKey: String): Mutex =
+            editionMutexMap.computeIfAbsent(editionKey) { Mutex() }
+    }
 
     private val maxMemory = (Runtime.getRuntime().maxMemory() / 1024).toInt()
     // Keep rendered pages within one eighth of the app heap and at most 64 MiB.
@@ -108,22 +146,59 @@ class PdfBookManager(private val context: Context) {
         return bookId.lowercase().replace("[^a-zA-Z0-9_-]".toRegex(), "_")
     }
 
+    fun isWifiOnlyEnabled(): Boolean = prefs.getBoolean(KEY_WIFI_ONLY, true)
+
+    fun setWifiOnlyEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WIFI_ONLY, enabled).apply()
+    }
+
+    fun isCellularAllowed(): Boolean = prefs.getBoolean(KEY_ALLOW_CELLULAR, false)
+
+    fun setCellularAllowed(allowed: Boolean) {
+        prefs.edit().putBoolean(KEY_ALLOW_CELLULAR, allowed).apply()
+    }
+
+    fun canDownloadOnCurrentNetwork(): Boolean {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
+        val activeNetwork = cm.activeNetwork ?: return true
+        val caps = cm.getNetworkCapabilities(activeNetwork) ?: return true
+        val isWifiOrEthernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        if (isWifiOrEthernet) return true
+        if (!isWifiOnlyEnabled()) return true
+        return isCellularAllowed()
+    }
+
+    private fun rootBooksDir(): File = File(context.filesDir, "pdf_books").apply { mkdirs() }
+
+    private fun editionFolder(editionId: String): File {
+        val safeName = PdfUrlSecurityPolicy.sanitizeEditionFolderName(editionId)
+        return File(rootBooksDir(), safeName).apply { mkdirs() }
+    }
+
     fun getCachedFile(bookId: String): File {
-        val dir = File(context.filesDir, "pdf_books").apply { mkdirs() }
+        val dir = rootBooksDir()
+        // 1. Preferred Phase 2 isolated per-edition folder: pdf_books/<safeEditionId>/book.pdf
+        val safeEditionDir = File(dir, PdfUrlSecurityPolicy.sanitizeEditionFolderName(bookId))
+        val editionPdf = File(safeEditionDir, "book.pdf")
+        if (editionPdf.exists() && editionPdf.length() > 1024) {
+            return editionPdf
+        }
+
+        // 2. Legacy flat fallback read so pre-migration downloaded PDFs are never lost.
         val canonicalId = getCanonicalBookId(bookId)
         val canonicalFile = File(dir, "${canonicalId}.pdf")
         if (canonicalFile.exists() && canonicalFile.length() > 1024) {
             return canonicalFile
         }
-
-        // Check fallback direct raw sanitized name
         val rawSanitized = bookId.replace("[^a-zA-Z0-9_-]".toRegex(), "_")
         val rawFile = File(dir, "${rawSanitized}.pdf")
         if (rawFile.exists() && rawFile.length() > 1024) {
             return rawFile
         }
 
-        return canonicalFile
+        // New downloads go into the isolated per-edition folder.
+        return File(editionFolder(bookId), "book.pdf")
     }
 
     fun isBookDownloaded(bookId: String): Boolean {
@@ -143,47 +218,147 @@ class PdfBookManager(private val context: Context) {
             (name.contains(".pdf") && name.contains(".corrupt-"))
     }
 
-    fun getTotalBooksStorageBytes(): Long {
-        val dir = File(context.filesDir, "pdf_books")
-        if (!dir.exists()) return 0L
-        return dir.listFiles()?.filter { it.isFile && isManagedBookArtifact(it) }
-            ?.sumOf { it.length() } ?: 0L
+    private fun listAllManagedArtifacts(dir: File = rootBooksDir()): List<File> {
+        if (!dir.exists()) return emptyList()
+        val result = mutableListOf<File>()
+        dir.listFiles()?.forEach { child ->
+            if (child.isFile && isManagedBookArtifact(child)) {
+                result.add(child)
+            } else if (child.isDirectory) {
+                child.listFiles()?.filter { it.isFile && isManagedBookArtifact(it) }?.let { result.addAll(it) }
+            }
+        }
+        return result
+    }
+
+    fun getTotalBooksStorageBytes(): Long = listAllManagedArtifacts().sumOf { it.length() }
+
+    fun getStorageStats(): PdfStorageStats {
+        val dir = rootBooksDir()
+        val perEdition = LinkedHashMap<String, Long>()
+        var totalBytes = 0L
+        var fileCount = 0
+
+        dir.listFiles()?.forEach { child ->
+            if (child.isFile && isManagedBookArtifact(child)) {
+                totalBytes += child.length()
+                if (child.name.endsWith(".pdf")) {
+                    fileCount++
+                    val id = child.name.removeSuffix(".pdf")
+                    perEdition[id] = (perEdition[id] ?: 0L) + child.length()
+                }
+            } else if (child.isDirectory) {
+                val pdfs = child.listFiles()?.filter { it.isFile && isManagedBookArtifact(it) }.orEmpty()
+                val dirBytes = pdfs.sumOf { it.length() }
+                totalBytes += dirBytes
+                if (pdfs.any { it.name == "book.pdf" }) {
+                    fileCount++
+                    perEdition[child.name] = dirBytes
+                }
+            }
+        }
+
+        val freeBytes = try {
+            StatFs(dir.absolutePath).availableBytes
+        } catch (_: Exception) {
+            0L
+        }
+        return PdfStorageStats(
+            totalUsedBytes = totalBytes,
+            freeDeviceBytes = freeBytes,
+            downloadedFilesCount = fileCount,
+            perEditionBytes = perEdition
+        )
+    }
+
+    private fun findVerifiedFileBySha256(expectedSha256: String, excludePath: String): File? {
+        val normalized = PdfUrlSecurityPolicy.normalizeSha256(expectedSha256) ?: return null
+        val dir = rootBooksDir()
+        val candidates = listAllManagedArtifacts(dir).filter {
+            it.name.endsWith(".pdf") && it.length() > 1024L && it.absolutePath != excludePath
+        }
+        for (candidate in candidates) {
+            val digest = computeSha256(candidate)
+            if (digest != null && digest.equals(normalized, ignoreCase = true)) {
+                return candidate
+            }
+        }
+        return null
     }
 
     private fun bookArtifactCandidates(bookId: String): List<File> {
-        val dir = File(context.filesDir, "pdf_books")
+        val dir = rootBooksDir()
+        val out = mutableListOf<File>()
+        val editionDir = File(dir, PdfUrlSecurityPolicy.sanitizeEditionFolderName(bookId))
+        if (editionDir.exists() && editionDir.isDirectory) {
+            editionDir.listFiles()?.filter { it.isFile && isManagedBookArtifact(it) }?.let { out.addAll(it) }
+        }
         val canonicalName = "${getCanonicalBookId(bookId)}.pdf"
         val rawName = bookId.replace("[^a-zA-Z0-9_-]".toRegex(), "_") + ".pdf"
         val baseNames = setOf(canonicalName, rawName)
-        return dir.listFiles()?.filter { file ->
+        dir.listFiles()?.filter { file ->
             file.isFile && baseNames.any { base ->
                 file.name == base || file.name == "$base.part" ||
                     file.name == "$base.part.meta" || file.name.startsWith("$base.corrupt-") ||
                     file.name.startsWith("$base.part.corrupt-")
             }
-        } ?: emptyList()
+        }?.let { out.addAll(it) }
+        return out
     }
 
     fun deleteBookFile(bookId: String): Boolean {
         if (currentBookId == bookId || currentBookId == getCanonicalBookId(bookId)) closeRenderer()
         val artifacts = bookArtifactCandidates(bookId)
-        if (artifacts.isEmpty()) return false
-        var allDeleted = true
+        var allDeleted = artifacts.isNotEmpty()
         artifacts.forEach { if (!it.delete()) allDeleted = false }
+        val editionDir = File(rootBooksDir(), PdfUrlSecurityPolicy.sanitizeEditionFolderName(bookId))
+        if (editionDir.exists() && editionDir.isDirectory && editionDir.listFiles().isNullOrEmpty()) {
+            editionDir.delete()
+        }
         return allDeleted
     }
 
     fun deleteAllDownloadedBooks(): Int {
         closeRenderer()
-        val dir = File(context.filesDir, "pdf_books")
-        if (!dir.exists()) return 0
-        val files = dir.listFiles()?.filter { it.isFile && isManagedBookArtifact(it) } ?: emptyList()
+        val files = listAllManagedArtifacts()
         var deletedBooks = 0
         files.forEach { file ->
             val wasBook = file.name.endsWith(".pdf")
             if (file.delete() && wasBook) deletedBooks++
         }
+        rootBooksDir().listFiles()?.forEach { child ->
+            if (child.isDirectory && child.listFiles().isNullOrEmpty()) {
+                child.delete()
+            }
+        }
         return deletedBooks
+    }
+
+    /**
+     * Optional manual LRU cleanup of unpinned PDF files only.
+     * Never deletes pinned editions or any Room reading record/note.
+     */
+    fun cleanupUnpinnedBooksLru(pinnedEditionIds: Set<String>, maxBytesToKeep: Long): Int {
+        val safePinned = pinnedEditionIds.mapTo(mutableSetOf()) { PdfUrlSecurityPolicy.sanitizeEditionFolderName(it) }
+        val dir = rootBooksDir()
+        val unpinnedDirs = dir.listFiles()?.filter {
+            it.isDirectory && it.name !in safePinned && File(it, "book.pdf").exists()
+        }?.sortedBy { File(it, "book.pdf").lastModified() }.orEmpty()
+
+        var currentTotal = getTotalBooksStorageBytes()
+        var removed = 0
+        for (folder in unpinnedDirs) {
+            if (currentTotal <= maxBytesToKeep) break
+            val folderBytes = folder.listFiles()?.sumOf { it.length() } ?: 0L
+            if (currentBookId != null && PdfUrlSecurityPolicy.sanitizeEditionFolderName(currentBookId!!) == folder.name) {
+                continue
+            }
+            if (folder.deleteRecursively()) {
+                currentTotal -= folderBytes
+                removed++
+            }
+        }
+        return removed
     }
 
     /**
@@ -193,8 +368,7 @@ class PdfBookManager(private val context: Context) {
     fun cleanupOrphanedDownloadFiles(maxAgeMillis: Long = 30L * 24 * 60 * 60 * 1000): Int {
         val now = System.currentTimeMillis()
         var removed = 0
-        val bookDir = File(context.filesDir, "pdf_books")
-        bookDir.listFiles()?.forEach { file ->
+        listAllManagedArtifacts().forEach { file ->
             if (file.isFile && file.name.endsWith(".pdf.part.meta")) {
                 val partial = File(file.parentFile, file.name.removeSuffix(".meta"))
                 if (!partial.exists() && file.delete()) removed++
@@ -226,171 +400,290 @@ class PdfBookManager(private val context: Context) {
         }
     }
 
-    fun downloadAndOpenBook(bookId: String, downloadUrl: String): Flow<PdfDownloadState> = flow {
-        cleanupOrphanedDownloadFiles()
-        val targetFile = getCachedFile(bookId)
-        val partialFile = File(targetFile.parentFile, targetFile.name + ".part")
-        val validatorFile = File(targetFile.parentFile, targetFile.name + ".part.meta")
-
-        if (targetFile.exists() && targetFile.length() > 1024) {
-            try {
-                val pages = initRenderer(bookId, targetFile)
-                emit(PdfDownloadState.Ready(targetFile, pages))
-                return@flow
-            } catch (error: Exception) {
-                Log.w("PdfBookManager", "Cached PDF is invalid; preserving it while downloading a replacement", error)
+    private fun executeTrustedGetWithRedirects(
+        initialUrl: String,
+        existingBytes: Long,
+        validator: String?
+    ): Response {
+        var currentUrl = initialUrl.trim()
+        for (hop in 0..MAX_REDIRECTS) {
+            if (!PdfUrlSecurityPolicy.isTrustedDownloadUrl(currentUrl)) {
+                throw SecurityException(
+                    AppLocaleManager.str(R.string.pdf_err_untrusted_url, "رابط الكتاب غير موثوق أو محظور أمنياً")
+                )
             }
-        }
-
-        // A complete partial left by process death can be promoted without downloading it again.
-        if (partialFile.exists() && partialFile.length() > 1024 && hasPdfSignature(partialFile)) {
-            try {
-                val pages = verifyPdfFile(partialFile)
-                if (currentBookId == bookId) closeRenderer()
-                promoteVerifiedPdf(partialFile, targetFile)
-                validatorFile.delete()
-                val openedPages = initRenderer(bookId, targetFile)
-                emit(PdfDownloadState.Ready(targetFile, if (openedPages > 0) openedPages else pages))
-                return@flow
-            } catch (error: Exception) {
-                Log.d("PdfBookManager", "Partial PDF is not complete yet; continuing with a safe resume", error)
-            }
-        }
-
-        var validator = if (validatorFile.exists()) {
-            validatorFile.readText().trim().takeIf { it.isNotBlank() }
-        } else null
-        var existingBytes = if (partialFile.exists()) partialFile.length() else 0L
-        if (!shouldResumePdfPartial(existingBytes, validator)) {
-            if (partialFile.exists()) partialFile.delete()
-            validatorFile.delete()
-            existingBytes = 0L
-            validator = null
-        }
-
-        emit(PdfDownloadState.Downloading(0f, existingBytes, 0L))
-        try {
             val requestBuilder = Request.Builder()
-                .url(downloadUrl)
+                .url(currentUrl)
                 .header("User-Agent", "Tanweer-Android-App")
             if (existingBytes > 0L && !validator.isNullOrBlank()) {
                 requestBuilder.header("Range", "bytes=$existingBytes-")
                 requestBuilder.header("If-Range", validator)
             }
+            val response = client.newCall(requestBuilder.build()).execute()
+            if (response.code in listOf(301, 302, 303, 307, 308)) {
+                val location = response.header("Location")?.trim()
+                response.close()
+                if (location.isNullOrBlank()) {
+                    throw IOException(AppLocaleManager.str(R.string.pdf_err_untrusted_url, "رابط الكتاب غير موثوق أو محظور أمنياً"))
+                }
+                val resolved = try {
+                    URI(currentUrl).resolve(location).toString()
+                } catch (_: Exception) {
+                    throw SecurityException(AppLocaleManager.str(R.string.pdf_err_untrusted_url, "رابط الكتاب غير موثوق أو محظور أمنياً"))
+                }
+                currentUrl = resolved
+                continue
+            }
+            return response
+        }
+        throw IOException(AppLocaleManager.str(R.string.pdf_err_untrusted_url, "رابط الكتاب غير موثوق أو محظور أمنياً"))
+    }
 
-            client.newCall(requestBuilder.build()).execute().use { response ->
-                val body = response.body ?: throw IOException(
-                    AppLocaleManager.str(R.string.pdf_err_no_body, "الخادم لم يرسل ملف الكتاب")
+    fun computeSha256(file: File): String? = try {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                digest.update(buf, 0, read)
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun verifyFileIntegrity(
+        file: File,
+        expectedSha256: String?,
+        expectedSizeBytes: Long
+    ): Int {
+        if (expectedSizeBytes > 0L && file.length() != expectedSizeBytes) {
+            throw IOException(
+                AppLocaleManager.str(R.string.pdf_err_size_mismatch, "حجم ملف الكتاب المستلم لا يطابق الحجم المتوقع")
+            )
+        }
+        val cleanSha = PdfUrlSecurityPolicy.normalizeSha256(expectedSha256)
+        if (cleanSha != null) {
+            val actualSha = computeSha256(file)
+            if (actualSha == null || !actualSha.equals(cleanSha, ignoreCase = true)) {
+                throw IOException(
+                    AppLocaleManager.str(R.string.pdf_err_sha256_mismatch, "فشل التحقق من سلامة ملف الكتاب (SHA-256 غير مطابق)")
                 )
-                if (response.code == 416 && existingBytes > 0L) {
-                    partialFile.delete()
-                    validatorFile.delete()
-                    throw IOException(
-                        AppLocaleManager.str(R.string.pdf_err_range_expired, "انتهت صلاحية جزء التنزيل السابق؛ أعد المحاولة لبدء تنزيل جديد")
-                    )
-                }
-                if (!response.isSuccessful) {
-                    throw IOException(
-                        AppLocaleManager.str(R.string.pdf_err_http_code, "فشل تحميل ملف الكتاب من الخادم (رمز الخطأ: %1\$d)", response.code)
-                    )
-                }
+            }
+        }
+        return verifyPdfFile(file)
+    }
 
-                val contentRangeStart = parsePdfContentRangeStart(response.header("Content-Range"))
-                val appendOffset = pdfResponseAppendOffset(existingBytes, response.code, contentRangeStart)
-                    ?: throw IOException(
-                        AppLocaleManager.str(R.string.pdf_err_range_mismatch, "استجابة استكمال تنزيل الكتاب غير متوافقة؛ أعد المحاولة")
-                    )
-                val append = appendOffset > 0L
+    fun downloadAndOpenBook(bookId: String, downloadUrl: String): Flow<PdfDownloadState> =
+        downloadAndOpenBook(
+            bookId = bookId,
+            downloadUrl = downloadUrl,
+            expectedSha256 = null,
+            expectedSizeBytes = 0L,
+            bypassNetworkPolicy = false
+        )
 
-                val responseValidator = response.header("ETag")
-                    ?.takeIf { it.isNotBlank() && !it.startsWith("W/", ignoreCase = true) }
-                    ?: response.header("Last-Modified")?.takeIf { it.isNotBlank() }
-                if (append && responseValidator != validator) {
-                    partialFile.delete()
-                    validatorFile.delete()
-                    throw IOException(
-                        AppLocaleManager.str(R.string.pdf_err_etag_mismatch, "تعذر التحقق من تطابق نسخة الكتاب المستكملة؛ أعد التنزيل من البداية")
-                    )
+    fun downloadAndOpenBook(
+        bookId: String,
+        downloadUrl: String,
+        expectedSha256: String? = null,
+        expectedSizeBytes: Long = 0L,
+        bypassNetworkPolicy: Boolean = false
+    ): Flow<PdfDownloadState> = flow {
+        mutexFor(PdfUrlSecurityPolicy.sanitizeEditionFolderName(bookId)).withLock {
+            cleanupOrphanedDownloadFiles()
+            val targetFile = getCachedFile(bookId)
+            targetFile.parentFile?.mkdirs()
+            val partialFile = File(targetFile.parentFile, targetFile.name + ".part")
+            val validatorFile = File(targetFile.parentFile, targetFile.name + ".part.meta")
+
+            if (targetFile.exists() && targetFile.length() > 1024) {
+                try {
+                    val pages = initRenderer(bookId, targetFile)
+                    emit(PdfDownloadState.Ready(targetFile, pages))
+                    return@flow
+                } catch (error: Exception) {
+                    Log.w("PdfBookManager", "Cached PDF is invalid; preserving it while downloading a replacement", error)
                 }
+            }
 
-                if (!append && partialFile.exists() && !partialFile.delete()) {
-                    throw IOException(
-                        AppLocaleManager.str(R.string.pdf_err_restart_failed, "تعذر إعادة بدء تنزيل الكتاب")
-                    )
-                }
-
-                if (responseValidator != null) {
-                    FileOutputStream(validatorFile, false).use { metadata ->
-                        metadata.write(responseValidator.toByteArray(Charsets.UTF_8))
-                        metadata.fd.sync()
+            // Optional SHA-256 binary dedup reuse (copies verified file into isolated edition folder).
+            if (!expectedSha256.isNullOrBlank()) {
+                val matching = findVerifiedFileBySha256(expectedSha256, targetFile.absolutePath)
+                if (matching != null) {
+                    try {
+                        matching.copyTo(partialFile, overwrite = true)
+                        val pages = verifyFileIntegrity(partialFile, expectedSha256, expectedSizeBytes)
+                        if (currentBookId == bookId) closeRenderer()
+                        promoteVerifiedPdf(partialFile, targetFile)
+                        validatorFile.delete()
+                        val openedPages = initRenderer(bookId, targetFile)
+                        emit(PdfDownloadState.Ready(targetFile, if (openedPages > 0) openedPages else pages))
+                        return@flow
+                    } catch (e: Exception) {
+                        partialFile.delete()
+                        Log.d("PdfBookManager", "SHA-256 dedup reuse skipped: ${e.message}")
                     }
-                } else {
+                }
+            }
+
+            // A complete partial left by process death can be promoted without downloading it again.
+            if (partialFile.exists() && partialFile.length() > 1024 && hasPdfSignature(partialFile)) {
+                try {
+                    val pages = verifyFileIntegrity(partialFile, expectedSha256, expectedSizeBytes)
+                    if (currentBookId == bookId) closeRenderer()
+                    promoteVerifiedPdf(partialFile, targetFile)
                     validatorFile.delete()
+                    val openedPages = initRenderer(bookId, targetFile)
+                    emit(PdfDownloadState.Ready(targetFile, if (openedPages > 0) openedPages else pages))
+                    return@flow
+                } catch (error: Exception) {
+                    Log.d("PdfBookManager", "Partial PDF is not complete yet; continuing with a safe resume", error)
                 }
+            }
 
-                val remainingBytes = body.contentLength()
-                val totalBytes = if (remainingBytes >= 0L) appendOffset + remainingBytes else 0L
-                val parentPath = partialFile.parentFile?.absolutePath
-                    ?: throw IOException(
-                        AppLocaleManager.str(R.string.pdf_err_invalid_path, "مسار تخزين الكتاب غير صالح")
-                    )
-                if (remainingBytes >= 0L && StatFs(parentPath).availableBytes < remainingBytes) {
-                    throw IOException(
-                        AppLocaleManager.str(R.string.pdf_err_no_space, "المساحة المتاحة لا تكفي لتنزيل الكتاب")
-                    )
-                }
+            if (!PdfUrlSecurityPolicy.isTrustedDownloadUrl(downloadUrl)) {
+                emit(PdfDownloadState.Error(AppLocaleManager.str(R.string.pdf_err_untrusted_url, "رابط الكتاب غير موثوق أو محظور أمنياً")))
+                return@flow
+            }
 
-                var downloadedBytes = appendOffset
-                var lastEmitTime = 0L
-                FileOutputStream(partialFile, append).use { output ->
-                    body.byteStream().use { input ->
-                        val buffer = ByteArray(16 * 1024)
-                        while (true) {
-                            val bytesRead = input.read(buffer)
-                            if (bytesRead == -1) break
-                            if (StatFs(parentPath).availableBytes < bytesRead) {
-                                throw IOException(
-                                    AppLocaleManager.str(R.string.pdf_err_space_exhausted, "نفدت مساحة التخزين أثناء تنزيل الكتاب")
-                                )
+            if (!bypassNetworkPolicy && !canDownloadOnCurrentNetwork()) {
+                emit(PdfDownloadState.Error(AppLocaleManager.str(R.string.pdf_err_cellular_blocked, "التنزيل متوقف لأنك فعّلت وضع Wi-Fi فقط. غيّر الإعداد من مدير التخزين للمتابعة.")))
+                return@flow
+            }
+
+            var validator = if (validatorFile.exists()) {
+                validatorFile.readText().trim().takeIf { it.isNotBlank() }
+            } else null
+            var existingBytes = if (partialFile.exists()) partialFile.length() else 0L
+            if (!shouldResumePdfPartial(existingBytes, validator)) {
+                if (partialFile.exists()) partialFile.delete()
+                validatorFile.delete()
+                existingBytes = 0L
+                validator = null
+            }
+
+            emit(PdfDownloadState.Downloading(0f, existingBytes, expectedSizeBytes))
+            globalDownloadSemaphore.withPermit {
+                try {
+                    executeTrustedGetWithRedirects(downloadUrl, existingBytes, validator).use { response ->
+                        val body = response.body ?: throw IOException(
+                            AppLocaleManager.str(R.string.pdf_err_no_body, "الخادم لم يرسل ملف الكتاب")
+                        )
+                        if (response.code == 416 && existingBytes > 0L) {
+                            partialFile.delete()
+                            validatorFile.delete()
+                            throw IOException(
+                                AppLocaleManager.str(R.string.pdf_err_range_expired, "انتهت صلاحية جزء التنزيل السابق؛ أعد المحاولة لبدء تنزيل جديد")
+                            )
+                        }
+                        if (!response.isSuccessful) {
+                            throw IOException(
+                                AppLocaleManager.str(R.string.pdf_err_http_code, "فشل تحميل ملف الكتاب من الخادم (رمز الخطأ: %1\$d)", response.code)
+                            )
+                        }
+
+                        val contentRangeStart = parsePdfContentRangeStart(response.header("Content-Range"))
+                        val appendOffset = pdfResponseAppendOffset(existingBytes, response.code, contentRangeStart)
+                            ?: throw IOException(
+                                AppLocaleManager.str(R.string.pdf_err_range_mismatch, "استجابة استكمال تنزيل الكتاب غير متوافقة؛ أعد المحاولة")
+                            )
+                        val append = appendOffset > 0L
+
+                        val responseValidator = response.header("ETag")
+                            ?.takeIf { it.isNotBlank() && !it.startsWith("W/", ignoreCase = true) }
+                            ?: response.header("Last-Modified")?.takeIf { it.isNotBlank() }
+                        if (append && responseValidator != validator) {
+                            partialFile.delete()
+                            validatorFile.delete()
+                            throw IOException(
+                                AppLocaleManager.str(R.string.pdf_err_etag_mismatch, "تعذر التحقق من تطابق نسخة الكتاب المستكملة؛ أعد التنزيل من البداية")
+                            )
+                        }
+
+                        if (!append && partialFile.exists() && !partialFile.delete()) {
+                            throw IOException(
+                                AppLocaleManager.str(R.string.pdf_err_restart_failed, "تعذر إعادة بدء تنزيل الكتاب")
+                            )
+                        }
+
+                        if (responseValidator != null) {
+                            FileOutputStream(validatorFile, false).use { metadata ->
+                                metadata.write(responseValidator.toByteArray(Charsets.UTF_8))
+                                metadata.fd.sync()
                             }
-                            output.write(buffer, 0, bytesRead)
-                            downloadedBytes += bytesRead
-                            val now = System.currentTimeMillis()
-                            if (now - lastEmitTime > 100L ||
-                                (totalBytes > 0L && downloadedBytes >= totalBytes)
-                            ) {
-                                lastEmitTime = now
-                                val progress = if (totalBytes > 0L) {
-                                    (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                                } else 0f
-                                emit(PdfDownloadState.Downloading(progress, downloadedBytes, totalBytes))
+                        } else {
+                            validatorFile.delete()
+                        }
+
+                        val remainingBytes = body.contentLength()
+                        val totalBytes = if (remainingBytes >= 0L) appendOffset + remainingBytes else expectedSizeBytes
+                        val parentPath = partialFile.parentFile?.absolutePath
+                            ?: throw IOException(
+                                AppLocaleManager.str(R.string.pdf_err_invalid_path, "مسار تخزين الكتاب غير صالح")
+                            )
+                        if (remainingBytes >= 0L && StatFs(parentPath).availableBytes < remainingBytes) {
+                            throw IOException(
+                                AppLocaleManager.str(R.string.pdf_err_no_space, "المساحة المتاحة لا تكفي لتنزيل الكتاب")
+                            )
+                        }
+
+                        var downloadedBytes = appendOffset
+                        var lastEmitTime = 0L
+                        FileOutputStream(partialFile, append).use { output ->
+                            body.byteStream().use { input ->
+                                val buffer = ByteArray(16 * 1024)
+                                while (true) {
+                                    val bytesRead = input.read(buffer)
+                                    if (bytesRead == -1) break
+                                    if (StatFs(parentPath).availableBytes < bytesRead) {
+                                        throw IOException(
+                                            AppLocaleManager.str(R.string.pdf_err_space_exhausted, "نفدت مساحة التخزين أثناء تنزيل الكتاب")
+                                        )
+                                    }
+                                    output.write(buffer, 0, bytesRead)
+                                    downloadedBytes += bytesRead
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastEmitTime > 100L ||
+                                        (totalBytes > 0L && downloadedBytes >= totalBytes)
+                                    ) {
+                                        lastEmitTime = now
+                                        val progress = if (totalBytes > 0L) {
+                                            (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                        } else 0f
+                                        emit(PdfDownloadState.Downloading(progress, downloadedBytes, totalBytes))
+                                    }
+                                }
                             }
+                            output.fd.sync()
                         }
                     }
-                    output.fd.sync()
+
+                    if (!partialFile.exists() || partialFile.length() <= 1024 || !hasPdfSignature(partialFile)) {
+                        preserveDamagedArtifact(partialFile)
+                        validatorFile.delete()
+                        throw IOException(
+                            AppLocaleManager.str(R.string.pdf_err_invalid_pdf, "الملف المستلم ليس ملف PDF صالحاً أو أنه غير مكتمل")
+                        )
+                    }
+
+                    val pages = verifyFileIntegrity(partialFile, expectedSha256, expectedSizeBytes)
+                    if (currentBookId == bookId) closeRenderer()
+                    promoteVerifiedPdf(partialFile, targetFile)
+                    validatorFile.delete()
+                    val openedPages = initRenderer(bookId, targetFile)
+                    emit(PdfDownloadState.Ready(targetFile, if (openedPages > 0) openedPages else pages))
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    Log.e("PdfBookManager", "Error downloading book PDF", error)
+                    emit(PdfDownloadState.Error(error.message ?: AppLocaleManager.str(R.string.pdf_err_unexpected, "حدث خطأ غير متوقع أثناء تحميل الكتاب")))
                 }
             }
-
-            if (!partialFile.exists() || partialFile.length() <= 1024 || !hasPdfSignature(partialFile)) {
-                preserveDamagedArtifact(partialFile)
-                validatorFile.delete()
-                throw IOException(
-                    AppLocaleManager.str(R.string.pdf_err_invalid_pdf, "الملف المستلم ليس ملف PDF صالحاً أو أنه غير مكتمل")
-                )
-            }
-
-            val pages = verifyPdfFile(partialFile)
-            if (currentBookId == bookId) closeRenderer()
-            promoteVerifiedPdf(partialFile, targetFile)
-            validatorFile.delete()
-            val openedPages = initRenderer(bookId, targetFile)
-            emit(PdfDownloadState.Ready(targetFile, if (openedPages > 0) openedPages else pages))
-        } catch (error: Exception) {
-            if (error is CancellationException) throw error
-            Log.e("PdfBookManager", "Error downloading book PDF", error)
-            emit(PdfDownloadState.Error(error.message ?: AppLocaleManager.str(R.string.pdf_err_unexpected, "حدث خطأ غير متوقع أثناء تحميل الكتاب")))
         }
     }.flowOn(Dispatchers.IO)
+
 
     private fun hasPdfSignature(file: File): Boolean {
         if (!file.exists() || file.length() < 5L) return false

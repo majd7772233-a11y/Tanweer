@@ -75,6 +75,10 @@ class TanBoardJsBridge(
         }
     }
 
+    @JavascriptInterface
+    fun classifyResourceStatus(relativePath: String?): String =
+        resourceManager.classifyResourceStatus(relativePath.orEmpty())
+
     // ---- Tanweer integrated whiteboard bridge ----
 
     @JavascriptInterface
