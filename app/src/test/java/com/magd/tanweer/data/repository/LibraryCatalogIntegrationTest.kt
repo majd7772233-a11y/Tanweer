@@ -964,4 +964,188 @@ class LibraryCatalogIntegrationTest {
         assertNull(itemB.volumeKind)
         assertEquals("yemen-national-curriculum", itemB.curriculumId)
     }
+
+    @Test
+    fun `prefs-only legacy IDs are discoverable archivable isolated per account and recoverable after restart`() = runBlocking {
+        seedBundledCatalog()
+        val prefs = context.getSharedPreferences("test_prefs_only_legacy_${System.nanoTime()}", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val hashId = "book-deadbeef1234"
+        val structId = "book_99_mystery_1"
+        prefs.edit()
+            .putString("unique_pages_$hashId", "1,3,5")
+            .putString("daily_human_unique_pages_${hashId}_2026-12-20", "1,3")
+            .putString("daily_human_unique_pages_${hashId}_2026-12-21", "5,8")
+            .putString("unique_pages_$structId", "2,4")
+            .commit()
+
+        val repo1 = TanweerRepository(db, dummyApi, fakeGitHubApi { _, _ -> throw IOException("offline") })
+
+        // Zero Room rows exist; both prefs-only IDs must still appear in ambiguousGroups with real page indices.
+        val initialA = repo1.loadLegacyRecoverySnapshot("user-a", readingPrefs = prefs)
+        val hashGroupA = initialA.ambiguousGroups.firstOrNull { it.legacyBookId == hashId }
+        assertNotNull(hashGroupA)
+        assertTrue(hashGroupA!!.isPrefsOnly)
+        assertEquals(3, hashGroupA.linkedPrefsKeysCount)
+        assertEquals(setOf(1, 3, 5), hashGroupA.lifetimePages)
+        assertEquals(setOf(1, 3), hashGroupA.dailyPagesByDate["2026-12-20"])
+        assertEquals(setOf(5, 8), hashGroupA.dailyPagesByDate["2026-12-21"])
+        assertTrue(initialA.ambiguousGroups.any { it.legacyBookId == structId && it.isPrefsOnly })
+        assertTrue(initialA.archivedGroups.isEmpty())
+
+        // Archive prefs-only ID for user-a without deleting raw keys.
+        repo1.keepLegacyBookInArchive("user-a", hashId, readingPrefs = prefs)
+        assertEquals("1,3,5", prefs.getString("unique_pages_$hashId", null))
+        assertEquals("1,3", prefs.getString("daily_human_unique_pages_${hashId}_2026-12-20", null))
+        assertEquals("5,8", prefs.getString("daily_human_unique_pages_${hashId}_2026-12-21", null))
+
+        // Simulate restart with a fresh repository instance.
+        val repoAfterRestart = TanweerRepository(db, dummyApi, fakeGitHubApi { _, _ -> throw IOException("offline") })
+        val snapA = repoAfterRestart.loadLegacyRecoverySnapshot("user-a", readingPrefs = prefs)
+        assertFalse(snapA.ambiguousGroups.any { it.legacyBookId == hashId })
+        val archA = snapA.archivedGroups.firstOrNull { it.legacyBookId == hashId }
+        assertNotNull(archA)
+        assertTrue(archA!!.isPrefsOnly)
+        assertEquals(setOf(1, 3, 5), archA.lifetimePages)
+        assertEquals(setOf(5, 8), archA.dailyPagesByDate["2026-12-21"])
+
+        // Per-account isolation: user-b must NOT inherit user-a's archive entry or stats.
+        val snapB = repoAfterRestart.loadLegacyRecoverySnapshot("user-b", readingPrefs = prefs)
+        assertTrue(snapB.archivedGroups.none { it.legacyBookId == hashId })
+        assertTrue(snapB.ambiguousGroups.any { it.legacyBookId == hashId && it.isPrefsOnly })
+        assertNull(prefs.getString(ReadingPageActivityPolicy.lifetimeStorageKey("user-b", "book-071093209910df9b0987"), null))
+
+        // Explicit assignment by user-a migrates full page sets and clears archive marker.
+        val targetEd = "book-071093209910df9b0987"
+        prefs.edit().putString(ReadingPageActivityPolicy.lifetimeStorageKey("user-a", targetEd), "1,9").commit()
+        repoAfterRestart.resolveLegacyBookToEdition("user-a", hashId, targetEd, readingPrefs = prefs)
+
+        assertEquals(
+            setOf(1, 3, 5, 9),
+            ReadingPageActivityPolicy.parsePageIndices(
+                prefs.getString(ReadingPageActivityPolicy.lifetimeStorageKey("user-a", targetEd), null)
+            )
+        )
+        assertEquals(
+            setOf(1, 3),
+            ReadingPageActivityPolicy.parsePageIndices(
+                prefs.getString(ReadingPageActivityPolicy.dailyStorageKey("user-a", targetEd, "2026-12-20"), null)
+            )
+        )
+        assertEquals(
+            setOf(5, 8),
+            ReadingPageActivityPolicy.parsePageIndices(
+                prefs.getString(ReadingPageActivityPolicy.dailyStorageKey("user-a", targetEd, "2026-12-21"), null)
+            )
+        )
+        assertNull(prefs.getString("unique_pages_$hashId", null))
+        assertTrue(ReadingPageActivityPolicy.getArchivedLegacyPrefsIdsForUser(prefs, "user-a").isEmpty())
+        assertEquals("2,4", prefs.getString("unique_pages_$structId", null))
+        assertNull(prefs.getString(ReadingPageActivityPolicy.lifetimeStorageKey("user-b", targetEd), null))
+    }
+
+    @Test
+    fun `pdf safe orphan cleanup protects active resumable and corrupt backups handles race and reports exact counts`() = runBlocking {
+        val pdfManager = PdfBookManager(context)
+        val booksDir = File(context.filesDir, "pdf_books").apply { mkdirs() }
+        booksDir.listFiles()?.forEach { it.deleteRecursively() }
+
+        // 1. Tracked valid book
+        val trackedFile = File(File(booksDir, "ed-tracked").apply { mkdirs() }, "book.pdf").apply {
+            writeBytes(ByteArray(2048) { 1 })
+        }
+        // 2. Active download with .pdf.part and .pdf.part.meta
+        val activeDir = File(booksDir, "ed-active").apply { mkdirs() }
+        val activePart = File(activeDir, "book.pdf.part").apply { writeBytes(ByteArray(512) { 2 }) }
+        val activeMeta = File(activeDir, "book.pdf.part.meta").apply { writeText("\"etag-active\"") }
+        // 3. Resumable (inactive) download with .pdf.part and .pdf.part.meta
+        val resumableDir = File(booksDir, "ed-resumable").apply { mkdirs() }
+        val resumablePart = File(resumableDir, "book.pdf.part").apply { writeBytes(ByteArray(768) { 3 }) }
+        val resumableMeta = File(resumableDir, "book.pdf.part.meta").apply { writeText("\"etag-resume\"") }
+        // 4. Preserved corrupt backup
+        val corruptBackup = File(File(booksDir, "ed-corrupt-bak").apply { mkdirs() }, "book.pdf.corrupt-12345").apply {
+            writeBytes(ByteArray(1024) { 4 })
+        }
+        // 5. Genuine abandoned completed PDF
+        val orphanDone = File(File(booksDir, "ed-orphan-done").apply { mkdirs() }, "book.pdf").apply {
+            writeBytes(ByteArray(4096) { 5 })
+        }
+        // 6. Genuine orphan where disk deletion fails
+        val orphanFail = File(File(booksDir, "ed-orphan-fail").apply { mkdirs() }, "book.pdf").apply {
+            writeBytes(ByteArray(2048) { 6 })
+        }
+        // 7. Race-condition PDF that registers as active right before deletion
+        val orphanRace = File(File(booksDir, "ed-orphan-race").apply { mkdirs() }, "book.pdf").apply {
+            writeBytes(ByteArray(1024) { 7 })
+        }
+
+        val trackedPaths = setOf(trackedFile.absolutePath)
+        PdfBookManager.markDownloadActive("ed-active", listOf(activePart.absolutePath, activeMeta.absolutePath))
+        try {
+            // listOrphanedBookFiles returns ONLY completed orphan PDFs.
+            val listedOrphans = pdfManager.listOrphanedBookFiles(trackedPaths).map { it.canonicalPath }.toSet()
+            assertEquals(
+                setOf(orphanDone.canonicalPath, orphanFail.canonicalPath, orphanRace.canonicalPath),
+                listedOrphans
+            )
+
+            // Default cleanup keeps active, resumable, corrupt backup, race-protected, and reports exact failure.
+            val report = pdfManager.deleteOrphanedBookFilesDetailed(
+                trackedPaths = trackedPaths,
+                includeCorruptBackups = false,
+                isPathProtectedNow = { file ->
+                    if (file.canonicalPath == orphanRace.canonicalPath) {
+                        PdfBookManager.markDownloadActive("ed-orphan-race", listOf(file.absolutePath))
+                        true
+                    } else false
+                },
+                fileDeleter = { file ->
+                    if (file.canonicalPath == orphanFail.canonicalPath) false else file.delete()
+                }
+            )
+            assertEquals(1, report.deletedFiles)
+            assertEquals(1, report.failedFiles)
+            assertEquals(6, report.keptFiles) // activePart, activeMeta, resumablePart, resumableMeta, corruptBackup, orphanRace
+            assertEquals(4096L, report.reclaimedBytes)
+            assertFalse(orphanDone.exists())
+            assertTrue(orphanFail.exists())
+            assertTrue(orphanRace.exists())
+            assertTrue(activePart.exists())
+            assertTrue(activeMeta.exists())
+            assertTrue(resumablePart.exists())
+            assertTrue(resumableMeta.exists())
+            assertTrue(corruptBackup.exists())
+            assertTrue(trackedFile.exists())
+
+            assertTrue(report.keptItems.any { it.path == activePart.absolutePath && it.category == PdfBookManager.DiskFileCategory.ACTIVE_DOWNLOAD })
+            assertTrue(report.keptItems.any { it.path == resumablePart.absolutePath && it.category == PdfBookManager.DiskFileCategory.RESUMABLE_PARTIAL })
+            assertTrue(report.keptItems.any { it.path == corruptBackup.absolutePath && it.category == PdfBookManager.DiskFileCategory.CORRUPT_BACKUP })
+
+            // cleanupOrphanedDownloadFiles with maxAgeMillis=0 must still protect active downloads and corrupt backups.
+            val oldTime = System.currentTimeMillis() - 10_000L
+            activePart.setLastModified(oldTime)
+            resumablePart.setLastModified(oldTime)
+            pdfManager.cleanupOrphanedDownloadFiles(maxAgeMillis = 0L)
+            assertTrue("Active .part must NEVER be deleted by cleanupOrphanedDownloadFiles", activePart.exists())
+            assertTrue("Corrupt backup must NEVER be deleted by cleanupOrphanedDownloadFiles", corruptBackup.exists())
+
+            // Recreate a fresh resumable partial to ensure explicit corrupt discard never touches partials.
+            resumablePart.writeBytes(ByteArray(256) { 9 })
+            resumableMeta.writeText("\"etag-resume-2\"")
+            val discardCorruptReport = pdfManager.deleteOrphanedBookFilesDetailed(
+                trackedPaths = trackedPaths + orphanFail.absolutePath,
+                includeCorruptBackups = true
+            )
+            assertEquals(1, discardCorruptReport.deletedFiles)
+            assertFalse(corruptBackup.exists())
+            assertTrue(activePart.exists())
+            assertTrue(resumablePart.exists())
+            assertTrue(resumableMeta.exists())
+        } finally {
+            PdfBookManager.unmarkDownloadActive("ed-active", listOf(activePart.absolutePath, activeMeta.absolutePath))
+            PdfBookManager.unmarkDownloadActive("ed-orphan-race", listOf(orphanRace.absolutePath))
+        }
+    }
 }
+

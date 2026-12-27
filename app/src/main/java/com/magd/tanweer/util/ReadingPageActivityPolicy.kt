@@ -54,8 +54,9 @@ object ReadingPageActivityPolicy {
     fun serializePageIndices(pageIndices: Set<Int>): String =
         pageIndices.filter { it >= 0 }.sorted().joinToString(",")
 
-    private val legacyLifetimePattern = Regex("^unique_pages_(book_[0-9]+_[a-z0-9_]+)$", RegexOption.IGNORE_CASE)
-    private val legacyDailyPattern = Regex("^daily_human_unique_pages_(book_[0-9]+_[a-z0-9_]+)_(\\d{4}-\\d{2}-\\d{2})$", RegexOption.IGNORE_CASE)
+    private val legacyLifetimePattern = Regex("^unique_pages_(book_[0-9]+_[a-z0-9_]+|book-[0-9a-f]{8,})$", RegexOption.IGNORE_CASE)
+    private val legacyDailyPattern = Regex("^daily_human_unique_pages_(book_[0-9]+_[a-z0-9_]+|book-[0-9a-f]{8,})_(\\d{4}-\\d{2}-\\d{2})$", RegexOption.IGNORE_CASE)
+    private const val ARCHIVED_LEGACY_PREFS_PREFIX = "__archived_legacy_prefs_ids__"
 
     data class LegacyPrefsKeyEntry(
         val rawKey: String,
@@ -63,14 +64,72 @@ object ReadingPageActivityPolicy {
         val localDate: String?
     )
 
+    data class LegacyPrefsBookStats(
+        val legacyBookId: String,
+        val keysCount: Int,
+        val lifetimePages: Set<Int>,
+        val dailyPagesByDate: Map<String, Set<Int>>
+    )
+
     data class LegacyPrefsMigrationResult(
         val migratedCount: Int,
         val preservedUnmappedCount: Int
     )
 
+    fun archivedLegacyPrefsKey(userId: String): String =
+        "$ARCHIVED_LEGACY_PREFS_PREFIX${userId.trim()}"
+
+    fun getArchivedLegacyPrefsIdsForUser(
+        prefs: android.content.SharedPreferences,
+        userId: String
+    ): Set<String> {
+        val safeUser = userId.trim()
+        if (safeUser.isEmpty() || safeUser == "__legacy_unassigned__") return emptySet()
+        return prefs.getStringSet(archivedLegacyPrefsKey(safeUser), emptySet())
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            .orEmpty()
+    }
+
     /**
-     * Finds legacy unscoped SharedPreferences reading stats keys (`unique_pages_book_...`
-     * and `daily_human_unique_pages_book_..._YYYY-MM-DD`) without modifying or claiming them.
+     * Marks a legacy book ID as archived for [userId] without deleting, claiming, or
+     * altering any raw reading-statistics key in SharedPreferences.
+     */
+    fun archiveLegacyPrefsForUser(
+        prefs: android.content.SharedPreferences,
+        userId: String,
+        legacyBookId: String
+    ): Boolean {
+        val safeUser = userId.trim()
+        val safeBook = legacyBookId.trim()
+        if (safeUser.isEmpty() || safeUser == "__legacy_unassigned__" || safeBook.isEmpty()) return false
+        val updated = getArchivedLegacyPrefsIdsForUser(prefs, safeUser).toMutableSet()
+        updated.add(safeBook)
+        return prefs.edit().putStringSet(archivedLegacyPrefsKey(safeUser), updated).commit()
+    }
+
+    fun unarchiveLegacyPrefsIdForUser(
+        prefs: android.content.SharedPreferences,
+        userId: String,
+        legacyBookId: String
+    ): Boolean {
+        val safeUser = userId.trim()
+        val safeBook = legacyBookId.trim()
+        if (safeUser.isEmpty() || safeUser == "__legacy_unassigned__" || safeBook.isEmpty()) return false
+        val existing = getArchivedLegacyPrefsIdsForUser(prefs, safeUser)
+        if (safeBook !in existing) return true
+        val updated = existing - safeBook
+        return if (updated.isEmpty()) {
+            prefs.edit().remove(archivedLegacyPrefsKey(safeUser)).commit()
+        } else {
+            prefs.edit().putStringSet(archivedLegacyPrefsKey(safeUser), updated).commit()
+        }
+    }
+
+    /**
+     * Finds legacy unscoped SharedPreferences reading stats keys (`unique_pages_book_...`,
+     * `unique_pages_book-<hex>`, and `daily_human_unique_pages_..._YYYY-MM-DD`) without
+     * modifying or claiming them.
      */
     fun findLegacyUnassignedPrefsKeys(
         prefs: android.content.SharedPreferences,
@@ -80,7 +139,8 @@ object ReadingPageActivityPolicy {
         val knownIds = confirmedLegacyIds + ambiguousLegacyIds
         val out = mutableListOf<LegacyPrefsKeyEntry>()
         for (key in prefs.all.keys) {
-            if (key.startsWith("unique_pages___legacy_unassigned__") ||
+            if (key.startsWith(ARCHIVED_LEGACY_PREFS_PREFIX) ||
+                key.startsWith("unique_pages___legacy_unassigned__") ||
                 key.startsWith("daily_human_unique_pages___legacy_unassigned__")
             ) {
                 continue
@@ -121,6 +181,48 @@ object ReadingPageActivityPolicy {
             }
         }
         return out
+    }
+
+    /**
+     * Reads all unassigned legacy SharedPreferences keys grouped by legacy book ID with
+     * their parsed lifetime page-index sets and daily page-index sets by date.
+     */
+    fun readLegacyUnassignedPrefsStats(
+        prefs: android.content.SharedPreferences,
+        confirmedLegacyIds: Set<String> = emptySet(),
+        ambiguousLegacyIds: Set<String> = emptySet()
+    ): Map<String, LegacyPrefsBookStats> {
+        val entries = findLegacyUnassignedPrefsKeys(
+            prefs = prefs,
+            confirmedLegacyIds = confirmedLegacyIds,
+            ambiguousLegacyIds = ambiguousLegacyIds
+        )
+        val keysCountById = mutableMapOf<String, Int>()
+        val lifetimeById = mutableMapOf<String, MutableSet<Int>>()
+        val dailyById = mutableMapOf<String, java.util.TreeMap<String, MutableSet<Int>>>()
+        for (entry in entries) {
+            val id = entry.legacyBookId
+            keysCountById[id] = (keysCountById[id] ?: 0) + 1
+            val parsed = parsePageIndices(prefs.getString(entry.rawKey, null))
+            if (entry.localDate != null) {
+                val byDate = dailyById.getOrPut(id) { java.util.TreeMap() }
+                byDate.getOrPut(entry.localDate) { mutableSetOf() }.addAll(parsed)
+            } else {
+                lifetimeById.getOrPut(id) { mutableSetOf() }.addAll(parsed)
+            }
+        }
+        val result = linkedMapOf<String, LegacyPrefsBookStats>()
+        for (id in keysCountById.keys.sorted()) {
+            val lifetimeSorted = lifetimeById[id]?.toSortedSet().orEmpty()
+            val dailySorted = dailyById[id]?.mapValues { (_, pages) -> pages.toSortedSet() }.orEmpty()
+            result[id] = LegacyPrefsBookStats(
+                legacyBookId = id,
+                keysCount = keysCountById[id] ?: 0,
+                lifetimePages = lifetimeSorted,
+                dailyPagesByDate = dailySorted
+            )
+        }
+        return result
     }
 
     /**

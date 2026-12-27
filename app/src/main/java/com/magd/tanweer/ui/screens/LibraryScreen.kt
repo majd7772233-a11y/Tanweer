@@ -1054,16 +1054,36 @@ fun LibraryScreen(
                     else -> storageItems
                 }
             }
-            var orphanFiles by remember { mutableStateOf<List<java.io.File>>(emptyList()) }
+            var classifiedUnlinked by remember {
+                mutableStateOf<List<com.magd.tanweer.data.pdf.PdfBookManager.ClassifiedDiskFile>>(emptyList())
+            }
+            var confirmDiscardCorruptBackups by remember { mutableStateOf(false) }
             LaunchedEffect(isStorageSheetOpen, refreshTrigger, storageItems) {
                 if (isStorageSheetOpen) {
-                    orphanFiles = withContext(Dispatchers.IO) {
+                    classifiedUnlinked = withContext(Dispatchers.IO) {
                         val tracked = viewModel.repository.getTrackedDownloadedPaths()
-                        pdfManager.listOrphanedBookFiles(tracked)
+                        pdfManager.classifyUnlinkedBookFiles(tracked)
                     }
                 }
             }
+            val orphanFiles = remember(classifiedUnlinked) {
+                classifiedUnlinked.filter {
+                    it.category == com.magd.tanweer.data.pdf.PdfBookManager.DiskFileCategory.ORPHAN_COMPLETED_PDF
+                }.map { it.file }
+            }
+            val resumableOrActiveFiles = remember(classifiedUnlinked) {
+                classifiedUnlinked.filter {
+                    it.category == com.magd.tanweer.data.pdf.PdfBookManager.DiskFileCategory.ACTIVE_DOWNLOAD ||
+                        it.category == com.magd.tanweer.data.pdf.PdfBookManager.DiskFileCategory.RESUMABLE_PARTIAL
+                }.map { it.file }
+            }
+            val corruptBackupFiles = remember(classifiedUnlinked) {
+                classifiedUnlinked.filter {
+                    it.category == com.magd.tanweer.data.pdf.PdfBookManager.DiskFileCategory.CORRUPT_BACKUP
+                }.map { it.file }
+            }
             val orphanTotalBytes = remember(orphanFiles) { orphanFiles.sumOf { it.length() } }
+            val corruptBackupBytes = remember(corruptBackupFiles) { corruptBackupFiles.sumOf { it.length() } }
 
             ModalBottomSheet(
                 onDismissRequest = { isStorageSheetOpen = false },
@@ -1200,7 +1220,7 @@ fun LibraryScreen(
                         }
                     }
 
-                    // Orphaned Disk Files Cleanup Card (files under pdf_books/ with no matching DB record)
+                    // Orphaned Disk Files Cleanup Card (verified abandoned completed PDFs ONLY)
                     if (orphanFiles.isNotEmpty()) {
                         GlassCard(
                             modifier = Modifier.fillMaxWidth().testTag("storage_orphans_card"),
@@ -1231,18 +1251,36 @@ fun LibraryScreen(
                                 TextButton(
                                     onClick = {
                                         scope.launch {
-                                            val outcome = withContext(Dispatchers.IO) {
+                                            val report = withContext(Dispatchers.IO) {
                                                 val tracked = viewModel.repository.getTrackedDownloadedPaths()
-                                                pdfManager.deleteOrphanedBookFiles(tracked)
+                                                val trackedCanonical = tracked.mapNotNull {
+                                                    it.trim().takeIf { p -> p.isNotEmpty() }?.let { p ->
+                                                        runCatching { java.io.File(p).canonicalPath }.getOrElse { p }
+                                                    }
+                                                }.toSet()
+                                                pdfManager.deleteOrphanedBookFilesDetailed(
+                                                    trackedPaths = tracked,
+                                                    includeCorruptBackups = false,
+                                                    isPathProtectedNow = { file ->
+                                                        val canonical = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+                                                        canonical in trackedCanonical
+                                                    }
+                                                )
                                             }
                                             refreshTrigger++
-                                            val msg = if (outcome.failedFiles > 0) {
-                                                context.getString(R.string.library_storage_orphans_cleanup_partial, outcome.deletedFiles, outcome.failedFiles)
+                                            val msg = if (report.failedFiles > 0) {
+                                                context.getString(
+                                                    R.string.library_storage_orphans_cleanup_report_partial,
+                                                    report.deletedFiles,
+                                                    report.keptFiles,
+                                                    report.failedFiles
+                                                )
                                             } else {
                                                 context.getString(
-                                                    R.string.library_storage_orphans_cleanup_done,
-                                                    outcome.deletedFiles,
-                                                    pdfManager.formatFileSize(outcome.reclaimedBytes)
+                                                    R.string.library_storage_orphans_cleanup_report,
+                                                    report.deletedFiles,
+                                                    report.keptFiles,
+                                                    pdfManager.formatFileSize(report.reclaimedBytes)
                                                 )
                                             }
                                             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
@@ -1259,6 +1297,119 @@ fun LibraryScreen(
                                 }
                             }
                         }
+                    }
+
+                    // Protected files summary (active/resumable partials & preserved corrupt backups)
+                    if (resumableOrActiveFiles.isNotEmpty() || corruptBackupFiles.isNotEmpty()) {
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth().testTag("storage_protected_files_card"),
+                            backgroundColor = MidnightBackground,
+                            borderColor = CyanAccent.copy(alpha = 0.3f)
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (resumableOrActiveFiles.isNotEmpty()) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.library_storage_protected_partials,
+                                            resumableOrActiveFiles.size
+                                        ),
+                                        fontSize = tanweerTextSize(11f),
+                                        color = CyanAccent,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                if (corruptBackupFiles.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.library_storage_protected_corrupt_backups,
+                                                corruptBackupFiles.size,
+                                                pdfManager.formatFileSize(corruptBackupBytes)
+                                            ),
+                                            fontSize = tanweerTextSize(11f),
+                                            color = TextSecondary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(
+                                            onClick = { confirmDiscardCorruptBackups = true },
+                                            colors = ButtonDefaults.textButtonColors(contentColor = RubyRed),
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("storage_discard_corrupt_backups_button")
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.library_storage_discard_corrupt_btn),
+                                                fontSize = tanweerTextSize(11f),
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (confirmDiscardCorruptBackups) {
+                        AlertDialog(
+                            onDismissRequest = { confirmDiscardCorruptBackups = false },
+                            title = { Text(stringResource(R.string.library_storage_discard_corrupt_title)) },
+                            text = {
+                                Text(
+                                    stringResource(
+                                        R.string.library_storage_discard_corrupt_body,
+                                        corruptBackupFiles.size,
+                                        pdfManager.formatFileSize(corruptBackupBytes)
+                                    )
+                                )
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        confirmDiscardCorruptBackups = false
+                                        scope.launch {
+                                            val report = withContext(Dispatchers.IO) {
+                                                val tracked = viewModel.repository.getTrackedDownloadedPaths()
+                                                pdfManager.deleteOrphanedBookFilesDetailed(
+                                                    trackedPaths = tracked,
+                                                    includeCorruptBackups = true
+                                                )
+                                            }
+                                            refreshTrigger++
+                                            val msg = if (report.failedFiles > 0) {
+                                                context.getString(
+                                                    R.string.library_storage_orphans_cleanup_report_partial,
+                                                    report.deletedFiles,
+                                                    report.keptFiles,
+                                                    report.failedFiles
+                                                )
+                                            } else {
+                                                context.getString(
+                                                    R.string.library_storage_orphans_cleanup_report,
+                                                    report.deletedFiles,
+                                                    report.keptFiles,
+                                                    pdfManager.formatFileSize(report.reclaimedBytes)
+                                                )
+                                            }
+                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RubyRed),
+                                    modifier = Modifier.testTag("storage_discard_corrupt_confirm_button")
+                                ) {
+                                    Text(stringResource(R.string.library_storage_discard_corrupt_confirm_btn))
+                                }
+                            },
+                            dismissButton = {
+                                OutlinedButton(onClick = { confirmDiscardCorruptBackups = false }) {
+                                    Text(stringResource(R.string.common_cancel))
+                                }
+                            }
+                        )
                     }
 
                     // Sort Chips
@@ -2364,24 +2515,48 @@ private fun LegacyGroupCard(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = group.legacyBookId,
-                fontSize = tanweerTextSize(12f),
-                fontWeight = FontWeight.Bold,
-                color = TextPrimary
-            )
-            Text(
-                text = stringResource(
-                    R.string.library_legacy_counts_summary,
-                    group.readingStatesCount,
-                    group.bookmarksCount,
-                    group.notesCount,
-                    group.vocabularyCount,
-                    group.drawingsCount
-                ),
-                fontSize = tanweerTextSize(10f),
-                color = TextSecondary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = group.legacyBookId,
+                    fontSize = tanweerTextSize(12f),
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                if (group.isPrefsOnly) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(CyanGlow)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.library_legacy_prefs_only_badge),
+                            fontSize = tanweerTextSize(9f),
+                            color = CyanAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+            if (!group.isPrefsOnly) {
+                Text(
+                    text = stringResource(
+                        R.string.library_legacy_counts_summary,
+                        group.readingStatesCount,
+                        group.bookmarksCount,
+                        group.notesCount,
+                        group.vocabularyCount,
+                        group.drawingsCount
+                    ),
+                    fontSize = tanweerTextSize(10f),
+                    color = TextSecondary
+                )
+            }
             group.sampleNotes.forEach { sample ->
                 Text(
                     text = "• $sample",
@@ -2397,6 +2572,33 @@ private fun LegacyGroupCard(
                     fontSize = tanweerTextSize(10f),
                     color = CyanAccent,
                     fontWeight = FontWeight.Medium
+                )
+            }
+            if (group.lifetimePages.isNotEmpty()) {
+                val preview = group.lifetimePages.sorted().take(12).joinToString(", ") +
+                    if (group.lifetimePages.size > 12) "…" else ""
+                Text(
+                    text = stringResource(
+                        R.string.library_legacy_lifetime_pages_preview,
+                        group.lifetimePages.size,
+                        preview
+                    ),
+                    fontSize = tanweerTextSize(10f),
+                    color = TextSecondary
+                )
+            }
+            group.dailyPagesByDate.entries.take(3).forEach { (date, pages) ->
+                val preview = pages.sorted().take(10).joinToString(", ") +
+                    if (pages.size > 10) "…" else ""
+                Text(
+                    text = stringResource(
+                        R.string.library_legacy_daily_pages_preview,
+                        date,
+                        pages.size,
+                        preview
+                    ),
+                    fontSize = tanweerTextSize(10f),
+                    color = TextMuted
                 )
             }
             if (group.candidateEditions.isNotEmpty()) {

@@ -54,9 +54,11 @@ import com.magd.tanweer.data.model.Role
 import com.magd.tanweer.data.model.TeacherAssignmentItem
 import com.magd.tanweer.data.model.getRoleEnum
 import com.magd.tanweer.data.remote.NetworkModule
+import com.magd.tanweer.data.tanboard.BoardLoadResolution
 import com.magd.tanweer.data.tanboard.TanBoardActiveRoomDto
 import com.magd.tanweer.data.tanboard.TanBoardAssetInterceptor
 import com.magd.tanweer.data.tanboard.TanBoardJsBridge
+import com.magd.tanweer.data.tanboard.TanBoardLoadGuard
 import com.magd.tanweer.data.tanboard.TanBoardPathPolicy
 import com.magd.tanweer.data.tanboard.TanBoardPendingRegistration
 import com.magd.tanweer.data.tanboard.TanBoardPendingRegistrationStore
@@ -152,7 +154,10 @@ fun TanBoardScreen(
     var previousOwnerId by remember { mutableStateOf(ownerId) }
     var isPageReady by remember { mutableStateOf(false) }
     var pageLoadError by remember { mutableStateOf<String?>(null) }
+    val loadGuard = remember(ownerId) { TanBoardLoadGuard() }
+    var corruptBoardId by remember { mutableStateOf<String?>(null) }
     var snapshotCorruptError by remember { mutableStateOf<String?>(null) }
+    var showConfirmReplaceCorrupt by remember { mutableStateOf(false) }
     var splashAttempt by remember { mutableIntStateOf(0) }
     var minSplashElapsed by remember { mutableStateOf(false) }
     var maxSplashElapsed by remember { mutableStateOf(false) }
@@ -209,23 +214,42 @@ fun TanBoardScreen(
     val latestFontScale by rememberUpdatedState(fontScale)
     val latestDefaultTitle by rememberUpdatedState(defaultBoardTitle)
     val latestAssignments by rememberUpdatedState(assignments)
+    val latestLoadGuard by rememberUpdatedState(loadGuard)
 
-    fun dispatchLoadBoard(wv: WebView?, board: TanBoardEntity) {
-        val decodedSnapshot = try {
-            com.magd.tanweer.data.tanboard.TanBoardSnapshotCodec.decode(board.snapshotJson)
-        } catch (e: Exception) {
-            snapshotCorruptError = e.message ?: "SNAPSHOT_CORRUPT"
-            return
-        }
-        snapshotCorruptError = null
+    fun clearWebViewCanvas(wv: WebView?) {
         val payload = JSONObject()
-            .put("boardId", board.id)
-            .put("snapshotJson", decodedSnapshot)
+            .put("boardId", "")
+            .put("snapshotJson", "{}")
             .toString()
         wv?.evaluateJavascript(
             "document.dispatchEvent(new CustomEvent('tanboard:load-board',{detail:$payload}));",
             null
         )
+    }
+
+    fun dispatchLoadBoard(wv: WebView?, board: TanBoardEntity) {
+        when (val resolution = loadGuard.resolve(board.id, board.snapshotJson)) {
+            is BoardLoadResolution.Loaded -> {
+                corruptBoardId = null
+                snapshotCorruptError = null
+                showConfirmReplaceCorrupt = false
+                val payload = JSONObject()
+                    .put("boardId", resolution.boardId)
+                    .put("snapshotJson", resolution.decodedSnapshot)
+                    .toString()
+                wv?.evaluateJavascript(
+                    "document.dispatchEvent(new CustomEvent('tanboard:load-board',{detail:$payload}));",
+                    null
+                )
+            }
+            is BoardLoadResolution.Corrupt -> {
+                corruptBoardId = resolution.boardId
+                snapshotCorruptError = resolution.errorCode
+                showConfirmReplaceCorrupt = false
+                saveAckConfirmed = false
+                clearWebViewCanvas(wv)
+            }
+        }
     }
 
     fun restorePendingRegistrationFor(targetOwnerId: String, targetBoardId: String?) {
@@ -300,6 +324,10 @@ fun TanBoardScreen(
             }
             saveCoordinator.resetForAccountSwitch()
             localToRemoteBoardId.clear()
+            loadGuard.clearActiveLock()
+            corruptBoardId = null
+            snapshotCorruptError = null
+            showConfirmReplaceCorrupt = false
             activeBoard = null
             activeRooms = emptyList()
             activeRoomsError = null
@@ -407,6 +435,10 @@ fun TanBoardScreen(
     fun requestWebViewSave(requestId: String = "req-${UUID.randomUUID()}"): String {
         val wv = webViewRef
         val boardId = activeBoard?.id.orEmpty()
+        if (corruptBoardId != null || loadGuard.isSaveBlocked(boardId)) {
+            saveCoordinator.failRequest(requestId, "SNAPSHOT_CORRUPT_LOCKED", boardId)
+            return requestId
+        }
         if (wv == null || !isPageReady) {
             saveCoordinator.failRequest(requestId, "WEBVIEW_NOT_READY", boardId)
             return requestId
@@ -423,6 +455,9 @@ fun TanBoardScreen(
     suspend fun saveAndAwait(timeoutMs: Long = 3_500L): TanBoardSaveCoordinator.SaveAck {
         val wv = webViewRef
         val boardId = activeBoard?.id.orEmpty()
+        if (corruptBoardId != null || loadGuard.isSaveBlocked(boardId)) {
+            return TanBoardSaveCoordinator.SaveAck.Failed("", boardId, "SNAPSHOT_CORRUPT_LOCKED")
+        }
         if (wv == null || !isPageReady) {
             return TanBoardSaveCoordinator.SaveAck.Failed("", boardId, "WEBVIEW_NOT_READY")
         }
@@ -460,6 +495,14 @@ fun TanBoardScreen(
 
     fun triggerOneTapOfficialShare() {
         val board = activeBoard
+        if (corruptBoardId != null || loadGuard.isSaveBlocked(board?.id.orEmpty())) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.tanboard_corrupt_save_blocked_toast),
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
         if (board == null || !board.activeSessionId.isNullOrBlank() || !canHost) {
             showShareSheet = true
             return
@@ -530,6 +573,10 @@ fun TanBoardScreen(
 
     fun exitWithSaveFlush() {
         if (isExiting) return
+        if (corruptBoardId != null || loadGuard.isAnyCorruptLocked()) {
+            onBack()
+            return
+        }
         isExiting = true
         scope.launch {
             val ack = saveAndAwait(timeoutMs = 3_500L)
@@ -547,7 +594,7 @@ fun TanBoardScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
-                    if (activeExternalShareUrl == null) {
+                    if (activeExternalShareUrl == null && corruptBoardId == null && !loadGuard.isAnyCorruptLocked()) {
                         requestWebViewSave()
                     }
                     webViewRef?.onPause()
@@ -591,7 +638,21 @@ fun TanBoardScreen(
                 )
             },
             onSaveBoardStateAsync = { requestId, boardId, snapshotJson ->
-                val targetId = boardId.ifBlank { latestActiveBoard?.id.orEmpty() }
+                val activeId = latestActiveBoard?.id.orEmpty()
+                val targetId = boardId.ifBlank { activeId }
+                if (!latestLoadGuard.canSaveToBoard(boardId, activeId, localToRemoteBoardId)) {
+                    val reason = if (latestLoadGuard.isAnyCorruptLocked() || latestLoadGuard.isSaveBlocked(targetId)) {
+                        "SNAPSHOT_CORRUPT_LOCKED"
+                    } else {
+                        "BOARD_ID_MISMATCH"
+                    }
+                    saveCoordinator.failRequest(requestId, reason, activeId) { ack ->
+                        if (ack is TanBoardSaveCoordinator.SaveAck.Failed) {
+                            dispatchSaveAckToWebView(ack.requestId, false, ack.errorCode)
+                        }
+                    }
+                    return@TanBoardJsBridge false
+                }
                 saveAckConfirmed = false
                 saveCoordinator.enqueueSave(
                     requestId = requestId,
@@ -623,23 +684,48 @@ fun TanBoardScreen(
                 }
             },
             onLoadBoardState = { boardId ->
-                val raw = latestActiveBoard?.takeIf { boardId.isBlank() || it.id == boardId }?.snapshotJson.orEmpty()
-                if (raw.isBlank()) {
+                val board = latestActiveBoard?.takeIf { boardId.isBlank() || it.id == boardId }
+                if (board == null) {
                     ""
                 } else {
-                    try {
-                        val decoded = com.magd.tanweer.data.tanboard.TanBoardSnapshotCodec.decode(raw)
-                        webViewRef?.post { snapshotCorruptError = null }
-                        decoded
-                    } catch (e: Exception) {
-                        val msg = e.message ?: "SNAPSHOT_CORRUPT"
-                        webViewRef?.post { snapshotCorruptError = msg }
-                        ""
+                    when (val resolution = latestLoadGuard.resolve(board.id, board.snapshotJson)) {
+                        is BoardLoadResolution.Loaded -> {
+                            webViewRef?.post {
+                                corruptBoardId = null
+                                snapshotCorruptError = null
+                                showConfirmReplaceCorrupt = false
+                            }
+                            resolution.decodedSnapshot
+                        }
+                        is BoardLoadResolution.Corrupt -> {
+                            webViewRef?.post {
+                                corruptBoardId = resolution.boardId
+                                snapshotCorruptError = resolution.errorCode
+                                showConfirmReplaceCorrupt = false
+                                saveAckConfirmed = false
+                                clearWebViewCanvas(webViewRef)
+                            }
+                            ""
+                        }
                     }
                 }
             },
             onSaveOversizedLocalAsync = { requestId, boardId, snapshotJson ->
-                val targetId = boardId.ifBlank { latestActiveBoard?.id.orEmpty() }
+                val activeId = latestActiveBoard?.id.orEmpty()
+                val targetId = boardId.ifBlank { activeId }
+                if (!latestLoadGuard.canSaveToBoard(boardId, activeId, localToRemoteBoardId)) {
+                    val reason = if (latestLoadGuard.isAnyCorruptLocked() || latestLoadGuard.isSaveBlocked(targetId)) {
+                        "SNAPSHOT_CORRUPT_LOCKED"
+                    } else {
+                        "BOARD_ID_MISMATCH"
+                    }
+                    saveCoordinator.failRequest(requestId, reason, activeId) { ack ->
+                        if (ack is TanBoardSaveCoordinator.SaveAck.Failed) {
+                            dispatchSaveAckToWebView(ack.requestId, false, ack.errorCode)
+                        }
+                    }
+                    return@TanBoardJsBridge false
+                }
                 saveAckConfirmed = false
                 saveCoordinator.enqueueSave(
                     requestId = requestId,
@@ -795,7 +881,7 @@ fun TanBoardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val statusLabel = when {
-                        !snapshotCorruptError.isNullOrBlank() -> stringResource(R.string.tanboard_status_snapshot_corrupt)
+                        corruptBoardId != null || !snapshotCorruptError.isNullOrBlank() -> stringResource(R.string.tanboard_status_snapshot_corrupt)
                         isSaving -> stringResource(R.string.tanboard_status_saving)
                         lastSaveError == "PAYLOAD_TOO_LARGE" -> stringResource(R.string.tanboard_status_too_large)
                         !lastSaveError.isNullOrBlank() -> stringResource(R.string.tanboard_status_save_failed)
@@ -814,7 +900,7 @@ fun TanBoardScreen(
                         else -> stringResource(R.string.tanboard_status_saving)
                     }
                     val statusColor = when {
-                        !snapshotCorruptError.isNullOrBlank() || !lastSaveError.isNullOrBlank() || syncStatus == TanBoardSyncStatus.CONFLICT || activeBoard?.hasConflict == true -> RubyRed
+                        corruptBoardId != null || !snapshotCorruptError.isNullOrBlank() || !lastSaveError.isNullOrBlank() || syncStatus == TanBoardSyncStatus.CONFLICT || activeBoard?.hasConflict == true -> RubyRed
                         !isOnline || isReadOnly || syncStatus == TanBoardSyncStatus.CLOUD_PENDING || !cloudSyncError.isNullOrBlank() -> WarmAmber
                         activeBoard?.activeSessionId != null || syncStatus == TanBoardSyncStatus.CLOUD_SYNCED -> EmeraldGreen
                         else -> CyanAccent
@@ -829,12 +915,13 @@ fun TanBoardScreen(
 
             IconButton(
                 onClick = { requestWebViewSave() },
+                enabled = corruptBoardId == null,
                 modifier = Modifier.testTag("tanboard_save_btn")
             ) {
                 Icon(
                     Icons.Default.Save,
                     contentDescription = stringResource(R.string.tanboard_save_cd),
-                    tint = CyanAccent
+                    tint = if (corruptBoardId != null) TextMuted else CyanAccent
                 )
             }
             IconButton(
@@ -849,12 +936,17 @@ fun TanBoardScreen(
             }
             IconButton(
                 onClick = { triggerOneTapOfficialShare() },
+                enabled = corruptBoardId == null,
                 modifier = Modifier.testTag("tanboard_share_btn")
             ) {
                 Icon(
                     Icons.Default.Share,
                     contentDescription = stringResource(R.string.tanboard_share_cd),
-                    tint = if (activeBoard?.activeSessionId != null) EmeraldGreen else TextPrimary
+                    tint = when {
+                        corruptBoardId != null -> TextMuted
+                        activeBoard?.activeSessionId != null -> EmeraldGreen
+                        else -> TextPrimary
+                    }
                 )
             }
             IconButton(
@@ -1082,6 +1174,99 @@ fun TanBoardScreen(
                     )
                 }
             }
+
+            // Opaque recoverable error overlay when the active board snapshot is corrupt:
+            // never leave a previous board's canvas visible or writable behind this state.
+            if (corruptBoardId != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MidnightBackground)
+                        .testTag("tanboard_corrupt_recovery_overlay"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .widthIn(max = 420.dp)
+                            .padding(horizontal = 24.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ErrorOutline,
+                            contentDescription = null,
+                            tint = RubyRed,
+                            modifier = Modifier.size(52.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.tanboard_snapshot_corrupt_title),
+                            fontSize = tanweerTextSize(17f),
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = stringResource(R.string.tanboard_snapshot_corrupt_subtitle),
+                            fontSize = tanweerTextSize(13f),
+                            color = TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                        activeBoard?.title?.takeIf { it.isNotBlank() }?.let { title ->
+                            GlassPill(
+                                text = title,
+                                color = RubyRed,
+                                bgColor = RubyRed.copy(alpha = 0.14f)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Button(
+                            onClick = {
+                                val targetId = corruptBoardId ?: activeBoard?.id ?: return@Button
+                                scope.launch {
+                                    val fresh = repository.getBoard(targetId) ?: activeBoard
+                                    if (fresh != null) {
+                                        activeBoard = fresh
+                                        dispatchLoadBoard(webViewRef, fresh)
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("tanboard_corrupt_retry_button")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(stringResource(R.string.tanboard_corrupt_retry_btn))
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = { showBoardsSheet = true },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("tanboard_corrupt_switch_button")
+                            ) {
+                                Text(stringResource(R.string.tanboard_corrupt_switch_btn), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = onBack,
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("tanboard_corrupt_back_button")
+                            ) {
+                                Text(stringResource(R.string.pdf_back_btn), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        TextButton(
+                            onClick = { showConfirmReplaceCorrupt = true },
+                            colors = ButtonDefaults.textButtonColors(contentColor = RubyRed),
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("tanboard_corrupt_replace_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.tanboard_corrupt_replace_empty_btn),
+                                fontSize = tanweerTextSize(12f),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // Honest error / timeout overlay — never reveal a blank WebView when the page failed to boot
@@ -1151,46 +1336,70 @@ fun TanBoardScreen(
         }
     }
 
-    if (snapshotCorruptError != null) {
+    if (showConfirmReplaceCorrupt && corruptBoardId != null) {
         AlertDialog(
-            onDismissRequest = { snapshotCorruptError = null },
+            onDismissRequest = { showConfirmReplaceCorrupt = false },
             icon = {
                 Icon(
-                    imageVector = Icons.Default.ErrorOutline,
+                    imageVector = Icons.Default.Warning,
                     contentDescription = null,
                     tint = RubyRed
                 )
             },
             title = {
                 Text(
-                    text = stringResource(R.string.tanboard_snapshot_corrupt_title),
+                    text = stringResource(R.string.tanboard_corrupt_replace_confirm_title),
                     fontSize = tanweerTextSize(16f),
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 Text(
-                    text = stringResource(R.string.tanboard_snapshot_corrupt_subtitle),
+                    text = stringResource(R.string.tanboard_corrupt_replace_confirm_body),
                     fontSize = tanweerTextSize(13f)
                 )
             },
             confirmButton = {
                 Button(
-                    onClick = { snapshotCorruptError = null },
-                    modifier = Modifier.testTag("tanboard_corrupt_dismiss_button")
+                    onClick = {
+                        val targetId = corruptBoardId ?: return@Button
+                        val title = activeBoard?.title ?: defaultBoardTitle
+                        showConfirmReplaceCorrupt = false
+                        scope.launch {
+                            runCatching {
+                                repository.saveLocalSnapshot(
+                                    boardId = targetId,
+                                    snapshotJson = "{}",
+                                    ownerId = ownerId,
+                                    defaultTitle = title,
+                                    allowOverwriteCorrupt = true
+                                )
+                            }.onSuccess { replaced ->
+                                loadGuard.clearCorruptState(targetId)
+                                activeBoard = replaced
+                                dispatchLoadBoard(webViewRef, replaced)
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.tanboard_corrupt_replaced_toast),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }.onFailure { err ->
+                                snapshotCorruptError = err.message ?: "REPLACE_FAILED"
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = RubyRed),
+                    modifier = Modifier.testTag("tanboard_corrupt_replace_confirm_button")
                 ) {
-                    Text(stringResource(R.string.tanboard_snapshot_corrupt_dismiss))
+                    Text(stringResource(R.string.tanboard_corrupt_replace_confirm_btn))
                 }
             },
             dismissButton = {
                 OutlinedButton(
-                    onClick = {
-                        snapshotCorruptError = null
-                        onBack()
-                    },
-                    modifier = Modifier.testTag("tanboard_corrupt_back_button")
+                    onClick = { showConfirmReplaceCorrupt = false },
+                    modifier = Modifier.testTag("tanboard_corrupt_replace_cancel_button")
                 ) {
-                    Text(stringResource(R.string.pdf_back_btn))
+                    Text(stringResource(R.string.common_cancel))
                 }
             }
         )
@@ -1206,17 +1415,21 @@ fun TanBoardScreen(
             onSelectBoard = { board ->
                 showBoardsSheet = false
                 scope.launch {
-                    val saveAck = saveAndAwait(timeoutMs = 3_000L)
-                    if (saveAck is TanBoardSaveCoordinator.SaveAck.Failed) {
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.tanboard_save_required_before_action),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        return@launch
+                    val currentIsCorrupt = corruptBoardId != null || loadGuard.isAnyCorruptLocked()
+                    if (!currentIsCorrupt) {
+                        val saveAck = saveAndAwait(timeoutMs = 3_000L)
+                        if (saveAck is TanBoardSaveCoordinator.SaveAck.Failed) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.tanboard_save_required_before_action),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            return@launch
+                        }
+                        saveCoordinator.awaitPendingSaves(timeoutMs = 1_500L)
+                    } else {
+                        clearWebViewCanvas(webViewRef)
                     }
-                    saveCoordinator.awaitPendingSaves(timeoutMs = 1_500L)
-                    activeBoard = board
                     val target = if (!board.isLocalOnly && resourceManager.isOnline()) {
                         repository.fetchBoardSnapshotFromCloud(board.id).getOrDefault(board)
                     } else board
@@ -1228,16 +1441,19 @@ fun TanBoardScreen(
             onCreateBoard = { title ->
                 showBoardsSheet = false
                 scope.launch {
-                    val saveAck = saveAndAwait(timeoutMs = 3_000L)
-                    if (saveAck is TanBoardSaveCoordinator.SaveAck.Failed) {
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.tanboard_save_required_before_action),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        return@launch
+                    val currentIsCorrupt = corruptBoardId != null || loadGuard.isAnyCorruptLocked()
+                    if (!currentIsCorrupt) {
+                        val saveAck = saveAndAwait(timeoutMs = 3_000L)
+                        if (saveAck is TanBoardSaveCoordinator.SaveAck.Failed) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.tanboard_save_required_before_action),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            return@launch
+                        }
+                        saveCoordinator.awaitPendingSaves(timeoutMs = 1_500L)
                     }
-                    saveCoordinator.awaitPendingSaves(timeoutMs = 1_500L)
                     val created = repository.createLocalBoard(ownerId, title, selectedGroupId.takeIf { it.isNotBlank() })
                     activeBoard = created
                     restorePendingRegistrationFor(ownerId, created.id)
@@ -1248,6 +1464,7 @@ fun TanBoardScreen(
             onDeleteBoard = { board ->
                 scope.launch {
                     pendingStore.clear(ownerId, board.id)
+                    loadGuard.clearCorruptState(board.id)
                     repository.deleteBoard(board.id)
                     if (activeBoard?.id == board.id) {
                         val nextBoard = boards.firstOrNull { it.id != board.id }

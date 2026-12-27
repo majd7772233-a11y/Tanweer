@@ -57,7 +57,8 @@ class TanBoardRepository(
         snapshotJson: String,
         ownerId: String,
         defaultTitle: String = "TanBoard",
-        allowCompressedLocal: Boolean = false
+        allowCompressedLocal: Boolean = false,
+        allowOverwriteCorrupt: Boolean = false
     ): TanBoardEntity = withContext(Dispatchers.IO) {
         val byteSize = snapshotJson.toByteArray(Charsets.UTF_8).size
         val storedSnapshot = if (byteSize > TanBoardPathPolicy.MAX_SNAPSHOT_BYTES) {
@@ -70,6 +71,13 @@ class TanBoardRepository(
             snapshotJson
         }
         val existing = dao.getBoardById(boardId)
+        if (existing != null &&
+            !allowOverwriteCorrupt &&
+            TanBoardSnapshotCodec.isCompressed(existing.snapshotJson) &&
+            TanBoardSnapshotCodec.tryDecode(existing.snapshotJson).isFailure
+        ) {
+            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT_PROTECTED:${existing.id}")
+        }
         val now = System.currentTimeMillis()
         val pageCount = estimatePageCount(snapshotJson)
         val updated = if (existing != null) {

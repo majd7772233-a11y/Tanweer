@@ -4270,4 +4270,23 @@
     <string name="tanboard_snapshot_corrupt_title">Could not read saved board data</string>
     <string name="tanboard_snapshot_corrupt_subtitle">The compressed local snapshot appears corrupted or truncated. It was blocked from cloud sync to protect your account.</string>
     <string name="tanboard_snapshot_corrupt_dismiss">Continue without loading</string>
+    <string name="tanboard_corrupt_retry_btn">Retry decode</string>
+    <string name="tanboard_corrupt_switch_btn">Switch board</string>
+    <string name="tanboard_corrupt_replace_empty_btn">Replace with empty board…</string>
+    <string name="tanboard_corrupt_replace_confirm_title">Confirm replacing corrupt board</string>
+    <string name="tanboard_corrupt_replace_confirm_body">The corrupted local snapshot will be permanently replaced with an empty board. You cannot recover the corrupted snapshot after confirming.</string>
+    <string name="tanboard_corrupt_replace_confirm_btn">Replace permanently</string>
+    <string name="tanboard_corrupt_replaced_toast">Corrupt board replaced with an empty board.</string>
+    <string name="tanboard_corrupt_save_blocked_toast">Saving and sharing are disabled for this board until recovered or replaced.</string>
+    <string name="library_legacy_prefs_only_badge">Stats only</string>
+    <string name="library_legacy_lifetime_pages_preview">Lifetime unique pages (%1$d): %2$s</string>
+    <string name="library_legacy_daily_pages_preview">%1$s (%2$d pages): %3$s</string>
+    <string name="library_storage_orphans_cleanup_report">Deleted %1$d orphan file(s), kept %2$d protected file(s), freed %3$s.</string>
+    <string name="library_storage_orphans_cleanup_report_partial">Deleted %1$d file(s), kept %2$d protected file(s), failed to delete %3$d file(s).</string>
+    <string name="library_storage_protected_partials">Active or resumable download files (protected): %1$d</string>
+    <string name="library_storage_protected_corrupt_backups">Preserved corrupt backups (%1$d) — %2$s</string>
+    <string name="library_storage_discard_corrupt_btn">Discard backups</string>
+    <string name="library_storage_discard_corrupt_title">Discard corrupt backups?</string>
+    <string name="library_storage_discard_corrupt_body">This permanently deletes %1$d preserved corrupt backup file(s) (%2$s). Active and resumable downloads remain protected.</string>
+    <string name="library_storage_discard_corrupt_confirm_btn">Discard permanently</string>
 </resources>

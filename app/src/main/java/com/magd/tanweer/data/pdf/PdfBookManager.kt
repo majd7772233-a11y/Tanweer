@@ -108,9 +108,49 @@ class PdfBookManager(private val context: Context) {
 
         private val globalDownloadSemaphore = Semaphore(MAX_CONCURRENT_EDITIONS)
         private val editionMutexMap = ConcurrentHashMap<String, Mutex>()
+        private val cleanupLock = Any()
+        private val activeDownloadBookIds = ConcurrentHashMap.newKeySet<String>()
+        private val activeDownloadPaths = ConcurrentHashMap.newKeySet<String>()
 
         private fun mutexFor(editionKey: String): Mutex =
             editionMutexMap.computeIfAbsent(editionKey) { Mutex() }
+
+        private fun canonicalPathSafe(path: String): String =
+            runCatching { File(path).canonicalPath }.getOrElse { path }
+
+        fun markDownloadActive(bookId: String, paths: Collection<String> = emptyList()) {
+            val safeKey = PdfUrlSecurityPolicy.sanitizeEditionFolderName(bookId)
+            synchronized(cleanupLock) {
+                if (bookId.isNotBlank()) activeDownloadBookIds.add(bookId)
+                if (safeKey.isNotBlank()) activeDownloadBookIds.add(safeKey)
+                paths.forEach { raw ->
+                    val trimmed = raw.trim()
+                    if (trimmed.isNotEmpty()) activeDownloadPaths.add(canonicalPathSafe(trimmed))
+                }
+            }
+        }
+
+        fun unmarkDownloadActive(bookId: String, paths: Collection<String> = emptyList()) {
+            val safeKey = PdfUrlSecurityPolicy.sanitizeEditionFolderName(bookId)
+            synchronized(cleanupLock) {
+                activeDownloadBookIds.remove(bookId)
+                activeDownloadBookIds.remove(safeKey)
+                paths.forEach { raw ->
+                    val trimmed = raw.trim()
+                    if (trimmed.isNotEmpty()) activeDownloadPaths.remove(canonicalPathSafe(trimmed))
+                }
+            }
+        }
+
+        fun isBookDownloadActive(bookId: String): Boolean {
+            val safeKey = PdfUrlSecurityPolicy.sanitizeEditionFolderName(bookId)
+            return activeDownloadBookIds.contains(bookId) || activeDownloadBookIds.contains(safeKey)
+        }
+
+        fun isPathActiveDownload(path: String): Boolean =
+            activeDownloadPaths.contains(canonicalPathSafe(path))
+
+        fun activeDownloadBookIdsSnapshot(): Set<String> = activeDownloadBookIds.toSet()
     }
 
     private val maxMemory = (Runtime.getRuntime().maxMemory() / 1024).toInt()
@@ -329,6 +369,36 @@ class PdfBookManager(private val context: Context) {
         val failedPaths: List<String> = emptyList()
     )
 
+    enum class DiskFileCategory {
+        ORPHAN_COMPLETED_PDF,
+        ACTIVE_DOWNLOAD,
+        RESUMABLE_PARTIAL,
+        CORRUPT_BACKUP,
+        TRACKED
+    }
+
+    data class ClassifiedDiskFile(
+        val file: File,
+        val category: DiskFileCategory,
+        val reason: String
+    )
+
+    data class KeptDiskFile(
+        val path: String,
+        val category: DiskFileCategory,
+        val reason: String
+    )
+
+    data class OrphanCleanupReport(
+        val deletedFiles: Int,
+        val failedFiles: Int,
+        val keptFiles: Int,
+        val reclaimedBytes: Long,
+        val deletedPaths: List<String> = emptyList(),
+        val keptItems: List<KeptDiskFile> = emptyList(),
+        val failedPaths: List<String> = emptyList()
+    )
+
     data class OrphanCleanupOutcome(
         val deletedFiles: Int,
         val failedFiles: Int,
@@ -431,46 +501,171 @@ class PdfBookManager(private val context: Context) {
 
     fun deleteAllDownloadedBooks(): Int = deleteAllDownloadedBooksDetailed().deletedFiles
 
-    fun listOrphanedBookFiles(trackedPaths: Set<String>): List<File> {
+    private fun isCorruptBackupFile(file: File): Boolean =
+        file.name.contains(".corrupt-", ignoreCase = true)
+
+    private fun isPartialOrMetaFile(file: File): Boolean {
+        val lower = file.name.lowercase()
+        return lower.endsWith(".pdf.part") || lower.endsWith(".pdf.part.meta")
+    }
+
+    private fun isFileOwnedByActiveDownload(file: File, activeIds: Set<String>): Boolean {
+        val canonical = canonicalPathSafe(file.absolutePath)
+        if (activeDownloadPaths.contains(canonical)) return true
+        if (activeIds.isEmpty()) return false
+        val root = rootBooksDir()
+        val parent = file.parentFile
+        if (parent != null && parent != root && parent.name in activeIds) return true
+        val baseName = file.name
+            .substringBefore(".pdf")
+            .takeIf { it.isNotBlank() }
+        return baseName != null && (baseName in activeIds || PdfUrlSecurityPolicy.sanitizeEditionFolderName(baseName) in activeIds)
+    }
+
+    private fun normalizedActiveIds(extraActiveWorkBookIds: Set<String>): Set<String> {
+        val combined = LinkedHashSet<String>()
+        for (id in activeDownloadBookIds) {
+            if (id.isNotBlank()) {
+                combined.add(id)
+                combined.add(PdfUrlSecurityPolicy.sanitizeEditionFolderName(id))
+            }
+        }
+        for (id in extraActiveWorkBookIds) {
+            if (id.isNotBlank()) {
+                combined.add(id)
+                combined.add(PdfUrlSecurityPolicy.sanitizeEditionFolderName(id))
+            }
+        }
+        return combined
+    }
+
+    /**
+     * Classifies every managed file under `pdf_books/` that is NOT tracked in the database.
+     * Protected files (active downloads, resumable `.pdf.part`/`.pdf.part.meta`, and
+     * `.corrupt-*` backups) are kept distinct from verified abandoned completed `.pdf` files.
+     */
+    fun classifyUnlinkedBookFiles(
+        trackedPaths: Set<String>,
+        activeWorkBookIds: Set<String> = emptySet()
+    ): List<ClassifiedDiskFile> {
         val canonicalTracked = trackedPaths.mapNotNull { raw ->
             val trimmed = raw.trim()
-            if (trimmed.isEmpty()) null
-            else runCatching { File(trimmed).canonicalPath }.getOrElse { trimmed }
+            if (trimmed.isEmpty()) null else canonicalPathSafe(trimmed)
         }.toSet()
-        return listAllManagedArtifacts().filter { file ->
-            val canonical = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
-            canonical !in canonicalTracked
+        val activeIds = normalizedActiveIds(activeWorkBookIds)
+        return listAllManagedArtifacts().mapNotNull { file ->
+            val canonical = canonicalPathSafe(file.absolutePath)
+            val isActive = isFileOwnedByActiveDownload(file, activeIds)
+            when {
+                isCorruptBackupFile(file) ->
+                    ClassifiedDiskFile(file, DiskFileCategory.CORRUPT_BACKUP, "preserved_corrupt_backup")
+                isPartialOrMetaFile(file) ->
+                    if (isActive) {
+                        ClassifiedDiskFile(file, DiskFileCategory.ACTIVE_DOWNLOAD, "active_download_partial")
+                    } else {
+                        ClassifiedDiskFile(file, DiskFileCategory.RESUMABLE_PARTIAL, "resumable_partial_or_meta")
+                    }
+                canonical in canonicalTracked -> null
+                isActive ->
+                    ClassifiedDiskFile(file, DiskFileCategory.ACTIVE_DOWNLOAD, "active_download")
+                file.name.endsWith(".pdf", ignoreCase = true) ->
+                    ClassifiedDiskFile(file, DiskFileCategory.ORPHAN_COMPLETED_PDF, "orphan_completed_pdf")
+                else -> null
+            }
         }
+    }
+
+    /**
+     * Returns ONLY verified abandoned completed `.pdf` files safe for default orphan cleanup.
+     * Active downloads, resumable `.pdf.part`/`.pdf.part.meta`, and `.corrupt-*` backups are excluded.
+     */
+    fun listOrphanedBookFiles(
+        trackedPaths: Set<String>,
+        activeWorkBookIds: Set<String> = emptySet()
+    ): List<File> =
+        classifyUnlinkedBookFiles(trackedPaths, activeWorkBookIds)
+            .filter { it.category == DiskFileCategory.ORPHAN_COMPLETED_PDF }
+            .map { it.file }
+
+    /**
+     * Safely deletes abandoned completed orphan `.pdf` files (and `.corrupt-*` backups ONLY
+     * when [includeCorruptBackups] is explicitly true). Re-checks protection inside a shared
+     * lock immediately before deleting each file so concurrently started downloads or newly
+     * tracked files are never deleted.
+     */
+    fun deleteOrphanedBookFilesDetailed(
+        trackedPaths: Set<String>,
+        activeWorkBookIds: Set<String> = emptySet(),
+        includeCorruptBackups: Boolean = false,
+        isPathProtectedNow: (File) -> Boolean = { false },
+        fileDeleter: (File) -> Boolean = { it.delete() }
+    ): OrphanCleanupReport {
+        val deletedPaths = mutableListOf<String>()
+        val keptItems = mutableListOf<KeptDiskFile>()
+        val failedPaths = mutableListOf<String>()
+        var reclaimed = 0L
+
+        synchronized(cleanupLock) {
+            val classified = classifyUnlinkedBookFiles(trackedPaths, activeWorkBookIds)
+            for (item in classified) {
+                val file = item.file
+                val deletableCategory = when (item.category) {
+                    DiskFileCategory.ORPHAN_COMPLETED_PDF -> true
+                    DiskFileCategory.CORRUPT_BACKUP -> includeCorruptBackups
+                    else -> false
+                }
+                if (!deletableCategory) {
+                    keptItems.add(KeptDiskFile(file.absolutePath, item.category, item.reason))
+                    continue
+                }
+                val liveActiveIds = normalizedActiveIds(activeWorkBookIds)
+                if (isFileOwnedByActiveDownload(file, liveActiveIds)) {
+                    keptItems.add(KeptDiskFile(file.absolutePath, DiskFileCategory.ACTIVE_DOWNLOAD, "started_during_cleanup"))
+                    continue
+                }
+                if (runCatching { isPathProtectedNow(file) }.getOrDefault(true)) {
+                    keptItems.add(KeptDiskFile(file.absolutePath, DiskFileCategory.TRACKED, "protected_by_recheck"))
+                    continue
+                }
+                val size = if (file.exists()) file.length() else 0L
+                val removed = runCatching { fileDeleter(file) }.getOrDefault(false)
+                if (!removed && file.exists()) {
+                    failedPaths.add(file.absolutePath)
+                } else {
+                    deletedPaths.add(file.absolutePath)
+                    reclaimed += size
+                }
+            }
+            val root = rootBooksDir()
+            root.listFiles()?.forEach { child ->
+                if (child.isDirectory && child.listFiles().isNullOrEmpty()) {
+                    runCatching { child.delete() }
+                }
+            }
+        }
+        return OrphanCleanupReport(
+            deletedFiles = deletedPaths.size,
+            failedFiles = failedPaths.size,
+            keptFiles = keptItems.size,
+            reclaimedBytes = reclaimed,
+            deletedPaths = deletedPaths,
+            keptItems = keptItems,
+            failedPaths = failedPaths
+        )
     }
 
     fun deleteOrphanedBookFiles(
         trackedPaths: Set<String>,
         fileDeleter: (File) -> Boolean = { it.delete() }
     ): OrphanCleanupOutcome {
-        val orphans = listOrphanedBookFiles(trackedPaths)
-        var deleted = 0
-        var failed = 0
-        var reclaimed = 0L
-        val root = rootBooksDir()
-        for (file in orphans) {
-            val size = if (file.exists()) file.length() else 0L
-            val removed = runCatching { fileDeleter(file) }.getOrDefault(false)
-            if (!removed && file.exists()) {
-                failed++
-            } else {
-                deleted++
-                reclaimed += size
-            }
-        }
-        root.listFiles()?.forEach { child ->
-            if (child.isDirectory && child.listFiles().isNullOrEmpty()) {
-                runCatching { child.delete() }
-            }
-        }
+        val report = deleteOrphanedBookFilesDetailed(
+            trackedPaths = trackedPaths,
+            fileDeleter = fileDeleter
+        )
         return OrphanCleanupOutcome(
-            deletedFiles = deleted,
-            failedFiles = failed,
-            reclaimedBytes = reclaimed
+            deletedFiles = report.deletedFiles,
+            failedFiles = report.failedFiles,
+            reclaimedBytes = report.reclaimedBytes
         )
     }
 
@@ -508,22 +703,27 @@ class PdfBookManager(private val context: Context) {
     fun cleanupOrphanedDownloadFiles(maxAgeMillis: Long = 30L * 24 * 60 * 60 * 1000): Int {
         val now = System.currentTimeMillis()
         var removed = 0
-        listAllManagedArtifacts().forEach { file ->
-            if (file.isFile && file.name.endsWith(".pdf.part.meta")) {
-                val partial = File(file.parentFile, file.name.removeSuffix(".meta"))
-                if (!partial.exists() && file.delete()) removed++
-            } else if (file.isFile && file.name.endsWith(".pdf.part") &&
-                now - file.lastModified() > maxAgeMillis
-            ) {
-                val metadata = File(file.parentFile, file.name + ".meta")
-                if (file.delete()) removed++
-                if (metadata.exists() && metadata.delete()) removed++
+        synchronized(cleanupLock) {
+            val activeIds = normalizedActiveIds(emptySet())
+            listAllManagedArtifacts().forEach { file ->
+                if (isFileOwnedByActiveDownload(file, activeIds)) return@forEach
+                if (isCorruptBackupFile(file)) return@forEach
+                if (file.isFile && file.name.endsWith(".pdf.part.meta")) {
+                    val partial = File(file.parentFile, file.name.removeSuffix(".meta"))
+                    if (!partial.exists() && file.delete()) removed++
+                } else if (file.isFile && file.name.endsWith(".pdf.part") &&
+                    now - file.lastModified() > maxAgeMillis
+                ) {
+                    val metadata = File(file.parentFile, file.name + ".meta")
+                    if (file.delete()) removed++
+                    if (metadata.exists() && metadata.delete()) removed++
+                }
             }
+            context.cacheDir.listFiles()?.filter {
+                it.isFile && it.name.startsWith("temp_") && it.name.endsWith(".pdf") &&
+                    now - it.lastModified() > 24L * 60 * 60 * 1000
+            }?.forEach { if (it.delete()) removed++ }
         }
-        context.cacheDir.listFiles()?.filter {
-            it.isFile && it.name.startsWith("temp_") && it.name.endsWith(".pdf") &&
-                now - it.lastModified() > 24L * 60 * 60 * 1000
-        }?.forEach { if (it.delete()) removed++ }
         return removed
     }
 
@@ -633,11 +833,14 @@ class PdfBookManager(private val context: Context) {
         bypassNetworkPolicy: Boolean = false
     ): Flow<PdfDownloadState> = flow {
         mutexFor(PdfUrlSecurityPolicy.sanitizeEditionFolderName(bookId)).withLock {
-            cleanupOrphanedDownloadFiles()
             val targetFile = getCachedFile(bookId)
             targetFile.parentFile?.mkdirs()
             val partialFile = File(targetFile.parentFile, targetFile.name + ".part")
             val validatorFile = File(targetFile.parentFile, targetFile.name + ".part.meta")
+            val trackedDownloadPaths = listOf(targetFile.absolutePath, partialFile.absolutePath, validatorFile.absolutePath)
+            markDownloadActive(bookId, trackedDownloadPaths)
+            try {
+                cleanupOrphanedDownloadFiles()
 
             if (targetFile.exists() && targetFile.length() > 1024) {
                 try {
@@ -821,6 +1024,9 @@ class PdfBookManager(private val context: Context) {
                     Log.e("PdfBookManager", "Error downloading book PDF", error)
                     emit(PdfDownloadState.Error(error.message ?: AppLocaleManager.str(R.string.pdf_err_unexpected, "حدث خطأ غير متوقع أثناء تحميل الكتاب")))
                 }
+            }
+            } finally {
+                unmarkDownloadActive(bookId, trackedDownloadPaths)
             }
         }
     }.flowOn(Dispatchers.IO)

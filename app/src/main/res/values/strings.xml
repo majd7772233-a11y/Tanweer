@@ -4278,4 +4278,23 @@
     <string name="tanboard_snapshot_corrupt_title">تعذّر فتح بيانات اللوحة المحفوظة</string>
     <string name="tanboard_snapshot_corrupt_subtitle">يبدو أن النسخة المحلية المضغوطة لهذه اللوحة تالفة أو مبتورة. لم تُرفع البيانات التالفة إلى السحابة لحماية حسابك.</string>
     <string name="tanboard_snapshot_corrupt_dismiss">متابعة بدون تحميل</string>
+    <string name="tanboard_corrupt_retry_btn">إعادة محاولة القراءة</string>
+    <string name="tanboard_corrupt_switch_btn">تبديل اللوحة</string>
+    <string name="tanboard_corrupt_replace_empty_btn">استبدال بلوحة فارغة…</string>
+    <string name="tanboard_corrupt_replace_confirm_title">تأكيد استبدال اللوحة التالفة</string>
+    <string name="tanboard_corrupt_replace_confirm_body">سيتم استبدال البيانات التالفة المحفوظة محلياً بلوحة فارغة نهائياً. لن تتمكن من استرجاع اللقطة التالفة بعد التأكيد.</string>
+    <string name="tanboard_corrupt_replace_confirm_btn">استبدال نهائياً</string>
+    <string name="tanboard_corrupt_replaced_toast">تم استبدال اللوحة التالفة بلوحة فارغة.</string>
+    <string name="tanboard_corrupt_save_blocked_toast">الحفظ والمشاركة متوقفان لهذه اللوحة حتى تُصلَح أو تُستبدَل.</string>
+    <string name="library_legacy_prefs_only_badge">إحصاءات فقط</string>
+    <string name="library_legacy_lifetime_pages_preview">الصفحات المقروءة إجمالاً (%1$d): %2$s</string>
+    <string name="library_legacy_daily_pages_preview">%1$s (%2$d صفحة): %3$s</string>
+    <string name="library_storage_orphans_cleanup_report">تم حذف %1$d ملف يتيم، والإبقاء على %2$d ملف محمي، وتحرير %3$s.</string>
+    <string name="library_storage_orphans_cleanup_report_partial">تم حذف %1$d ملف، والإبقاء على %2$d ملف محمي، وتعذّر حذف %3$d ملف.</string>
+    <string name="library_storage_protected_partials">ملفات تنزيل نشطة أو قابلة للاستكمال (محمية): %1$d</string>
+    <string name="library_storage_protected_corrupt_backups">نسخ احتياطية تالفة محفوظة (%1$d) — %2$s</string>
+    <string name="library_storage_discard_corrupt_btn">حذف النسخ التالفة</string>
+    <string name="library_storage_discard_corrupt_title">حذف النسخ الاحتياطية التالفة؟</string>
+    <string name="library_storage_discard_corrupt_body">سيُحذف %1$d ملف نسخة احتياطية تالفة (%2$s) نهائياً من الجهاز. ملفات التنزيل النشطة والقابلة للاستكمال ستبقى محمية.</string>
+    <string name="library_storage_discard_corrupt_confirm_btn">حذف النسخ التالفة</string>
 </resources>

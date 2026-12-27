@@ -758,5 +758,107 @@ class TanBoardGatewayAndAckSaveTest {
             assertFalse("API must NEVER be called for $label", apiInvoked)
         }
     }
-}
 
+    @Test
+    fun loadGuard_preventsCrossBoardContamination_preservesCorruptSnapshot_andAllowsExplicitOverwrite() = runBlocking {
+        val api = Proxy.newProxyInstance(
+            TanweerApiService::class.java.classLoader,
+            arrayOf(TanweerApiService::class.java)
+        ) { _, method, _ ->
+            throw AssertionError("Network must not be called (called ${method.name})")
+        } as TanweerApiService
+        val repo = TanBoardRepository(db.tanBoardDao(), api)
+        val guard = TanBoardLoadGuard()
+
+        val boardAContent = "{\"pages\":[{\"id\":\"page-a\",\"text\":\"Board A\"}]}"
+        val corruptBContent = TanBoardSnapshotCodec.GZIP_PREFIX + "!!!corrupt-gzip-payload!!!"
+
+        val boardA = repo.createLocalBoard(
+            ownerId = "teacher-1",
+            title = "Valid Board A",
+            groupId = null,
+            initialSnapshotJson = boardAContent
+        )
+        db.tanBoardDao().upsertBoard(
+            com.magd.tanweer.data.local.TanBoardEntity(
+                id = "board-b",
+                ownerId = "teacher-1",
+                title = "Corrupt Board B",
+                snapshotJson = corruptBContent,
+                pageCount = 1,
+                version = 2,
+                isLocalOnly = true,
+                isSynced = false,
+                updatedAt = 200L
+            )
+        )
+
+        // 1. Load valid board A
+        val resA = guard.resolve(boardA.id, boardA.snapshotJson)
+        assertTrue(resA is BoardLoadResolution.Loaded)
+        assertEquals(boardAContent, (resA as BoardLoadResolution.Loaded).decodedSnapshot)
+        assertTrue(guard.canSaveToBoard(boardA.id, boardA.id))
+        assertFalse("Mismatched boardId must be rejected", guard.canSaveToBoard("board-b", boardA.id))
+
+        // Local-to-remote alias for the exact same board is allowed
+        val aliases = mapOf("local-alias" to "remote-alias")
+        assertTrue(guard.canSaveToBoard("remote-alias", "local-alias", aliases))
+        assertTrue(guard.canSaveToBoard("local-alias", "remote-alias", aliases))
+        assertFalse(guard.canSaveToBoard("other-board", "local-alias", aliases))
+
+        // 2. Switch to corrupt board B -> locks saves immediately
+        val boardB = repo.getBoard("board-b")!!
+        val resB = guard.resolve(boardB.id, boardB.snapshotJson)
+        assertTrue(resB is BoardLoadResolution.Corrupt)
+        assertTrue(guard.isAnyCorruptLocked())
+        assertTrue(guard.isSaveBlocked("board-b"))
+        assertFalse("Board A canvas must NOT save into corrupt board B", guard.canSaveToBoard("board-b", "board-b"))
+        assertFalse("Stale save for board A must NOT run while corrupt board B is active", guard.canSaveToBoard(boardA.id, "board-b"))
+
+        // Repository also refuses to overwrite corrupt B unless allowOverwriteCorrupt=true
+        val overwriteAttempt = runCatching {
+            repo.saveLocalSnapshot("board-b", boardAContent, "teacher-1", allowOverwriteCorrupt = false)
+        }
+        assertTrue(overwriteAttempt.isFailure)
+        assertTrue(overwriteAttempt.exceptionOrNull() is TanBoardSnapshotCorruptionException)
+        assertEquals(corruptBContent, repo.getBoard("board-b")?.snapshotJson)
+
+        // 3. Normal switching back to valid board A still works cleanly
+        val resAAgain = guard.resolve(boardA.id, boardA.snapshotJson)
+        assertTrue(resAAgain is BoardLoadResolution.Loaded)
+        assertFalse(guard.isAnyCorruptLocked())
+        assertTrue(guard.canSaveToBoard(boardA.id, boardA.id))
+        assertTrue("Corrupt board B must stay flagged even after switching away", guard.isBoardKnownCorrupt("board-b"))
+        assertFalse("Saving to known-corrupt B from A must stay blocked", guard.canSaveToBoard("board-b", boardA.id))
+
+        // 4. Returning to B locks again; explicit user-confirmed replacement unlocks it
+        assertTrue(guard.resolve(boardB.id, repo.getBoard("board-b")!!.snapshotJson) is BoardLoadResolution.Corrupt)
+        assertTrue(guard.isAnyCorruptLocked())
+        val replaced = repo.saveLocalSnapshot(
+            boardId = "board-b",
+            snapshotJson = "{}",
+            ownerId = "teacher-1",
+            defaultTitle = "Corrupt Board B",
+            allowOverwriteCorrupt = true
+        )
+        guard.clearCorruptState("board-b")
+        val afterReplace = guard.resolve(replaced.id, replaced.snapshotJson)
+        assertTrue(afterReplace is BoardLoadResolution.Loaded)
+        assertEquals("{}", (afterReplace as BoardLoadResolution.Loaded).decodedSnapshot)
+        assertTrue(guard.canSaveToBoard("board-b", "board-b"))
+    }
+
+    @Test
+    fun screenSourceInvariants_corruptRecoveryOverlay_andTwoStepReplaceConfirmation() {
+        val screenSrc = File("src/main/java/com/magd/tanweer/ui/screens/tanboard/TanBoardScreen.kt")
+            .readText(Charsets.UTF_8)
+        assertTrue(screenSrc.contains("TanBoardLoadGuard()"))
+        assertTrue(screenSrc.contains("clearWebViewCanvas("))
+        assertTrue(screenSrc.contains("canSaveToBoard("))
+        assertTrue(screenSrc.contains("tanboard_corrupt_recovery_overlay"))
+        assertTrue(screenSrc.contains("tanboard_corrupt_replace_confirm_button"))
+        assertTrue(screenSrc.contains("allowOverwriteCorrupt = true"))
+        assertTrue(screenSrc.contains("tanboard_corrupt_retry_button"))
+        assertTrue(screenSrc.contains("tanboard_corrupt_switch_button"))
+    }
+}
