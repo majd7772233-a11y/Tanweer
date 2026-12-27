@@ -4289,4 +4289,13 @@
     <string name="library_storage_discard_corrupt_title">Discard corrupt backups?</string>
     <string name="library_storage_discard_corrupt_body">This permanently deletes %1$d preserved corrupt backup file(s) (%2$s). Active and resumable downloads remain protected.</string>
     <string name="library_storage_discard_corrupt_confirm_btn">Discard permanently</string>
+    <string name="library_legacy_claim_failed_toast">Could not commit some legacy stats locally; data was preserved so you can retry.</string>
+    <string name="library_legacy_assign_failed_toast">Could not migrate this record to the selected edition; original data was kept intact.</string>
+    <string name="library_legacy_archive_failed_toast">Could not archive this record right now; please try again.</string>
+    <string name="library_legacy_archived_prefs_section_note">Archived page-stats keys in your account (not counted as unassigned): %1$d</string>
+    <string name="library_storage_stale_partials">Paused resumable downloads older than 30 days (%1$d) — %2$s</string>
+    <string name="library_storage_discard_stale_partials_btn">Discard old partials</string>
+    <string name="library_storage_discard_stale_partials_title">Discard old paused downloads?</string>
+    <string name="library_storage_discard_stale_partials_body">This permanently deletes %1$d old paused download file(s) and resume metadata (%2$s). Active downloads and corrupt backups remain protected.</string>
+    <string name="library_storage_discard_stale_partials_confirm_btn">Delete old partials</string>
 </resources>

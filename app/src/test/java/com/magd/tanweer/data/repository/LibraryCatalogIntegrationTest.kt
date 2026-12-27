@@ -1147,5 +1147,283 @@ class LibraryCatalogIntegrationTest {
             PdfBookManager.unmarkDownloadActive("ed-orphan-race", listOf(orphanRace.absolutePath))
         }
     }
+
+    private class FaultInjectableSharedPreferences(
+        private val delegate: android.content.SharedPreferences,
+        var failPutCommit: Boolean = false,
+        var failRemoveCommit: Boolean = false
+    ) : android.content.SharedPreferences by delegate {
+        override fun edit(): android.content.SharedPreferences.Editor {
+            val inner = delegate.edit()
+            var hasPut = false
+            var hasRemove = false
+            return object : android.content.SharedPreferences.Editor by inner {
+                override fun putString(key: String?, value: String?): android.content.SharedPreferences.Editor {
+                    hasPut = true
+                    inner.putString(key, value)
+                    return this
+                }
+
+                override fun putStringSet(key: String?, values: MutableSet<String>?): android.content.SharedPreferences.Editor {
+                    hasPut = true
+                    inner.putStringSet(key, values)
+                    return this
+                }
+
+                override fun remove(key: String?): android.content.SharedPreferences.Editor {
+                    hasRemove = true
+                    inner.remove(key)
+                    return this
+                }
+
+                override fun commit(): Boolean {
+                    if (hasPut && failPutCommit) return false
+                    if (hasRemove && failRemoveCommit) return false
+                    return inner.commit()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `sharedPreferences commit failures never report success preserve old stats and retry idempotently`() = runBlocking {
+        seedBundledCatalog()
+        val rawPrefs = context.getSharedPreferences("test_commit_fail_${System.nanoTime()}", Context.MODE_PRIVATE)
+        rawPrefs.edit().clear().commit()
+
+        val confirmedLegacyId = "book_12_confirmed_test"
+        val targetEditionId = "book-071093209910df9b0987"
+        val archivedPrefsOnlyId = "book-deadbeef9999"
+
+        db.libraryCatalogDao().insertLegacyMappings(
+            listOf(
+                com.magd.tanweer.data.local.LegacyBookMappingEntity(
+                    legacyBookId = confirmedLegacyId,
+                    confirmedEditionId = targetEditionId,
+                    mappingStatus = "CONFIRMED",
+                    reason = "test confirmed"
+                )
+            )
+        )
+
+        rawPrefs.edit()
+            .putString("unique_pages_$confirmedLegacyId", "1,2,3")
+            .putString("daily_human_unique_pages_${confirmedLegacyId}_2026-12-22", "2,3")
+            .putString(ReadingPageActivityPolicy.lifetimeStorageKey("user-a", targetEditionId), "3,7")
+            .putString("unique_pages_$archivedPrefsOnlyId", "4,5")
+            .commit()
+
+        val repo = TanweerRepository(db, dummyApi, fakeGitHubApi { _, _ -> throw IOException("offline") })
+
+        // 1. writeEditor.commit() returns false -> no old keys deleted, migratedCount == 0, remaining > 0.
+        val writeFailPrefs = FaultInjectableSharedPreferences(rawPrefs, failPutCommit = true)
+        val writeFailOutcome = repo.claimLegacyReadingRecordsDetailed("user-a", writeFailPrefs)
+        assertFalse(writeFailOutcome.isSuccess)
+        assertFalse(writeFailOutcome.writeCommitted)
+        assertFalse(writeFailOutcome.deleteCommitted)
+        assertEquals(0, writeFailOutcome.migratedPrefsCount)
+        assertEquals(2, writeFailOutcome.failedPrefsCount)
+        assertEquals(3, writeFailOutcome.remainingCount) // 2 failed confirmed + 1 unmapped
+        assertEquals("1,2,3", rawPrefs.getString("unique_pages_$confirmedLegacyId", null))
+        assertEquals("3,7", rawPrefs.getString(ReadingPageActivityPolicy.lifetimeStorageKey("user-a", targetEditionId), null))
+
+        // 2. deleteEditor.commit() returns false -> union written, old keys remain visible & recoverable.
+        val deleteFailPrefs = FaultInjectableSharedPreferences(rawPrefs, failRemoveCommit = true)
+        val deleteFailOutcome = repo.claimLegacyReadingRecordsDetailed("user-a", deleteFailPrefs)
+        assertFalse(deleteFailOutcome.isSuccess)
+        assertTrue(deleteFailOutcome.writeCommitted)
+        assertFalse(deleteFailOutcome.deleteCommitted)
+        assertEquals(0, deleteFailOutcome.migratedPrefsCount)
+        assertEquals(2, deleteFailOutcome.failedPrefsCount)
+        assertEquals(3, deleteFailOutcome.remainingCount)
+        assertEquals("1,2,3", rawPrefs.getString("unique_pages_$confirmedLegacyId", null))
+        assertEquals(
+            setOf(1, 2, 3, 7),
+            ReadingPageActivityPolicy.parsePageIndices(
+                rawPrefs.getString(ReadingPageActivityPolicy.lifetimeStorageKey("user-a", targetEditionId), null)
+            )
+        )
+
+        // 3. Retry after commit failure succeeds idempotently with exact page-set union.
+        val retryOutcome = repo.claimLegacyReadingRecordsDetailed("user-a", rawPrefs)
+        assertTrue(retryOutcome.isSuccess)
+        assertTrue(retryOutcome.writeCommitted)
+        assertTrue(retryOutcome.deleteCommitted)
+        assertEquals(2, retryOutcome.migratedPrefsCount)
+        assertEquals(0, retryOutcome.failedPrefsCount)
+        assertEquals(1, retryOutcome.remainingCount) // only archivedPrefsOnlyId remains
+        assertNull(rawPrefs.getString("unique_pages_$confirmedLegacyId", null))
+        assertEquals(
+            setOf(1, 2, 3, 7),
+            ReadingPageActivityPolicy.parsePageIndices(
+                rawPrefs.getString(ReadingPageActivityPolicy.lifetimeStorageKey("user-a", targetEditionId), null)
+            )
+        )
+
+        // 4. keepLegacyBookInArchive commit failure returns false and leaves record unassigned.
+        val archiveFailPrefs = FaultInjectableSharedPreferences(rawPrefs, failPutCommit = true)
+        assertFalse(repo.keepLegacyBookInArchive("user-a", archivedPrefsOnlyId, archiveFailPrefs))
+        assertTrue(ReadingPageActivityPolicy.getArchivedLegacyPrefsIdsForUser(rawPrefs, "user-a").isEmpty())
+        val afterArchiveFail = repo.loadLegacyRecoverySnapshot("user-a", rawPrefs)
+        assertTrue(afterArchiveFail.ambiguousGroups.any { it.legacyBookId == archivedPrefsOnlyId })
+
+        // Archive succeeds now.
+        assertTrue(repo.keepLegacyBookInArchive("user-a", archivedPrefsOnlyId, rawPrefs))
+        assertTrue(archivedPrefsOnlyId in ReadingPageActivityPolicy.getArchivedLegacyPrefsIdsForUser(rawPrefs, "user-a"))
+
+        // 5. Archived prefs-only record assignment fails when commit returns false -> stays archived & raw keys preserved.
+        val assignFailPrefs = FaultInjectableSharedPreferences(rawPrefs, failPutCommit = true)
+        assertFalse(repo.resolveLegacyBookToEdition("user-a", archivedPrefsOnlyId, targetEditionId, assignFailPrefs))
+        assertTrue(archivedPrefsOnlyId in ReadingPageActivityPolicy.getArchivedLegacyPrefsIdsForUser(rawPrefs, "user-a"))
+        assertEquals("4,5", rawPrefs.getString("unique_pages_$archivedPrefsOnlyId", null))
+
+        // Retry assignment succeeds and preserves full page-set union.
+        assertTrue(repo.resolveLegacyBookToEdition("user-a", archivedPrefsOnlyId, targetEditionId, rawPrefs))
+        assertTrue(ReadingPageActivityPolicy.getArchivedLegacyPrefsIdsForUser(rawPrefs, "user-a").isEmpty())
+        assertNull(rawPrefs.getString("unique_pages_$archivedPrefsOnlyId", null))
+        assertEquals(
+            setOf(1, 2, 3, 4, 5, 7),
+            ReadingPageActivityPolicy.parsePageIndices(
+                rawPrefs.getString(ReadingPageActivityPolicy.lifetimeStorageKey("user-a", targetEditionId), null)
+            )
+        )
+    }
+
+    @Test
+    fun `archived prefs-only records are excluded from unassigned counts and isolated per account`() = runBlocking {
+        seedBundledCatalog()
+        val prefs = context.getSharedPreferences("test_archive_counts_${System.nanoTime()}", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val archivableId = "book-aabbccdd1111"
+        val otherUnassignedId = "book_99_other_unmapped_1"
+        prefs.edit()
+            .putString("unique_pages_$archivableId", "1,2")
+            .putString("daily_human_unique_pages_${archivableId}_2026-12-23", "2")
+            .putString("unique_pages_$otherUnassignedId", "9")
+            .commit()
+
+        val repo = TanweerRepository(db, dummyApi, fakeGitHubApi { _, _ -> throw IOException("offline") })
+
+        val beforeA = repo.loadLegacyRecoverySnapshot("user-a", prefs)
+        assertEquals(3, beforeA.unassignedPrefsKeysCount)
+        assertEquals(0, beforeA.archivedPrefsKeysCount)
+        assertEquals(0, beforeA.confirmedPrefsKeysCount)
+        assertEquals(3, beforeA.totalUnassignedCount)
+
+        // Archive archivableId (2 keys) for user-a.
+        assertTrue(repo.keepLegacyBookInArchive("user-a", archivableId, prefs))
+
+        val afterA = repo.loadLegacyRecoverySnapshot("user-a", prefs)
+        assertEquals(1, afterA.unassignedPrefsKeysCount)
+        assertEquals(2, afterA.archivedPrefsKeysCount)
+        assertEquals(0, afterA.confirmedPrefsKeysCount)
+        assertEquals(1, afterA.totalUnassignedCount)
+        assertEquals(1, afterA.archivedGroups.size)
+        assertEquals(1, repo.countLegacyUnassignedReadingRecords(prefs, userId = "user-a"))
+
+        // Another account (user-b) still sees all 3 genuinely unassigned keys.
+        val snapB = repo.loadLegacyRecoverySnapshot("user-b", prefs)
+        assertEquals(3, snapB.unassignedPrefsKeysCount)
+        assertEquals(0, snapB.archivedPrefsKeysCount)
+        assertEquals(3, snapB.totalUnassignedCount)
+        assertEquals(3, repo.countLegacyUnassignedReadingRecords(prefs, userId = "user-b"))
+
+        // Archive the remaining prefs-only record for user-a -> totalUnassignedCount drops to 0.
+        assertTrue(repo.keepLegacyBookInArchive("user-a", otherUnassignedId, prefs))
+        val allArchivedA = repo.loadLegacyRecoverySnapshot("user-a", prefs)
+        assertEquals(0, allArchivedA.unassignedPrefsKeysCount)
+        assertEquals(3, allArchivedA.archivedPrefsKeysCount)
+        assertEquals(0, allArchivedA.confirmedPrefsKeysCount)
+        assertEquals(0, allArchivedA.totalUnassignedCount)
+        assertEquals(0, repo.countLegacyUnassignedReadingRecords(prefs, userId = "user-a"))
+    }
+
+    @Test
+    fun `pdf resumable partials older than 30 days are preserved by default and cleaned only explicitly`() = runBlocking {
+        val pdfManager = PdfBookManager(context)
+        val booksDir = File(context.filesDir, "pdf_books").apply { mkdirs() }
+        booksDir.listFiles()?.forEach { it.deleteRecursively() }
+
+        val now = System.currentTimeMillis()
+        val fortyDaysAgo = now - (40L * 24 * 60 * 60 * 1000)
+
+        // 1. Stale resumable partial + meta (>40 days old, inactive)
+        val staleDir = File(booksDir, "ed-stale-partial").apply { mkdirs() }
+        val stalePart = File(staleDir, "book.pdf.part").apply {
+            writeBytes(ByteArray(1500) { 1 })
+            setLastModified(fortyDaysAgo)
+        }
+        val staleMeta = File(staleDir, "book.pdf.part.meta").apply {
+            writeText("\"etag-stale\"")
+            setLastModified(fortyDaysAgo)
+        }
+
+        // 2. Active download partial + meta (>40 days old, currently active)
+        val activeDir = File(booksDir, "ed-active-old").apply { mkdirs() }
+        val activePart = File(activeDir, "book.pdf.part").apply {
+            writeBytes(ByteArray(900) { 2 })
+            setLastModified(fortyDaysAgo)
+        }
+        val activeMeta = File(activeDir, "book.pdf.part.meta").apply {
+            writeText("\"etag-active-old\"")
+            setLastModified(fortyDaysAgo)
+        }
+
+        // 3. Recent interrupted download partial + meta
+        val recentDir = File(booksDir, "ed-recent-interrupted").apply { mkdirs() }
+        val recentPart = File(recentDir, "book.pdf.part").apply {
+            writeBytes(ByteArray(600) { 3 })
+            setLastModified(now)
+        }
+        val recentMeta = File(recentDir, "book.pdf.part.meta").apply {
+            writeText("\"etag-recent\"")
+            setLastModified(now)
+        }
+
+        PdfBookManager.markDownloadActive("ed-active-old", listOf(activePart.absolutePath, activeMeta.absolutePath))
+        try {
+            // Default cleanup MUST NOT remove resumable partials or metadata even when >30 days old.
+            val autoCleaned = pdfManager.cleanupOrphanedDownloadFiles()
+            assertEquals(0, autoCleaned)
+            assertTrue(stalePart.exists())
+            assertTrue(staleMeta.exists())
+            assertTrue(activePart.exists())
+            assertTrue(activeMeta.exists())
+            assertTrue(recentPart.exists())
+            assertTrue(recentMeta.exists())
+
+            val defaultReport = pdfManager.deleteOrphanedBookFilesDetailed(trackedPaths = emptySet())
+            assertEquals(0, defaultReport.deletedFiles)
+            assertEquals(0, defaultReport.failedFiles)
+            assertEquals(6, defaultReport.keptFiles)
+            assertTrue(stalePart.exists())
+            assertTrue(staleMeta.exists())
+
+            // Simulate app restart with fresh manager instance -> interrupted partials remain intact.
+            val restartedManager = PdfBookManager(context)
+            val staleList = restartedManager.listStaleResumablePartials(nowMillis = now).map { it.canonicalPath }.toSet()
+            assertEquals(setOf(stalePart.canonicalPath, staleMeta.canonicalPath), staleList)
+
+            // Explicit user-confirmed stale partial cleanup deletes ONLY inactive stale partial + meta.
+            val expectedStaleBytes = stalePart.length() + staleMeta.length()
+            val explicitReport = restartedManager.deleteStalePartialDownloadsDetailed(
+                trackedPaths = emptySet(),
+                nowMillis = now
+            )
+            assertEquals(2, explicitReport.deletedFiles)
+            assertEquals(0, explicitReport.failedFiles)
+            assertEquals(4, explicitReport.keptFiles)
+            assertEquals(expectedStaleBytes, explicitReport.reclaimedBytes)
+            assertFalse(stalePart.exists())
+            assertFalse(staleMeta.exists())
+            assertTrue(activePart.exists())
+            assertTrue(activeMeta.exists())
+            assertTrue(recentPart.exists())
+            assertTrue(recentMeta.exists())
+        } finally {
+            PdfBookManager.unmarkDownloadActive("ed-active-old", listOf(activePart.absolutePath, activeMeta.absolutePath))
+        }
+    }
 }
 

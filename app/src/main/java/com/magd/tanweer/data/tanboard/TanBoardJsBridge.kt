@@ -22,7 +22,8 @@ class TanBoardJsBridge(
     private val onRequestShareBoard: (boardId: String) -> Unit,
     private val onShareRoomCreatedCallback: (roomCode: String, canonicalShareUrl: String) -> Unit = { _, _ -> },
     private val onRequestPackDownload: (packId: String?) -> String = { _ -> "" },
-    private val onSaveOversizedLocalAsync: ((requestId: String, boardId: String, snapshotJson: String) -> Boolean)? = null
+    private val onSaveOversizedLocalAsync: ((requestId: String, boardId: String, snapshotJson: String) -> Boolean)? = null,
+    private val onBoardLoadAck: (requestId: String, boardId: String, ok: Boolean, error: String) -> Unit = { _, _, _, _ -> }
 ) {
     data class TanBoardHostContext(
         val boardId: String,
@@ -155,6 +156,13 @@ class TanBoardJsBridge(
     fun loadBoardState(boardId: String?): String {
         val cleanId = boardId?.trim().orEmpty()
         return runCatching { onLoadBoardState(cleanId) }.getOrDefault("")
+    }
+
+    @JavascriptInterface
+    fun onBoardLoadAck(requestId: String?, boardId: String?, ok: Boolean, error: String?) {
+        val cleanReqId = requestId?.trim().orEmpty()
+        if (cleanReqId.isEmpty()) return
+        onBoardLoadAck(cleanReqId, boardId?.trim().orEmpty(), ok, error?.trim().orEmpty())
     }
 
     @JavascriptInterface

@@ -73,8 +73,13 @@ object ReadingPageActivityPolicy {
 
     data class LegacyPrefsMigrationResult(
         val migratedCount: Int,
-        val preservedUnmappedCount: Int
-    )
+        val preservedUnmappedCount: Int,
+        val writeCommitted: Boolean = true,
+        val deleteCommitted: Boolean = true,
+        val failedCount: Int = 0
+    ) {
+        val isSuccess: Boolean get() = writeCommitted && deleteCommitted && failedCount == 0
+    }
 
     fun archivedLegacyPrefsKey(userId: String): String =
         "$ARCHIVED_LEGACY_PREFS_PREFIX${userId.trim()}"
@@ -233,22 +238,32 @@ object ReadingPageActivityPolicy {
     fun migrateLegacyPrefsForUser(
         prefs: android.content.SharedPreferences,
         targetUserId: String,
-        confirmedLegacyToEdition: Map<String, String>
+        confirmedLegacyToEdition: Map<String, String>,
+        excludedLegacyIds: Set<String> = emptySet()
     ): LegacyPrefsMigrationResult {
         val safeUser = targetUserId.trim()
         if (safeUser.isEmpty() || safeUser == "__legacy_unassigned__") {
-            return LegacyPrefsMigrationResult(0, 0)
+            return LegacyPrefsMigrationResult(
+                migratedCount = 0,
+                preservedUnmappedCount = 0,
+                writeCommitted = true,
+                deleteCommitted = true,
+                failedCount = 0
+            )
         }
         val entries = findLegacyUnassignedPrefsKeys(
             prefs = prefs,
-            confirmedLegacyIds = confirmedLegacyToEdition.keys
+            confirmedLegacyIds = confirmedLegacyToEdition.keys,
+            ambiguousLegacyIds = excludedLegacyIds
         )
-        var migrated = 0
         var preserved = 0
         val mergedByNewKey = LinkedHashMap<String, MutableSet<Int>>()
         val keysToDelete = mutableListOf<String>()
 
         for (entry in entries) {
+            if (entry.legacyBookId in excludedLegacyIds) {
+                continue
+            }
             val targetEditionId = confirmedLegacyToEdition[entry.legacyBookId]?.takeIf { it.isNotBlank() }
             if (targetEditionId == null) {
                 preserved++
@@ -265,20 +280,55 @@ object ReadingPageActivityPolicy {
             }
             bucket.addAll(legacyPages)
             keysToDelete.add(entry.rawKey)
-            migrated++
         }
 
-        if (migrated > 0) {
-            val writeEditor = prefs.edit()
-            mergedByNewKey.forEach { (newKey, mergedPages) ->
-                writeEditor.putString(newKey, serializePageIndices(mergedPages))
-            }
-            if (writeEditor.commit()) {
-                val delEditor = prefs.edit()
-                keysToDelete.forEach { delEditor.remove(it) }
-                delEditor.commit()
-            }
+        val candidatesToMigrate = keysToDelete.size
+        if (candidatesToMigrate == 0) {
+            return LegacyPrefsMigrationResult(
+                migratedCount = 0,
+                preservedUnmappedCount = preserved,
+                writeCommitted = true,
+                deleteCommitted = true,
+                failedCount = 0
+            )
         }
-        return LegacyPrefsMigrationResult(migratedCount = migrated, preservedUnmappedCount = preserved)
+
+        val writeEditor = prefs.edit()
+        mergedByNewKey.forEach { (newKey, mergedPages) ->
+            writeEditor.putString(newKey, serializePageIndices(mergedPages))
+        }
+        val writeOk = writeEditor.commit()
+        if (!writeOk) {
+            // Never delete old keys or claim success if committing the merged union failed.
+            return LegacyPrefsMigrationResult(
+                migratedCount = 0,
+                preservedUnmappedCount = preserved + candidatesToMigrate,
+                writeCommitted = false,
+                deleteCommitted = false,
+                failedCount = candidatesToMigrate
+            )
+        }
+
+        val delEditor = prefs.edit()
+        keysToDelete.forEach { delEditor.remove(it) }
+        val deleteOk = delEditor.commit()
+        return if (deleteOk) {
+            LegacyPrefsMigrationResult(
+                migratedCount = candidatesToMigrate,
+                preservedUnmappedCount = preserved,
+                writeCommitted = true,
+                deleteCommitted = true,
+                failedCount = 0
+            )
+        } else {
+            // Union write succeeded so retry is idempotent, but old keys remain visible & recoverable.
+            LegacyPrefsMigrationResult(
+                migratedCount = 0,
+                preservedUnmappedCount = preserved + candidatesToMigrate,
+                writeCommitted = true,
+                deleteCommitted = false,
+                failedCount = candidatesToMigrate
+            )
+        }
     }
 }

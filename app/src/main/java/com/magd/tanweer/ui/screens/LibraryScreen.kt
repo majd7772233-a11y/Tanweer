@@ -410,7 +410,7 @@ fun LibraryScreen(
             val hasArchivedLegacy = legacyRecoverySnapshot?.archivedGroups?.isNotEmpty() == true
             if ((legacyUnassignedCount > 0 || hasArchivedLegacy) && activeUserId != LEGACY_UNASSIGNED_USER_ID) {
                 val snapshot = legacyRecoverySnapshot
-                val canAutoClaim = (snapshot?.confirmedCount ?: 0) > 0 || (snapshot?.legacyPrefsKeysCount ?: 0) > 0
+                val canAutoClaim = (snapshot?.confirmedCount ?: 0) > 0 || (snapshot?.confirmedPrefsKeysCount ?: 0) > 0
                 item {
                     GlassCard(
                         modifier = Modifier.fillMaxWidth().testTag("library_legacy_recovery_card"),
@@ -464,10 +464,17 @@ fun LibraryScreen(
                                 if (canAutoClaim) {
                                     TextButton(
                                         onClick = {
-                                            viewModel.claimLegacyReadingRecordsForUser(activeUserId) { remaining ->
-                                                legacyUnassignedCount = remaining
+                                            viewModel.claimLegacyReadingRecordsDetailedForUser(activeUserId) { outcome ->
+                                                legacyUnassignedCount = outcome.remainingCount
                                                 refreshTrigger++
-                                                if (remaining > 0) {
+                                                if (!outcome.isSuccess) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(R.string.library_legacy_claim_failed_toast),
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                    isLegacyRecoverySheetOpen = true
+                                                } else if (outcome.remainingCount > 0) {
                                                     isLegacyRecoverySheetOpen = true
                                                 }
                                             }
@@ -1058,12 +1065,16 @@ fun LibraryScreen(
                 mutableStateOf<List<com.magd.tanweer.data.pdf.PdfBookManager.ClassifiedDiskFile>>(emptyList())
             }
             var confirmDiscardCorruptBackups by remember { mutableStateOf(false) }
+            var confirmDiscardStalePartials by remember { mutableStateOf(false) }
+            var stalePartialFiles by remember { mutableStateOf<List<java.io.File>>(emptyList()) }
             LaunchedEffect(isStorageSheetOpen, refreshTrigger, storageItems) {
                 if (isStorageSheetOpen) {
-                    classifiedUnlinked = withContext(Dispatchers.IO) {
+                    val loaded = withContext(Dispatchers.IO) {
                         val tracked = viewModel.repository.getTrackedDownloadedPaths()
-                        pdfManager.classifyUnlinkedBookFiles(tracked)
+                        pdfManager.classifyUnlinkedBookFiles(tracked) to pdfManager.listStaleResumablePartials()
                     }
+                    classifiedUnlinked = loaded.first
+                    stalePartialFiles = loaded.second
                 }
             }
             val orphanFiles = remember(classifiedUnlinked) {
@@ -1084,6 +1095,7 @@ fun LibraryScreen(
             }
             val orphanTotalBytes = remember(orphanFiles) { orphanFiles.sumOf { it.length() } }
             val corruptBackupBytes = remember(corruptBackupFiles) { corruptBackupFiles.sumOf { it.length() } }
+            val stalePartialBytes = remember(stalePartialFiles) { stalePartialFiles.sumOf { it.length() } }
 
             ModalBottomSheet(
                 onDismissRequest = { isStorageSheetOpen = false },
@@ -1321,6 +1333,35 @@ fun LibraryScreen(
                                         fontWeight = FontWeight.Medium
                                     )
                                 }
+                                if (stalePartialFiles.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.library_storage_stale_partials,
+                                                stalePartialFiles.size,
+                                                pdfManager.formatFileSize(stalePartialBytes)
+                                            ),
+                                            fontSize = tanweerTextSize(11f),
+                                            color = WarmAmber,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(
+                                            onClick = { confirmDiscardStalePartials = true },
+                                            colors = ButtonDefaults.textButtonColors(contentColor = WarmAmber),
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("storage_discard_stale_partials_button")
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.library_storage_discard_stale_partials_btn),
+                                                fontSize = tanweerTextSize(11f),
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
                                 if (corruptBackupFiles.isNotEmpty()) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1406,6 +1447,72 @@ fun LibraryScreen(
                             },
                             dismissButton = {
                                 OutlinedButton(onClick = { confirmDiscardCorruptBackups = false }) {
+                                    Text(stringResource(R.string.common_cancel))
+                                }
+                            }
+                        )
+                    }
+
+                    if (confirmDiscardStalePartials) {
+                        AlertDialog(
+                            onDismissRequest = { confirmDiscardStalePartials = false },
+                            title = { Text(stringResource(R.string.library_storage_discard_stale_partials_title)) },
+                            text = {
+                                Text(
+                                    stringResource(
+                                        R.string.library_storage_discard_stale_partials_body,
+                                        stalePartialFiles.size,
+                                        pdfManager.formatFileSize(stalePartialBytes)
+                                    )
+                                )
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        confirmDiscardStalePartials = false
+                                        scope.launch {
+                                            val report = withContext(Dispatchers.IO) {
+                                                val tracked = viewModel.repository.getTrackedDownloadedPaths()
+                                                val trackedCanonical = tracked.mapNotNull { raw ->
+                                                    raw.trim().takeIf { it.isNotEmpty() }?.let {
+                                                        runCatching { java.io.File(it).canonicalPath }.getOrElse { it }
+                                                    }
+                                                }.toSet()
+                                                pdfManager.deleteStalePartialDownloadsDetailed(
+                                                    trackedPaths = tracked,
+                                                    isPathProtectedNow = { file ->
+                                                        val canonical = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+                                                        canonical in trackedCanonical
+                                                    }
+                                                )
+                                            }
+                                            refreshTrigger++
+                                            val msg = if (report.failedFiles > 0) {
+                                                context.getString(
+                                                    R.string.library_storage_orphans_cleanup_report_partial,
+                                                    report.deletedFiles,
+                                                    report.keptFiles,
+                                                    report.failedFiles
+                                                )
+                                            } else {
+                                                context.getString(
+                                                    R.string.library_storage_orphans_cleanup_report,
+                                                    report.deletedFiles,
+                                                    report.keptFiles,
+                                                    pdfManager.formatFileSize(report.reclaimedBytes)
+                                                )
+                                            }
+                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = WarmAmber),
+                                    modifier = Modifier.testTag("storage_discard_stale_partials_confirm_button")
+                                ) {
+                                    Text(stringResource(R.string.library_storage_discard_stale_partials_confirm_btn))
+                                }
+                            },
+                            dismissButton = {
+                                OutlinedButton(onClick = { confirmDiscardStalePartials = false }) {
                                     Text(stringResource(R.string.common_cancel))
                                 }
                             }
@@ -1673,7 +1780,7 @@ fun LibraryScreen(
                             modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (snapshot.confirmedCount > 0 || snapshot.legacyPrefsKeysCount > 0) {
+                            if (snapshot.confirmedCount > 0 || snapshot.confirmedPrefsKeysCount > 0) {
                                 item {
                                     GlassCard(modifier = Modifier.fillMaxWidth(), backgroundColor = GlassSurface) {
                                         Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1685,18 +1792,25 @@ fun LibraryScreen(
                                                     color = EmeraldGreen
                                                 )
                                             }
-                                            if (snapshot.legacyPrefsKeysCount > 0) {
+                                            if (snapshot.confirmedPrefsKeysCount > 0) {
                                                 Text(
-                                                    text = stringResource(R.string.library_legacy_prefs_notice, snapshot.legacyPrefsKeysCount),
+                                                    text = stringResource(R.string.library_legacy_prefs_notice, snapshot.confirmedPrefsKeysCount),
                                                     fontSize = tanweerTextSize(11f),
                                                     color = TextSecondary
                                                 )
                                             }
                                             TextButton(
                                                 onClick = {
-                                                    viewModel.claimLegacyReadingRecordsForUser(activeUserId) { remaining ->
-                                                        legacyUnassignedCount = remaining
+                                                    viewModel.claimLegacyReadingRecordsDetailedForUser(activeUserId) { outcome ->
+                                                        legacyUnassignedCount = outcome.remainingCount
                                                         refreshTrigger++
+                                                        if (!outcome.isSuccess) {
+                                                            Toast.makeText(
+                                                                context,
+                                                                context.getString(R.string.library_legacy_claim_failed_toast),
+                                                                Toast.LENGTH_LONG
+                                                            ).show()
+                                                        }
                                                     }
                                                 },
                                                 modifier = Modifier.minimumInteractiveComponentSize().align(Alignment.End)
@@ -1723,16 +1837,18 @@ fun LibraryScreen(
                                         showArchiveButton = true,
                                         onAssignEdition = { chosenEditionId ->
                                             scope.launch {
-                                                viewModel.repository.resolveLegacyBookToEdition(activeUserId, group.legacyBookId, chosenEditionId)
+                                                val ok = viewModel.repository.resolveLegacyBookToEdition(activeUserId, group.legacyBookId, chosenEditionId)
                                                 refreshTrigger++
-                                                Toast.makeText(context, context.getString(R.string.library_legacy_assigned_toast), Toast.LENGTH_SHORT).show()
+                                                val toastRes = if (ok) R.string.library_legacy_assigned_toast else R.string.library_legacy_assign_failed_toast
+                                                Toast.makeText(context, context.getString(toastRes), Toast.LENGTH_LONG).show()
                                             }
                                         },
                                         onKeepArchived = {
                                             scope.launch {
-                                                viewModel.repository.keepLegacyBookInArchive(activeUserId, group.legacyBookId)
+                                                val ok = viewModel.repository.keepLegacyBookInArchive(activeUserId, group.legacyBookId)
                                                 refreshTrigger++
-                                                Toast.makeText(context, context.getString(R.string.library_legacy_archived_toast), Toast.LENGTH_SHORT).show()
+                                                val toastRes = if (ok) R.string.library_legacy_archived_toast else R.string.library_legacy_archive_failed_toast
+                                                Toast.makeText(context, context.getString(toastRes), Toast.LENGTH_LONG).show()
                                             }
                                         }
                                     )
@@ -1741,12 +1857,21 @@ fun LibraryScreen(
 
                             if (snapshot.archivedGroups.isNotEmpty()) {
                                 item {
-                                    Text(
-                                        text = stringResource(R.string.library_legacy_archived_section, snapshot.archivedGroups.size),
-                                        fontSize = tanweerTextSize(12f),
-                                        fontWeight = FontWeight.Bold,
-                                        color = CyanAccent
-                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = stringResource(R.string.library_legacy_archived_section, snapshot.archivedGroups.size),
+                                            fontSize = tanweerTextSize(12f),
+                                            fontWeight = FontWeight.Bold,
+                                            color = CyanAccent
+                                        )
+                                        if (snapshot.archivedPrefsKeysCount > 0) {
+                                            Text(
+                                                text = stringResource(R.string.library_legacy_archived_prefs_section_note, snapshot.archivedPrefsKeysCount),
+                                                fontSize = tanweerTextSize(10f),
+                                                color = TextSecondary
+                                            )
+                                        }
+                                    }
                                 }
                                 items(snapshot.archivedGroups, key = { "arch_${it.legacyBookId}" }) { group ->
                                     LegacyGroupCard(
@@ -1754,9 +1879,10 @@ fun LibraryScreen(
                                         showArchiveButton = false,
                                         onAssignEdition = { chosenEditionId ->
                                             scope.launch {
-                                                viewModel.repository.resolveLegacyBookToEdition(activeUserId, group.legacyBookId, chosenEditionId)
+                                                val ok = viewModel.repository.resolveLegacyBookToEdition(activeUserId, group.legacyBookId, chosenEditionId)
                                                 refreshTrigger++
-                                                Toast.makeText(context, context.getString(R.string.library_legacy_assigned_toast), Toast.LENGTH_SHORT).show()
+                                                val toastRes = if (ok) R.string.library_legacy_assigned_toast else R.string.library_legacy_assign_failed_toast
+                                                Toast.makeText(context, context.getString(toastRes), Toast.LENGTH_LONG).show()
                                             }
                                         },
                                         onKeepArchived = {}

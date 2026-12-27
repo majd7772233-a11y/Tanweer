@@ -2272,6 +2272,16 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun claimLegacyReadingRecordsDetailedForUser(
+        userId: String,
+        onDone: ((TanweerRepository.LegacyClaimOutcome) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val outcome = repository.claimLegacyReadingRecordsDetailed(userId)
+            onDone?.invoke(outcome)
+        }
+    }
+
     // Refresh wrappers called by UI components
     fun refreshSectionContents() = syncSectionContents(isRefresh = true)
     fun refreshHome() = syncHome(isRefresh = true)

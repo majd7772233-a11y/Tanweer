@@ -2073,10 +2073,23 @@ class TanweerRepository(
         val confirmedCount: Int,
         val ambiguousGroups: List<LegacyBookRecordGroup>,
         val archivedGroups: List<LegacyBookRecordGroup>,
-        val legacyPrefsKeysCount: Int
+        val legacyPrefsKeysCount: Int,
+        val unassignedPrefsKeysCount: Int = legacyPrefsKeysCount,
+        val archivedPrefsKeysCount: Int = 0,
+        val confirmedPrefsKeysCount: Int = 0
     ) {
         val totalUnassignedCount: Int
-            get() = confirmedCount + ambiguousGroups.sumOf { it.totalCount } + legacyPrefsKeysCount
+            get() = confirmedCount + ambiguousGroups.sumOf { it.totalCount } + unassignedPrefsKeysCount
+    }
+
+    data class LegacyClaimOutcome(
+        val remainingCount: Int,
+        val migratedPrefsCount: Int,
+        val writeCommitted: Boolean = true,
+        val deleteCommitted: Boolean = true,
+        val failedPrefsCount: Int = 0
+    ) {
+        val isSuccess: Boolean get() = writeCommitted && deleteCommitted && failedPrefsCount == 0
     }
 
     private fun classifyLocalEditionFile(file: DownloadedEditionFileEntity): StorageItemStatus {
@@ -2407,18 +2420,26 @@ class TanweerRepository(
     )
 
     suspend fun countLegacyUnassignedReadingRecords(
-        readingPrefs: android.content.SharedPreferences? = appContext?.getSharedPreferences("tanweer_book_reading_stats", android.content.Context.MODE_PRIVATE)
+        readingPrefs: android.content.SharedPreferences? = appContext?.getSharedPreferences("tanweer_book_reading_stats", android.content.Context.MODE_PRIVATE),
+        userId: String? = null
     ): Int = withContext(Dispatchers.IO) {
         val dbCount = db.bookReadingDao().countLegacyUnassignedAllRecords()
         val prefsCount = if (readingPrefs != null) {
             val mappings = db.libraryCatalogDao().getAllLegacyMappings()
             val confirmedIds = mappings.filter { it.mappingStatus == "CONFIRMED" }.map { it.legacyBookId }.toSet()
             val ambiguousIds = mappings.filter { it.mappingStatus == "AMBIGUOUS" }.map { it.legacyBookId }.toSet()
+            val archivedPrefsForUser = if (!userId.isNullOrBlank() && userId != LEGACY_UNASSIGNED_USER_ID) {
+                com.magd.tanweer.util.ReadingPageActivityPolicy.getArchivedLegacyPrefsIdsForUser(readingPrefs, userId)
+            } else {
+                emptySet()
+            }
             com.magd.tanweer.util.ReadingPageActivityPolicy.findLegacyUnassignedPrefsKeys(
                 prefs = readingPrefs,
                 confirmedLegacyIds = confirmedIds,
                 ambiguousLegacyIds = ambiguousIds
-            ).size
+            ).count { entry ->
+                entry.legacyBookId in confirmedIds || entry.legacyBookId !in archivedPrefsForUser
+            }
         } else 0
         dbCount + prefsCount
     }
@@ -2615,51 +2636,104 @@ class TanweerRepository(
             }
         }
 
-        val prefsKeysCount = prefsStatsByLegacyId.values.sumOf { it.keysCount }
+        var unassignedPrefsKeysCount = 0
+        var archivedPrefsKeysCount = 0
+        var confirmedPrefsKeysCount = 0
+        for ((bookId, stats) in prefsStatsByLegacyId) {
+            val confirmedTarget = confirmedMap[bookId] ?: bookId.takeIf { it in activeEditionIds }
+            val isArchivedForUser = bookId in archivedRoomIds || (confirmedTarget == null && bookId in archivedPrefsIdsForUser)
+            when {
+                isArchivedForUser -> archivedPrefsKeysCount += stats.keysCount
+                confirmedTarget != null -> {
+                    unassignedPrefsKeysCount += stats.keysCount
+                    confirmedPrefsKeysCount += stats.keysCount
+                }
+                else -> unassignedPrefsKeysCount += stats.keysCount
+            }
+        }
 
         LegacyRecoverySnapshot(
             confirmedCount = confirmedCount,
             ambiguousGroups = ambiguousGroups.sortedBy { it.legacyBookId },
             archivedGroups = archivedGroups.sortedBy { it.legacyBookId },
-            legacyPrefsKeysCount = prefsKeysCount
+            legacyPrefsKeysCount = unassignedPrefsKeysCount,
+            unassignedPrefsKeysCount = unassignedPrefsKeysCount,
+            archivedPrefsKeysCount = archivedPrefsKeysCount,
+            confirmedPrefsKeysCount = confirmedPrefsKeysCount
+        )
+    }
+
+    suspend fun claimLegacyReadingRecordsDetailed(
+        userId: String,
+        readingPrefs: android.content.SharedPreferences? = appContext?.getSharedPreferences("tanweer_book_reading_stats", android.content.Context.MODE_PRIVATE)
+    ): LegacyClaimOutcome = withContext(Dispatchers.IO) {
+        if (userId.isBlank() || userId == LEGACY_UNASSIGNED_USER_ID) {
+            return@withContext LegacyClaimOutcome(remainingCount = 0, migratedPrefsCount = 0)
+        }
+        val remainingDb = db.bookReadingDao().claimAllLegacyRecordsForUser(userId)
+        val prefsResult = if (readingPrefs != null) {
+            val confirmedMap = db.libraryCatalogDao().getAllLegacyMappings()
+                .filter { it.mappingStatus == "CONFIRMED" }
+                .mapNotNull { m -> m.confirmedEditionId?.takeIf { it.isNotBlank() }?.let { m.legacyBookId to it } }
+                .toMap()
+            val archivedPrefsIds = com.magd.tanweer.util.ReadingPageActivityPolicy
+                .getArchivedLegacyPrefsIdsForUser(readingPrefs, userId)
+            val excludedUnconfirmed = archivedPrefsIds - confirmedMap.keys
+            com.magd.tanweer.util.ReadingPageActivityPolicy.migrateLegacyPrefsForUser(
+                prefs = readingPrefs,
+                targetUserId = userId,
+                confirmedLegacyToEdition = confirmedMap,
+                excludedLegacyIds = excludedUnconfirmed
+            )
+        } else {
+            com.magd.tanweer.util.ReadingPageActivityPolicy.LegacyPrefsMigrationResult(0, 0)
+        }
+        LegacyClaimOutcome(
+            remainingCount = remainingDb + prefsResult.preservedUnmappedCount,
+            migratedPrefsCount = prefsResult.migratedCount,
+            writeCommitted = prefsResult.writeCommitted,
+            deleteCommitted = prefsResult.deleteCommitted,
+            failedPrefsCount = prefsResult.failedCount
         )
     }
 
     suspend fun claimLegacyReadingRecordsForUser(
         userId: String,
         readingPrefs: android.content.SharedPreferences? = appContext?.getSharedPreferences("tanweer_book_reading_stats", android.content.Context.MODE_PRIVATE)
-    ): Int = withContext(Dispatchers.IO) {
-        if (userId.isBlank() || userId == LEGACY_UNASSIGNED_USER_ID) return@withContext 0
-        val remainingDb = db.bookReadingDao().claimAllLegacyRecordsForUser(userId)
-        val remainingPrefs = if (readingPrefs != null) {
-            val confirmedMap = db.libraryCatalogDao().getAllLegacyMappings()
-                .filter { it.mappingStatus == "CONFIRMED" }
-                .mapNotNull { m -> m.confirmedEditionId?.takeIf { it.isNotBlank() }?.let { m.legacyBookId to it } }
-                .toMap()
-            com.magd.tanweer.util.ReadingPageActivityPolicy.migrateLegacyPrefsForUser(
-                prefs = readingPrefs,
-                targetUserId = userId,
-                confirmedLegacyToEdition = confirmedMap
-            ).preservedUnmappedCount
-        } else 0
-        remainingDb + remainingPrefs
-    }
+    ): Int = claimLegacyReadingRecordsDetailed(userId, readingPrefs).remainingCount
 
     suspend fun resolveLegacyBookToEdition(
         userId: String,
         legacyBookId: String,
         chosenEditionId: String,
         readingPrefs: android.content.SharedPreferences? = appContext?.getSharedPreferences("tanweer_book_reading_stats", android.content.Context.MODE_PRIVATE)
-    ) = withContext(Dispatchers.IO) {
-        if (userId.isBlank() || userId == LEGACY_UNASSIGNED_USER_ID) return@withContext
-        db.bookReadingDao().resolveLegacyBookToEdition(legacyBookId, userId, chosenEditionId)
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (userId.isBlank() || userId == LEGACY_UNASSIGNED_USER_ID) return@withContext false
         if (readingPrefs != null) {
-            val result = com.magd.tanweer.util.ReadingPageActivityPolicy.migrateLegacyPrefsForUser(
+            val hasPrefsKeys = com.magd.tanweer.util.ReadingPageActivityPolicy.findLegacyUnassignedPrefsKeys(
                 prefs = readingPrefs,
-                targetUserId = userId,
-                confirmedLegacyToEdition = mapOf(legacyBookId to chosenEditionId)
-            )
-            if (result.migratedCount > 0) {
+                confirmedLegacyIds = setOf(legacyBookId),
+                ambiguousLegacyIds = setOf(legacyBookId)
+            ).any { it.legacyBookId == legacyBookId }
+            if (hasPrefsKeys) {
+                val result = com.magd.tanweer.util.ReadingPageActivityPolicy.migrateLegacyPrefsForUser(
+                    prefs = readingPrefs,
+                    targetUserId = userId,
+                    confirmedLegacyToEdition = mapOf(legacyBookId to chosenEditionId)
+                )
+                if (!result.isSuccess) {
+                    // Keep Room rows, archive flag, and raw prefs keys untouched so recovery remains visible.
+                    return@withContext false
+                }
+                val unarchived = com.magd.tanweer.util.ReadingPageActivityPolicy.unarchiveLegacyPrefsIdForUser(
+                    prefs = readingPrefs,
+                    userId = userId,
+                    legacyBookId = legacyBookId
+                )
+                if (!unarchived) {
+                    return@withContext false
+                }
+            } else {
                 com.magd.tanweer.util.ReadingPageActivityPolicy.unarchiveLegacyPrefsIdForUser(
                     prefs = readingPrefs,
                     userId = userId,
@@ -2667,28 +2741,34 @@ class TanweerRepository(
                 )
             }
         }
+        db.bookReadingDao().resolveLegacyBookToEdition(legacyBookId, userId, chosenEditionId)
+        true
     }
 
     suspend fun keepLegacyBookInArchive(
         userId: String,
         legacyBookId: String,
         readingPrefs: android.content.SharedPreferences? = appContext?.getSharedPreferences("tanweer_book_reading_stats", android.content.Context.MODE_PRIVATE)
-    ) = withContext(Dispatchers.IO) {
-        if (userId.isBlank() || userId == LEGACY_UNASSIGNED_USER_ID) return@withContext
-        db.bookReadingDao().keepLegacyBookAccessibleInArchive(legacyBookId, userId)
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (userId.isBlank() || userId == LEGACY_UNASSIGNED_USER_ID) return@withContext false
         if (readingPrefs != null) {
             val hasPrefsKeys = com.magd.tanweer.util.ReadingPageActivityPolicy.findLegacyUnassignedPrefsKeys(
                 prefs = readingPrefs,
                 ambiguousLegacyIds = setOf(legacyBookId)
             ).any { it.legacyBookId == legacyBookId }
             if (hasPrefsKeys) {
-                com.magd.tanweer.util.ReadingPageActivityPolicy.archiveLegacyPrefsForUser(
+                val archived = com.magd.tanweer.util.ReadingPageActivityPolicy.archiveLegacyPrefsForUser(
                     prefs = readingPrefs,
                     userId = userId,
                     legacyBookId = legacyBookId
                 )
+                if (!archived) {
+                    return@withContext false
+                }
             }
         }
+        db.bookReadingDao().keepLegacyBookAccessibleInArchive(legacyBookId, userId)
+        true
     }
 
     suspend fun searchBookExtractedPages(editionId: String, query: String): List<BookExtractedPageEntity> =

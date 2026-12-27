@@ -1,6 +1,9 @@
 package com.magd.tanweer.data.tanboard
 
 import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPInputStream
@@ -21,6 +24,9 @@ class TanBoardSnapshotCorruptionException(
 
 object TanBoardSnapshotCodec {
     const val GZIP_PREFIX = "__tanweer_gz_v1__:"
+
+    private val ARRAY_KEYS = listOf("pages", "objects", "pdfSlides", "strokes", "shapes")
+    private val STRING_KEYS = listOf("storageKey", "raw")
 
     fun isCompressed(stored: String): Boolean = stored.startsWith(GZIP_PREFIX)
 
@@ -44,41 +50,100 @@ object TanBoardSnapshotCodec {
         return encoded
     }
 
-    fun decode(stored: String): String {
-        if (!isCompressed(stored)) return stored
-        val base64 = stored.removePrefix(GZIP_PREFIX)
-        if (base64.isBlank()) {
-            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:EMPTY_PAYLOAD")
+    /**
+     * Validates that [rawJson] is a single well-formed JSON object matching the expected
+     * TanBoard snapshot contract (`{}` is valid and signals a real empty board reset;
+     * blank strings, `"null"`, malformed JSON, arrays/primitives, trailing tokens, or
+     * wrong field types fail with [TanBoardSnapshotCorruptionException]).
+     */
+    fun validateSnapshotJson(rawJson: String): String {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) {
+            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:EMPTY_JSON")
         }
-        val compressed = try {
-            Base64.decode(base64, Base64.NO_WRAP)
-        } catch (e: IllegalArgumentException) {
-            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_BASE64", e)
+        if (trimmed == "null") {
+            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:NULL_SNAPSHOT")
         }
-        if (compressed.isEmpty()) {
-            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:EMPTY_GZIP")
-        }
-        val out = ByteArrayOutputStream()
-        try {
-            GZIPInputStream(ByteArrayInputStream(compressed)).use { gzip ->
-                val buf = ByteArray(8 * 1024)
-                var total = 0
-                while (true) {
-                    val read = gzip.read(buf)
-                    if (read <= 0) break
-                    total += read
-                    if (total > TanBoardPathPolicy.MAX_LOCAL_RAW_SNAPSHOT_BYTES) {
-                        throw IllegalArgumentException("PAYLOAD_TOO_LARGE:$total")
-                    }
-                    out.write(buf, 0, read)
+        val root = try {
+            val tokener = JSONTokener(trimmed)
+            val parsed = tokener.nextValue()
+            if (tokener.more()) {
+                val trailing = tokener.nextClean()
+                if (trailing != '\u0000') {
+                    throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:TRAILING_DATA")
                 }
             }
-        } catch (e: IllegalArgumentException) {
+            parsed
+        } catch (e: TanBoardSnapshotCorruptionException) {
             throw e
         } catch (e: Exception) {
-            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_GZIP", e)
+            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_JSON", e)
         }
-        return out.toString(Charsets.UTF_8.name())
+
+        if (root !is JSONObject) {
+            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_STRUCTURE")
+        }
+        for (key in ARRAY_KEYS) {
+            if (root.has(key) && !root.isNull(key) && root.opt(key) !is JSONArray) {
+                throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
+            }
+        }
+        for (key in STRING_KEYS) {
+            if (root.has(key) && !root.isNull(key) && root.opt(key) !is String) {
+                throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
+            }
+        }
+        return rawJson
+    }
+
+    fun isEmptySnapshot(decodedJson: String): Boolean {
+        val trimmed = decodedJson.trim()
+        if (trimmed == "{}") return true
+        return runCatching {
+            val root = JSONObject(trimmed)
+            root.length() == 0
+        }.getOrDefault(false)
+    }
+
+    fun decode(stored: String): String {
+        val raw = if (!isCompressed(stored)) {
+            stored
+        } else {
+            val base64 = stored.removePrefix(GZIP_PREFIX)
+            if (base64.isBlank()) {
+                throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:EMPTY_PAYLOAD")
+            }
+            val compressed = try {
+                Base64.decode(base64, Base64.NO_WRAP)
+            } catch (e: IllegalArgumentException) {
+                throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_BASE64", e)
+            }
+            if (compressed.isEmpty()) {
+                throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:EMPTY_GZIP")
+            }
+            val out = ByteArrayOutputStream()
+            try {
+                GZIPInputStream(ByteArrayInputStream(compressed)).use { gzip ->
+                    val buf = ByteArray(8 * 1024)
+                    var total = 0
+                    while (true) {
+                        val read = gzip.read(buf)
+                        if (read <= 0) break
+                        total += read
+                        if (total > TanBoardPathPolicy.MAX_LOCAL_RAW_SNAPSHOT_BYTES) {
+                            throw IllegalArgumentException("PAYLOAD_TOO_LARGE:$total")
+                        }
+                        out.write(buf, 0, read)
+                    }
+                }
+            } catch (e: IllegalArgumentException) {
+                throw e
+            } catch (e: Exception) {
+                throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_GZIP", e)
+            }
+            out.toString(Charsets.UTF_8.name())
+        }
+        return validateSnapshotJson(raw)
     }
 
     fun tryDecode(stored: String): Result<String> = runCatching { decode(stored) }

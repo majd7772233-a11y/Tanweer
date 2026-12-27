@@ -860,5 +860,147 @@ class TanBoardGatewayAndAckSaveTest {
         assertTrue(screenSrc.contains("allowOverwriteCorrupt = true"))
         assertTrue(screenSrc.contains("tanboard_corrupt_retry_button"))
         assertTrue(screenSrc.contains("tanboard_corrupt_switch_button"))
+        assertTrue(screenSrc.contains("resolveAndAwaitAck("))
+        assertTrue(screenSrc.contains("onBoardLoadAck ="))
+        assertTrue(screenSrc.contains("BOARD_LOAD_PENDING"))
+        assertTrue(screenSrc.contains(".put(\"reset\", true)"))
+
+        val jsSrc = File("src/main/assets/board/src/tanboard-bridge-adapter.js")
+            .readText(Charsets.UTF_8)
+        assertTrue(jsSrc.contains("function resetBoardState("))
+        assertTrue(jsSrc.contains("host.onBoardLoadAck("))
+        assertTrue(jsSrc.contains("tanboard:reset-board"))
+        assertTrue(jsSrc.contains("INVALID_JSON"))
+        assertTrue(jsSrc.contains("NULL_SNAPSHOT"))
+    }
+
+    @Test
+    fun snapshotCodec_validatesRawJsonAndStructure_andRejectsInvalidPayloads() {
+        // Valid empty board triggers real reset; valid structured snapshots pass.
+        assertEquals("{}", TanBoardSnapshotCodec.decode("{}"))
+        assertTrue(TanBoardSnapshotCodec.isEmptySnapshot("{}"))
+        val validPages = "{\"pages\":[{\"id\":\"p1\",\"strokes\":[]}]}"
+        assertEquals(validPages, TanBoardSnapshotCodec.decode(validPages))
+        assertFalse(TanBoardSnapshotCodec.isEmptySnapshot(validPages))
+        val validObjects = "{\"objects\":[{\"type\":\"rect\"}],\"pdfSlides\":[],\"currentSlideIndex\":0}"
+        assertEquals(validObjects, TanBoardSnapshotCodec.decode(validObjects))
+        val validStorage = "{\"storageKey\":\"tanboard_pages\",\"raw\":\"[]\"}"
+        assertEquals(validStorage, TanBoardSnapshotCodec.decode(validStorage))
+
+        // Valid compressed JSON (>512 KiB) decodes cleanly.
+        val largeJson = "{\"pages\":[{\"id\":\"big\",\"blob\":\"" + "x".repeat(550 * 1024) + "\"}]}"
+        val compressed = TanBoardSnapshotCodec.encodeForLocalStorage(largeJson)
+        assertTrue(TanBoardSnapshotCodec.isCompressed(compressed))
+        assertEquals(largeJson, TanBoardSnapshotCodec.decode(compressed))
+
+        // Invalid raw JSON, primitives, arrays, null, blank, trailing tokens, and bad field types MUST fail.
+        val invalidRawCases = listOf(
+            "empty" to "",
+            "whitespace" to "   \n\t ",
+            "null_literal" to "null",
+            "malformed_json" to "{broken",
+            "plain_text" to "not-json",
+            "array_root" to "[1,2,3]",
+            "number_root" to "123",
+            "string_root" to "\"hello\"",
+            "boolean_root" to "true",
+            "trailing_garbage" to "{\"pages\":[]} trailing",
+            "pages_not_array" to "{\"pages\":\"bad\"}",
+            "objects_not_array" to "{\"objects\":42}",
+            "pdfSlides_not_array" to "{\"pdfSlides\":{}}",
+            "storageKey_not_string" to "{\"storageKey\":99}"
+        )
+        for ((label, payload) in invalidRawCases) {
+            val result = TanBoardSnapshotCodec.tryDecode(payload)
+            assertTrue("Expected decode failure for $label ($payload)", result.isFailure)
+            assertTrue(
+                "Expected TanBoardSnapshotCorruptionException for $label, got ${result.exceptionOrNull()}",
+                result.exceptionOrNull() is TanBoardSnapshotCorruptionException
+            )
+        }
+    }
+
+    @Test
+    fun loadGuard_ackGatedUnlock_corruptRawBoard_andBoardAToEmptyB_preventContamination() = runBlocking {
+        val api = Proxy.newProxyInstance(
+            TanweerApiService::class.java.classLoader,
+            arrayOf(TanweerApiService::class.java)
+        ) { _, method, _ ->
+            throw AssertionError("Network must not be called (called ${method.name})")
+        } as TanweerApiService
+        val repo = TanBoardRepository(db.tanBoardDao(), api)
+        val guard = TanBoardLoadGuard()
+
+        val boardA = repo.createLocalBoard(
+            ownerId = "teacher-1",
+            title = "Board A",
+            initialSnapshotJson = "{\"pages\":[{\"id\":\"a1\"}]}"
+        )
+        val boardB = repo.createLocalBoard(
+            ownerId = "teacher-1",
+            title = "Empty Board B",
+            initialSnapshotJson = "{}"
+        )
+
+        // 1. Load valid board A -> stays save-locked until matching JS ACK arrives.
+        val resA = guard.resolveAndAwaitAck(boardA.id, boardA.snapshotJson, "load-a-1")
+        assertTrue(resA is BoardLoadResolution.Loaded)
+        assertTrue(guard.isAwaitingLoadAck(boardA.id))
+        assertTrue(guard.isSaveBlocked(boardA.id))
+        assertFalse("Immediate save before load ACK must be blocked", guard.canSaveToBoard(boardA.id, boardA.id))
+
+        // Matching ACK unlocks board A.
+        assertTrue(guard.acknowledgeLoad("load-a-1", boardA.id, ok = true))
+        assertFalse(guard.isAwaitingLoadAck())
+        assertTrue(guard.canSaveToBoard(boardA.id, boardA.id))
+
+        // 2. Switch valid board A -> empty board B -> blocked until B's reset ACK arrives.
+        val resB = guard.resolveAndAwaitAck(boardB.id, boardB.snapshotJson, "load-b-2")
+        assertTrue(resB is BoardLoadResolution.Loaded)
+        assertEquals("{}", (resB as BoardLoadResolution.Loaded).decodedSnapshot)
+        assertFalse("Stale save from board A must be blocked while B waits for reset ACK", guard.canSaveToBoard(boardA.id, boardB.id))
+        assertFalse("Immediate save into board B before reset ACK must be blocked", guard.canSaveToBoard(boardB.id, boardB.id))
+
+        // Stale ACK from board A must NOT unlock board B.
+        assertFalse(guard.acknowledgeLoad("load-a-1", boardA.id, ok = true))
+        assertTrue(guard.isAwaitingLoadAck(boardB.id))
+        assertFalse(guard.canSaveToBoard(boardB.id, boardB.id))
+
+        // Matching reset ACK unlocks board B (and still rejects saves targeting board A).
+        assertTrue(guard.acknowledgeLoad("load-b-2", boardB.id, ok = true))
+        assertTrue(guard.canSaveToBoard(boardB.id, boardB.id))
+        assertFalse(guard.canSaveToBoard(boardA.id, boardB.id))
+
+        // 3. Corrupt raw malformed JSON on board A is protected from silent overwrite.
+        val corruptRaw = "{corrupt-raw-json"
+        db.tanBoardDao().upsertBoard(boardA.copy(snapshotJson = corruptRaw))
+        val corruptRes = guard.resolveAndAwaitAck(boardA.id, corruptRaw, "load-a-corrupt")
+        assertTrue(corruptRes is BoardLoadResolution.Corrupt)
+        assertTrue(guard.isAnyCorruptLocked())
+        assertFalse(guard.canSaveToBoard(boardA.id, boardA.id))
+        val blockedOverwrite = runCatching {
+            repo.saveLocalSnapshot(boardA.id, "{\"pages\":[{\"id\":\"leak\"}]}", "teacher-1", allowOverwriteCorrupt = false)
+        }
+        assertTrue(blockedOverwrite.isFailure)
+        assertTrue(blockedOverwrite.exceptionOrNull() is TanBoardSnapshotCorruptionException)
+        assertEquals(corruptRaw, repo.getBoard(boardA.id)?.snapshotJson)
+
+        // Explicit confirmed replacement with empty board resets & unlocks ONLY after ACK.
+        val replaced = repo.saveLocalSnapshot(boardA.id, "{}", "teacher-1", allowOverwriteCorrupt = true)
+        guard.clearCorruptState(boardA.id)
+        val afterReplace = guard.resolveAndAwaitAck(replaced.id, replaced.snapshotJson, "load-a-reset")
+        assertTrue(afterReplace is BoardLoadResolution.Loaded)
+        assertFalse(guard.canSaveToBoard(boardA.id, boardA.id))
+        assertTrue(guard.acknowledgeLoad("load-a-reset", boardA.id, ok = true))
+        assertTrue(guard.canSaveToBoard(boardA.id, boardA.id))
+
+        // 4. If JS reports load failure via onBoardLoadAck(ok=false), board locks as corrupt.
+        val failLoad = guard.resolveAndAwaitAck(boardB.id, boardB.snapshotJson, "load-b-fail")
+        assertTrue(failLoad is BoardLoadResolution.Loaded)
+        assertFalse(guard.acknowledgeLoad("load-b-fail", boardB.id, ok = false, errorCode = "INVALID_JSON"))
+        assertTrue(guard.isAnyCorruptLocked())
+        assertTrue(guard.isBoardKnownCorrupt(boardB.id))
+        assertEquals("INVALID_JSON", guard.currentCorruptError())
+        assertFalse(guard.canSaveToBoard(boardB.id, boardB.id))
     }
 }

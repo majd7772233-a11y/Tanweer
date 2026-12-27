@@ -4297,4 +4297,13 @@
     <string name="library_storage_discard_corrupt_title">حذف النسخ الاحتياطية التالفة؟</string>
     <string name="library_storage_discard_corrupt_body">سيُحذف %1$d ملف نسخة احتياطية تالفة (%2$s) نهائياً من الجهاز. ملفات التنزيل النشطة والقابلة للاستكمال ستبقى محمية.</string>
     <string name="library_storage_discard_corrupt_confirm_btn">حذف النسخ التالفة</string>
+    <string name="library_legacy_claim_failed_toast">تعذّر حفظ نقل بعض الإحصائيات القديمة محلياً؛ أُبقيت البيانات آمنة لإعادة المحاولة.</string>
+    <string name="library_legacy_assign_failed_toast">تعذّر نقل السجل إلى الطبعة المختارة؛ أُبقيت البيانات الأصلية دون تغيير.</string>
+    <string name="library_legacy_archive_failed_toast">تعذّر حفظ السجل في الأرشيف الآن؛ يرجى إعادة المحاولة.</string>
+    <string name="library_legacy_archived_prefs_section_note">إحصائيات صفحات مؤرشفة لحسابك (ليست ضمن غير المنسوبة): %1$d مفتاح</string>
+    <string name="library_storage_stale_partials">تنزيلات متوقفة قابلة للاستكمال منذ أكثر من 30 يوماً (%1$d) — %2$s</string>
+    <string name="library_storage_discard_stale_partials_btn">حذف المتوقفة</string>
+    <string name="library_storage_discard_stale_partials_title">حذف التنزيلات المتوقفة القديمة؟</string>
+    <string name="library_storage_discard_stale_partials_body">سيُحذف %1$d ملف تنزيل متوقف قديم وبيانات الاستكمال الخاصة به (%2$s). التنزيلات النشطة والنسخ الاحتياطية التالفة ستبقى محمية.</string>
+    <string name="library_storage_discard_stale_partials_confirm_btn">حذف الملفات القديمة</string>
 </resources>

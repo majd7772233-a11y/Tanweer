@@ -73,7 +73,6 @@ class TanBoardRepository(
         val existing = dao.getBoardById(boardId)
         if (existing != null &&
             !allowOverwriteCorrupt &&
-            TanBoardSnapshotCodec.isCompressed(existing.snapshotJson) &&
             TanBoardSnapshotCodec.tryDecode(existing.snapshotJson).isFailure
         ) {
             throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT_PROTECTED:${existing.id}")

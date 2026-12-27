@@ -216,10 +216,12 @@ fun TanBoardScreen(
     val latestAssignments by rememberUpdatedState(assignments)
     val latestLoadGuard by rememberUpdatedState(loadGuard)
 
-    fun clearWebViewCanvas(wv: WebView?) {
+    fun clearWebViewCanvas(wv: WebView?, requestId: String = "reset-${UUID.randomUUID()}") {
         val payload = JSONObject()
             .put("boardId", "")
             .put("snapshotJson", "{}")
+            .put("reset", true)
+            .put("requestId", requestId)
             .toString()
         wv?.evaluateJavascript(
             "document.dispatchEvent(new CustomEvent('tanboard:load-board',{detail:$payload}));",
@@ -228,16 +230,22 @@ fun TanBoardScreen(
     }
 
     fun dispatchLoadBoard(wv: WebView?, board: TanBoardEntity) {
-        when (val resolution = loadGuard.resolve(board.id, board.snapshotJson)) {
+        val loadReqId = "load-${UUID.randomUUID()}"
+        when (val resolution = loadGuard.resolveAndAwaitAck(board.id, board.snapshotJson, loadReqId)) {
             is BoardLoadResolution.Loaded -> {
                 corruptBoardId = null
                 snapshotCorruptError = null
                 showConfirmReplaceCorrupt = false
+                saveAckConfirmed = false
                 val payload = JSONObject()
                     .put("boardId", resolution.boardId)
                     .put("snapshotJson", resolution.decodedSnapshot)
+                    .put("requestId", loadReqId)
                     .toString()
-                wv?.evaluateJavascript(
+                if (wv == null) {
+                    return
+                }
+                wv.evaluateJavascript(
                     "document.dispatchEvent(new CustomEvent('tanboard:load-board',{detail:$payload}));",
                     null
                 )
@@ -436,7 +444,8 @@ fun TanBoardScreen(
         val wv = webViewRef
         val boardId = activeBoard?.id.orEmpty()
         if (corruptBoardId != null || loadGuard.isSaveBlocked(boardId)) {
-            saveCoordinator.failRequest(requestId, "SNAPSHOT_CORRUPT_LOCKED", boardId)
+            val reason = if (loadGuard.isAwaitingLoadAck()) "BOARD_LOAD_PENDING" else "SNAPSHOT_CORRUPT_LOCKED"
+            saveCoordinator.failRequest(requestId, reason, boardId)
             return requestId
         }
         if (wv == null || !isPageReady) {
@@ -456,7 +465,8 @@ fun TanBoardScreen(
         val wv = webViewRef
         val boardId = activeBoard?.id.orEmpty()
         if (corruptBoardId != null || loadGuard.isSaveBlocked(boardId)) {
-            return TanBoardSaveCoordinator.SaveAck.Failed("", boardId, "SNAPSHOT_CORRUPT_LOCKED")
+            val reason = if (loadGuard.isAwaitingLoadAck()) "BOARD_LOAD_PENDING" else "SNAPSHOT_CORRUPT_LOCKED"
+            return TanBoardSaveCoordinator.SaveAck.Failed("", boardId, reason)
         }
         if (wv == null || !isPageReady) {
             return TanBoardSaveCoordinator.SaveAck.Failed("", boardId, "WEBVIEW_NOT_READY")
@@ -641,10 +651,10 @@ fun TanBoardScreen(
                 val activeId = latestActiveBoard?.id.orEmpty()
                 val targetId = boardId.ifBlank { activeId }
                 if (!latestLoadGuard.canSaveToBoard(boardId, activeId, localToRemoteBoardId)) {
-                    val reason = if (latestLoadGuard.isAnyCorruptLocked() || latestLoadGuard.isSaveBlocked(targetId)) {
-                        "SNAPSHOT_CORRUPT_LOCKED"
-                    } else {
-                        "BOARD_ID_MISMATCH"
+                    val reason = when {
+                        latestLoadGuard.isAwaitingLoadAck() -> "BOARD_LOAD_PENDING"
+                        latestLoadGuard.isAnyCorruptLocked() || latestLoadGuard.isSaveBlocked(targetId) -> "SNAPSHOT_CORRUPT_LOCKED"
+                        else -> "BOARD_ID_MISMATCH"
                     }
                     saveCoordinator.failRequest(requestId, reason, activeId) { ack ->
                         if (ack is TanBoardSaveCoordinator.SaveAck.Failed) {
@@ -714,10 +724,10 @@ fun TanBoardScreen(
                 val activeId = latestActiveBoard?.id.orEmpty()
                 val targetId = boardId.ifBlank { activeId }
                 if (!latestLoadGuard.canSaveToBoard(boardId, activeId, localToRemoteBoardId)) {
-                    val reason = if (latestLoadGuard.isAnyCorruptLocked() || latestLoadGuard.isSaveBlocked(targetId)) {
-                        "SNAPSHOT_CORRUPT_LOCKED"
-                    } else {
-                        "BOARD_ID_MISMATCH"
+                    val reason = when {
+                        latestLoadGuard.isAwaitingLoadAck() -> "BOARD_LOAD_PENDING"
+                        latestLoadGuard.isAnyCorruptLocked() || latestLoadGuard.isSaveBlocked(targetId) -> "SNAPSHOT_CORRUPT_LOCKED"
+                        else -> "BOARD_ID_MISMATCH"
                     }
                     saveCoordinator.failRequest(requestId, reason, activeId) { ack ->
                         if (ack is TanBoardSaveCoordinator.SaveAck.Failed) {
@@ -749,6 +759,27 @@ fun TanBoardScreen(
                         }
                     }
                 )
+            },
+            onBoardLoadAck = { requestId, boardId, ok, error ->
+                val expected = latestLoadGuard.pendingLoadRequestId()
+                if (expected == null || expected != requestId) return@TanBoardJsBridge
+                val accepted = latestLoadGuard.acknowledgeLoad(requestId, boardId, ok, error)
+                webViewRef?.post {
+                    if (ok && accepted) {
+                        corruptBoardId = null
+                        snapshotCorruptError = null
+                        showConfirmReplaceCorrupt = false
+                    } else if (!ok) {
+                        val failedId = boardId.ifBlank { latestActiveBoard?.id.orEmpty() }
+                        if (failedId.isNotBlank()) {
+                            corruptBoardId = failedId
+                            snapshotCorruptError = error.ifBlank { "LOAD_FAILED" }
+                            showConfirmReplaceCorrupt = false
+                            saveAckConfirmed = false
+                            clearWebViewCanvas(webViewRef)
+                        }
+                    }
+                }
             },
             onOpenResourceSettings = { showResourceSheet = true },
             onRequestShareBoard = { triggerOneTapOfficialShare() },
@@ -1055,9 +1086,7 @@ fun TanBoardScreen(
                                 if (currentUrl.startsWith("https://${TanBoardPathPolicy.LOCAL_HOST}")) {
                                     pushHostConfig(view)
                                     latestActiveBoard?.let { board ->
-                                        if (board.snapshotJson.isNotBlank() && board.snapshotJson != "{}") {
-                                            dispatchLoadBoard(view, board)
-                                        }
+                                        dispatchLoadBoard(view, board)
                                     }
                                 }
                             }

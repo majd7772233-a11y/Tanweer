@@ -105,6 +105,7 @@ class PdfBookManager(private val context: Context) {
         private const val KEY_ALLOW_CELLULAR = "pdf_allow_cellular"
         private const val MAX_REDIRECTS = 5
         private const val MAX_CONCURRENT_EDITIONS = 2
+        const val DEFAULT_STALE_PARTIAL_MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
 
         private val globalDownloadSemaphore = Semaphore(MAX_CONCURRENT_EDITIONS)
         private val editionMutexMap = ConcurrentHashMap<String, Mutex>()
@@ -588,15 +589,56 @@ class PdfBookManager(private val context: Context) {
             .map { it.file }
 
     /**
-     * Safely deletes abandoned completed orphan `.pdf` files (and `.corrupt-*` backups ONLY
-     * when [includeCorruptBackups] is explicitly true). Re-checks protection inside a shared
-     * lock immediately before deleting each file so concurrently started downloads or newly
-     * tracked files are never deleted.
+     * Lists inactive resumable `.pdf.part` and `.pdf.part.meta` files older than [maxAgeMillis].
+     * These files are NEVER removed automatically; callers may surface them for explicit
+     * user-confirmed cleanup only.
+     */
+    fun listStaleResumablePartials(
+        maxAgeMillis: Long = DEFAULT_STALE_PARTIAL_MAX_AGE_MS,
+        activeWorkBookIds: Set<String> = emptySet(),
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<File> {
+        val activeIds = normalizedActiveIds(activeWorkBookIds)
+        val managed = listAllManagedArtifacts()
+        val stalePartials = mutableSetOf<String>()
+        val result = mutableListOf<File>()
+        for (file in managed) {
+            if (!file.isFile || !file.name.endsWith(".pdf.part", ignoreCase = true)) continue
+            if (isFileOwnedByActiveDownload(file, activeIds)) continue
+            if (nowMillis - file.lastModified() > maxAgeMillis) {
+                stalePartials.add(canonicalPathSafe(file.absolutePath))
+                result.add(file)
+            }
+        }
+        for (file in managed) {
+            if (!file.isFile || !file.name.endsWith(".pdf.part.meta", ignoreCase = true)) continue
+            if (isFileOwnedByActiveDownload(file, activeIds)) continue
+            val partial = File(file.parentFile, file.name.removeSuffix(".meta"))
+            val partialCanonical = canonicalPathSafe(partial.absolutePath)
+            val isPairStale = partialCanonical in stalePartials
+            val isOrphanMetaStale = !partial.exists() && (nowMillis - file.lastModified() > maxAgeMillis)
+            if (isPairStale || isOrphanMetaStale) {
+                result.add(file)
+            }
+        }
+        return result
+    }
+
+    /**
+     * Safely deletes abandoned completed orphan `.pdf` files, and optionally `.corrupt-*`
+     * backups (ONLY when [includeCorruptBackups] is explicitly true) or stale inactive
+     * resumable `.pdf.part`/`.pdf.part.meta` files (ONLY when [includeStalePartials] is
+     * explicitly true). Re-checks protection inside a shared lock immediately before
+     * deleting each file so concurrently started downloads or newly tracked files are
+     * never deleted.
      */
     fun deleteOrphanedBookFilesDetailed(
         trackedPaths: Set<String>,
         activeWorkBookIds: Set<String> = emptySet(),
         includeCorruptBackups: Boolean = false,
+        includeStalePartials: Boolean = false,
+        stalePartialMaxAgeMillis: Long = DEFAULT_STALE_PARTIAL_MAX_AGE_MS,
+        nowMillis: Long = System.currentTimeMillis(),
         isPathProtectedNow: (File) -> Boolean = { false },
         fileDeleter: (File) -> Boolean = { it.delete() }
     ): OrphanCleanupReport {
@@ -606,15 +648,96 @@ class PdfBookManager(private val context: Context) {
         var reclaimed = 0L
 
         synchronized(cleanupLock) {
+            val staleAllowedPaths = if (includeStalePartials) {
+                listStaleResumablePartials(
+                    maxAgeMillis = stalePartialMaxAgeMillis,
+                    activeWorkBookIds = activeWorkBookIds,
+                    nowMillis = nowMillis
+                ).mapTo(mutableSetOf()) { canonicalPathSafe(it.absolutePath) }
+            } else {
+                emptySet()
+            }
             val classified = classifyUnlinkedBookFiles(trackedPaths, activeWorkBookIds)
             for (item in classified) {
                 val file = item.file
+                val canonical = canonicalPathSafe(file.absolutePath)
                 val deletableCategory = when (item.category) {
                     DiskFileCategory.ORPHAN_COMPLETED_PDF -> true
                     DiskFileCategory.CORRUPT_BACKUP -> includeCorruptBackups
+                    DiskFileCategory.RESUMABLE_PARTIAL -> includeStalePartials && canonical in staleAllowedPaths
                     else -> false
                 }
                 if (!deletableCategory) {
+                    keptItems.add(KeptDiskFile(file.absolutePath, item.category, item.reason))
+                    continue
+                }
+                val liveActiveIds = normalizedActiveIds(activeWorkBookIds)
+                if (isFileOwnedByActiveDownload(file, liveActiveIds)) {
+                    keptItems.add(KeptDiskFile(file.absolutePath, DiskFileCategory.ACTIVE_DOWNLOAD, "started_during_cleanup"))
+                    continue
+                }
+                if (runCatching { isPathProtectedNow(file) }.getOrDefault(true)) {
+                    keptItems.add(KeptDiskFile(file.absolutePath, DiskFileCategory.TRACKED, "protected_by_recheck"))
+                    continue
+                }
+                val size = if (file.exists()) file.length() else 0L
+                val removed = runCatching { fileDeleter(file) }.getOrDefault(false)
+                if (!removed && file.exists()) {
+                    failedPaths.add(file.absolutePath)
+                } else {
+                    deletedPaths.add(file.absolutePath)
+                    reclaimed += size
+                }
+            }
+            val root = rootBooksDir()
+            root.listFiles()?.forEach { child ->
+                if (child.isDirectory && child.listFiles().isNullOrEmpty()) {
+                    runCatching { child.delete() }
+                }
+            }
+        }
+        return OrphanCleanupReport(
+            deletedFiles = deletedPaths.size,
+            failedFiles = failedPaths.size,
+            keptFiles = keptItems.size,
+            reclaimedBytes = reclaimed,
+            deletedPaths = deletedPaths,
+            keptItems = keptItems,
+            failedPaths = failedPaths
+        )
+    }
+
+    /**
+     * Explicit user-confirmed cleanup for stale inactive `.pdf.part` and `.pdf.part.meta`
+     * files older than [maxAgeMillis]. Active downloads, tracked books, and corrupt backups
+     * are preserved untouched.
+     */
+    fun deleteStalePartialDownloadsDetailed(
+        trackedPaths: Set<String>,
+        activeWorkBookIds: Set<String> = emptySet(),
+        maxAgeMillis: Long = DEFAULT_STALE_PARTIAL_MAX_AGE_MS,
+        nowMillis: Long = System.currentTimeMillis(),
+        isPathProtectedNow: (File) -> Boolean = { false },
+        fileDeleter: (File) -> Boolean = { it.delete() }
+    ): OrphanCleanupReport {
+        val deletedPaths = mutableListOf<String>()
+        val keptItems = mutableListOf<KeptDiskFile>()
+        val failedPaths = mutableListOf<String>()
+        var reclaimed = 0L
+
+        synchronized(cleanupLock) {
+            val staleAllowedPaths = listStaleResumablePartials(
+                maxAgeMillis = maxAgeMillis,
+                activeWorkBookIds = activeWorkBookIds,
+                nowMillis = nowMillis
+            ).mapTo(mutableSetOf()) { canonicalPathSafe(it.absolutePath) }
+
+            val classified = classifyUnlinkedBookFiles(trackedPaths, activeWorkBookIds)
+            for (item in classified) {
+                val file = item.file
+                val canonical = canonicalPathSafe(file.absolutePath)
+                val isSelectedStale = item.category == DiskFileCategory.RESUMABLE_PARTIAL && canonical in staleAllowedPaths
+                if (!isSelectedStale) {
                     keptItems.add(KeptDiskFile(file.absolutePath, item.category, item.reason))
                     continue
                 }
@@ -697,28 +820,18 @@ class PdfBookManager(private val context: Context) {
     }
 
     /**
-     * Removes abandoned partial downloads and legacy cache temp files after a generous age.
-     * Recent partial files are retained so a request with a matching validator can resume.
+     * Cleans legacy cache `temp_*.pdf` files older than 24h while preserving ALL resumable
+     * `.pdf.part` and `.pdf.part.meta` files and `.corrupt-*` backups by default regardless
+     * of age. Stale partial cleanup MUST be invoked explicitly via
+     * [deleteStalePartialDownloadsDetailed] or `deleteOrphanedBookFilesDetailed(includeStalePartials = true)`
+     * after user confirmation.
      */
-    fun cleanupOrphanedDownloadFiles(maxAgeMillis: Long = 30L * 24 * 60 * 60 * 1000): Int {
+    fun cleanupOrphanedDownloadFiles(maxAgeMillis: Long = DEFAULT_STALE_PARTIAL_MAX_AGE_MS): Int {
         val now = System.currentTimeMillis()
         var removed = 0
         synchronized(cleanupLock) {
-            val activeIds = normalizedActiveIds(emptySet())
-            listAllManagedArtifacts().forEach { file ->
-                if (isFileOwnedByActiveDownload(file, activeIds)) return@forEach
-                if (isCorruptBackupFile(file)) return@forEach
-                if (file.isFile && file.name.endsWith(".pdf.part.meta")) {
-                    val partial = File(file.parentFile, file.name.removeSuffix(".meta"))
-                    if (!partial.exists() && file.delete()) removed++
-                } else if (file.isFile && file.name.endsWith(".pdf.part") &&
-                    now - file.lastModified() > maxAgeMillis
-                ) {
-                    val metadata = File(file.parentFile, file.name + ".meta")
-                    if (file.delete()) removed++
-                    if (metadata.exists() && metadata.delete()) removed++
-                }
-            }
+            // Only remove expired legacy temp files from cacheDir; preserve all managed
+            // resumable `.pdf.part`, `.pdf.part.meta`, and `.corrupt-*` artifacts by default.
             context.cacheDir.listFiles()?.filter {
                 it.isFile && it.name.startsWith("temp_") && it.name.endsWith(".pdf") &&
                     now - it.lastModified() > 24L * 60 * 60 * 1000
