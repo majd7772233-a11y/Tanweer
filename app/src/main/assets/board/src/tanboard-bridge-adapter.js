@@ -109,7 +109,19 @@
   var fontScaleDebounceTimer = null;
   var BOARD_LOCAL_STORAGE_KEYS = ['tanboard_pages', 'sapah_board_pages', 'boardState'];
   var SNAPSHOT_ARRAY_KEYS = ['pages', 'objects', 'pdfSlides', 'strokes', 'shapes'];
-  var SNAPSHOT_STRING_KEYS = ['storageKey', 'raw'];
+  var SNAPSHOT_INT_KEYS = ['currentPageIndex', 'currentSlideIndex'];
+  var SNAPSHOT_STRING_KEYS = ['storageKey', 'raw', 'title'];
+  var SNAPSHOT_NULLABLE_KEYS = ['backgroundPdfData', 'todoList', 'honorBoard', 'encouragementGames'];
+  var SNAPSHOT_STRUCTURAL_KEYS = ['pages', 'objects', 'pdfSlides', 'strokes', 'shapes'];
+  var SNAPSHOT_ALLOWED_KEYS = [
+    'pages', 'currentPageIndex',
+    'objects', 'pdfSlides', 'currentSlideIndex',
+    'storageKey', 'raw',
+    'strokes', 'shapes',
+    'version', 'viewport', 'background', 'backgroundPdfData',
+    'todoList', 'honorBoard', 'encouragementGames',
+    'title', 'updatedAt'
+  ];
 
   var UI_TRANSLATIONS_EN = {
     'السبورة': 'TanBoard',
@@ -732,23 +744,95 @@
     pendingSnapshotToRestore = null;
   }
 
-  function isValidSnapshotObject(parsed) {
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return false;
+  function isPlainObject(val) {
+    return val !== null && typeof val === 'object' && !Array.isArray(val);
+  }
+
+  function validateSnapshotObject(parsed) {
+    if (!isPlainObject(parsed)) {
+      return { ok: false, error: 'INVALID_STRUCTURE' };
     }
-    for (var i = 0; i < SNAPSHOT_ARRAY_KEYS.length; i++) {
-      var ak = SNAPSHOT_ARRAY_KEYS[i];
-      if (Object.prototype.hasOwnProperty.call(parsed, ak) && parsed[ak] != null && !Array.isArray(parsed[ak])) {
-        return false;
+    var keys = Object.keys(parsed);
+    if (keys.length === 0) {
+      return { ok: true, error: '' };
+    }
+
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (SNAPSHOT_ALLOWED_KEYS.indexOf(k) === -1) {
+        return { ok: false, error: 'UNKNOWN_FIELD' };
+      }
+      var v = parsed[k];
+      if (v === null) {
+        if (SNAPSHOT_NULLABLE_KEYS.indexOf(k) === -1) {
+          return { ok: false, error: 'NULL_FIELD' };
+        }
+        continue;
+      }
+      if (SNAPSHOT_ARRAY_KEYS.indexOf(k) !== -1 && !Array.isArray(v)) {
+        return { ok: false, error: 'INVALID_FIELD_TYPE' };
+      }
+      if (SNAPSHOT_STRING_KEYS.indexOf(k) !== -1 && typeof v !== 'string') {
+        return { ok: false, error: 'INVALID_FIELD_TYPE' };
+      }
+      if (SNAPSHOT_INT_KEYS.indexOf(k) !== -1) {
+        if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) {
+          return { ok: false, error: 'INVALID_FIELD_TYPE' };
+        }
+      }
+      if (k === 'version') {
+        if (typeof v !== 'string' && (typeof v !== 'number' || !Number.isFinite(v))) {
+          return { ok: false, error: 'INVALID_FIELD_TYPE' };
+        }
+      } else if (k === 'updatedAt') {
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
+          return { ok: false, error: 'INVALID_FIELD_TYPE' };
+        }
+      } else if (k === 'viewport') {
+        if (!isPlainObject(v)) {
+          return { ok: false, error: 'INVALID_FIELD_TYPE' };
+        }
+      } else if (k === 'background') {
+        if (!isPlainObject(v) && typeof v !== 'string') {
+          return { ok: false, error: 'INVALID_FIELD_TYPE' };
+        }
+      } else if (k === 'backgroundPdfData') {
+        if (typeof v !== 'string') {
+          return { ok: false, error: 'INVALID_FIELD_TYPE' };
+        }
+      } else if (k === 'todoList' || k === 'honorBoard' || k === 'encouragementGames') {
+        if (!isPlainObject(v)) {
+          return { ok: false, error: 'INVALID_FIELD_TYPE' };
+        }
       }
     }
-    for (var j = 0; j < SNAPSHOT_STRING_KEYS.length; j++) {
-      var sk = SNAPSHOT_STRING_KEYS[j];
-      if (Object.prototype.hasOwnProperty.call(parsed, sk) && parsed[sk] != null && typeof parsed[sk] !== 'string') {
-        return false;
+
+    var hasStorageKey = Object.prototype.hasOwnProperty.call(parsed, 'storageKey');
+    var hasRaw = Object.prototype.hasOwnProperty.call(parsed, 'raw');
+    if (hasStorageKey || hasRaw) {
+      if (!hasStorageKey || !hasRaw) {
+        return { ok: false, error: 'INVALID_STORAGE_WRAPPER' };
+      }
+      if (typeof parsed.storageKey !== 'string' || !parsed.storageKey.trim()) {
+        return { ok: false, error: 'INVALID_STORAGE_WRAPPER' };
+      }
+      if (typeof parsed.raw !== 'string') {
+        return { ok: false, error: 'INVALID_STORAGE_WRAPPER' };
+      }
+      return { ok: true, error: '' };
+    }
+
+    var hasStructuralKey = false;
+    for (var s = 0; s < SNAPSHOT_STRUCTURAL_KEYS.length; s++) {
+      if (Object.prototype.hasOwnProperty.call(parsed, SNAPSHOT_STRUCTURAL_KEYS[s])) {
+        hasStructuralKey = true;
+        break;
       }
     }
-    return true;
+    if (!hasStructuralKey) {
+      return { ok: false, error: 'MISSING_STRUCTURAL_KEY' };
+    }
+    return { ok: true, error: '' };
   }
 
   function notifyHostLoadAck(requestId, boardId, ok, errorCode) {
@@ -779,8 +863,62 @@
     }
   }
 
+  function recordResetError(errors, code, err) {
+    errors.push(code);
+    if (typeof console !== 'undefined' && console.warn) {
+      console.warn('TanBoard resetBoardState [' + code + ']:', err);
+    }
+  }
+
+  function verifyBoardStateEmpty(errors) {
+    var remaining = [];
+    if (pendingSnapshotToRestore !== null || restoreRetryTimer !== null) {
+      remaining.push('PENDING_RESTORE_ACTIVE');
+    }
+    if (state.dirty !== false) {
+      remaining.push('STATE_STILL_DIRTY');
+    }
+    try {
+      var sm = window.stateManager;
+      if (sm && typeof sm === 'object') {
+        if (Array.isArray(sm.objects) && sm.objects.length > 0) remaining.push('STATE_MANAGER_OBJECTS_NOT_EMPTY');
+        if (Array.isArray(sm.pdfSlides) && sm.pdfSlides.length > 0) remaining.push('STATE_MANAGER_SLIDES_NOT_EMPTY');
+        if (typeof sm.currentSlideIndex === 'number' && sm.currentSlideIndex !== 0) remaining.push('STATE_MANAGER_SLIDE_INDEX_NOT_ZERO');
+        if (sm.sm && typeof sm.sm === 'object' && Array.isArray(sm.sm.objects) && sm.sm.objects.length > 0) {
+          remaining.push('SHAPES_MANAGER_OBJECTS_NOT_EMPTY');
+        }
+      }
+    } catch (e) {
+      recordResetError(errors, 'VERIFY_STATE_MANAGER_FAILED', e);
+      remaining.push('VERIFY_STATE_MANAGER_FAILED');
+    }
+    try {
+      if (Array.isArray(window.pages) && window.pages.length > 0) remaining.push('WINDOW_PAGES_NOT_EMPTY');
+      if (typeof window.currentPageIndex === 'number' && window.currentPageIndex !== 0) remaining.push('WINDOW_PAGE_INDEX_NOT_ZERO');
+    } catch (e) {
+      recordResetError(errors, 'VERIFY_PAGES_FAILED', e);
+      remaining.push('VERIFY_PAGES_FAILED');
+    }
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage) {
+        for (var li = 0; li < BOARD_LOCAL_STORAGE_KEYS.length; li++) {
+          var key = BOARD_LOCAL_STORAGE_KEYS[li];
+          var val = localStorage.getItem(key);
+          if (val !== null && val !== undefined) {
+            remaining.push('LOCAL_STORAGE_NOT_EMPTY:' + key);
+          }
+        }
+      }
+    } catch (e) {
+      recordResetError(errors, 'VERIFY_LOCAL_STORAGE_FAILED', e);
+      remaining.push('VERIFY_LOCAL_STORAGE_FAILED');
+    }
+    return remaining;
+  }
+
   function resetBoardState(options) {
     var opts = options || {};
+    var errors = [];
     clearRestoreTimers();
     if (!opts.keepPendingSaves) {
       cancelStalePendingSaves('BOARD_SWITCHED');
@@ -789,22 +927,51 @@
     state.saving = Object.keys(pendingSaves).length > 0;
     state.lastSaveError = '';
 
-    // Clear stateManager stale drawing/slide data
+    // Clear stateManager stale drawing/slide data (never swallow clear/reset exceptions).
     try {
       var sm = window.stateManager;
       if (sm && typeof sm === 'object') {
-        if (Array.isArray(sm.objects)) sm.objects = [];
-        if (Array.isArray(sm.pdfSlides)) sm.pdfSlides = [];
-        if (typeof sm.currentSlideIndex === 'number') sm.currentSlideIndex = 0;
-        if (Array.isArray(sm.undoStack)) sm.undoStack = [];
-        if (Array.isArray(sm.redoStack)) sm.redoStack = [];
-        if (Array.isArray(sm.history)) sm.history = [];
-        if (typeof sm.selectedObject !== 'undefined') sm.selectedObject = null;
-        if (typeof sm.clear === 'function') sm.clear();
-        else if (typeof sm.reset === 'function') sm.reset();
-        if (typeof sm.notify === 'function') sm.notify();
+        var clearFailed = false;
+        if (typeof sm.clear === 'function') {
+          try {
+            sm.clear();
+          } catch (clearErr) {
+            clearFailed = true;
+            recordResetError(errors, 'STATE_MANAGER_CLEAR_FAILED', clearErr);
+          }
+        }
+        if ((typeof sm.clear !== 'function' || clearFailed) && typeof sm.reset === 'function') {
+          try {
+            sm.reset();
+          } catch (resetErr) {
+            recordResetError(errors, 'STATE_MANAGER_RESET_FAILED', resetErr);
+          }
+        }
+        try {
+          if (Array.isArray(sm.objects)) sm.objects = [];
+          if (Array.isArray(sm.pdfSlides)) sm.pdfSlides = [];
+          if (typeof sm.currentSlideIndex === 'number') sm.currentSlideIndex = 0;
+          if (Array.isArray(sm.undoStack)) sm.undoStack = [];
+          if (Array.isArray(sm.redoStack)) sm.redoStack = [];
+          if (Array.isArray(sm.history)) sm.history = [];
+          if (typeof sm.selectedObject !== 'undefined') sm.selectedObject = null;
+          if (sm.sm && typeof sm.sm === 'object' && Array.isArray(sm.sm.objects)) {
+            sm.sm.objects = [];
+          }
+        } catch (propErr) {
+          recordResetError(errors, 'STATE_MANAGER_PROPS_CLEAR_FAILED', propErr);
+        }
+        if (typeof sm.notify === 'function') {
+          try {
+            sm.notify();
+          } catch (notifyErr) {
+            recordResetError(errors, 'STATE_MANAGER_NOTIFY_FAILED', notifyErr);
+          }
+        }
       }
-    } catch (_) {}
+    } catch (smErr) {
+      recordResetError(errors, 'STATE_MANAGER_ACCESS_FAILED', smErr);
+    }
 
     // Clear pages array if exposed
     try {
@@ -814,7 +981,9 @@
       if (typeof window.currentPageIndex === 'number') {
         window.currentPageIndex = 0;
       }
-    } catch (_) {}
+    } catch (pagesErr) {
+      recordResetError(errors, 'WINDOW_PAGES_CLEAR_FAILED', pagesErr);
+    }
 
     // Call global reset/clear helpers if provided by the board runtime
     try {
@@ -827,7 +996,9 @@
         else if (typeof window.canvasManager.clear === 'function') window.canvasManager.clear();
         if (typeof window.canvasManager.render === 'function') window.canvasManager.render();
       }
-    } catch (_) {}
+    } catch (globalResetErr) {
+      recordResetError(errors, 'GLOBAL_RESET_FAILED', globalResetErr);
+    }
 
     // Fallback: wipe main canvas 2D contexts so no previous board pixels remain visible
     try {
@@ -843,7 +1014,9 @@
           }
         }
       }
-    } catch (_) {}
+    } catch (canvasErr) {
+      recordResetError(errors, 'CANVAS_CLEAR_FAILED', canvasErr);
+    }
 
     // Remove stale local board storage keys
     try {
@@ -852,16 +1025,40 @@
           localStorage.removeItem(BOARD_LOCAL_STORAGE_KEYS[li]);
         }
       }
-    } catch (_) {}
+    } catch (lsErr) {
+      recordResetError(errors, 'LOCAL_STORAGE_CLEAR_FAILED', lsErr);
+    }
+
+    var remaining = verifyBoardStateEmpty(errors);
+    var verifiedEmpty = remaining.length === 0;
+    var ok = errors.length === 0 && verifiedEmpty;
+    var primaryError = ok ? '' : (errors[0] || remaining[0] || 'RESET_VERIFICATION_FAILED');
+    if (!ok) {
+      state.lastSaveError = primaryError;
+    }
 
     if (typeof document !== 'undefined' && typeof CustomEvent === 'function') {
       try {
         document.dispatchEvent(new CustomEvent('tanboard:board-reset', {
-          detail: { boardId: state.boardId, requestId: opts.requestId || '' }
+          detail: {
+            boardId: state.boardId,
+            requestId: opts.requestId || '',
+            ok: ok,
+            error: primaryError,
+            errors: errors,
+            remaining: remaining,
+            verifiedEmpty: verifiedEmpty
+          }
         }));
       } catch (_) {}
     }
-    return true;
+    return {
+      ok: ok,
+      error: primaryError,
+      errors: errors,
+      remaining: remaining,
+      verifiedEmpty: verifiedEmpty
+    };
   }
 
   function scheduleRestoreRetry(parsed, rawJson, attempts, requestId, targetBoardId) {
@@ -1029,21 +1226,30 @@
       }
     }
 
-    if (!isValidSnapshotObject(parsed)) {
+    var validation = validateSnapshotObject(parsed);
+    if (!validation.ok) {
       clearRestoreTimers();
-      notifyHostLoadAck(reqId, bId, false, 'INVALID_STRUCTURE');
+      notifyHostLoadAck(reqId, bId, false, validation.error || 'INVALID_STRUCTURE');
       return false;
     }
 
-    // Explicit empty snapshot `{}` MUST perform a real board reset (never a no-op).
+    // Explicit empty snapshot `{}` MUST perform a real verified board reset (never a no-op).
     if (Object.keys(parsed).length === 0) {
-      resetBoardState({ requestId: reqId });
+      var emptyResetRes = resetBoardState({ requestId: reqId });
+      if (!emptyResetRes.ok) {
+        notifyHostLoadAck(reqId, bId, false, emptyResetRes.error || 'RESET_FAILED');
+        return false;
+      }
       notifyHostLoadAck(reqId, bId, true, '');
       return true;
     }
 
     // Always wipe previous board state BEFORE loading the new board so no objects leak across boards.
-    resetBoardState({ requestId: reqId });
+    var preLoadResetRes = resetBoardState({ requestId: reqId });
+    if (!preLoadResetRes.ok) {
+      notifyHostLoadAck(reqId, bId, false, preLoadResetRes.error || 'RESET_FAILED');
+      return false;
+    }
 
     try {
       if (applyRestoreNow(parsed, rawStr, 0, reqId, bId)) {
@@ -1368,8 +1574,8 @@
     var bId = detail.boardId != null ? String(detail.boardId) : '';
     if (detail.boardId != null) state.boardId = bId;
     if (reqId) activeLoadRequestId = reqId;
-    resetBoardState({ requestId: reqId });
-    notifyHostLoadAck(reqId, bId, true, '');
+    var resetRes = resetBoardState({ requestId: reqId });
+    notifyHostLoadAck(reqId, bId, resetRes.ok, resetRes.ok ? '' : (resetRes.error || 'RESET_FAILED'));
   });
   document.addEventListener('tanboard:load-board', function (e) {
     var detail = e.detail || {};
@@ -1378,8 +1584,8 @@
     if (detail.boardId != null) state.boardId = bId;
     if (detail.reset === true) {
       if (reqId) activeLoadRequestId = reqId;
-      resetBoardState({ requestId: reqId });
-      notifyHostLoadAck(reqId, bId, true, '');
+      var resetRes = resetBoardState({ requestId: reqId });
+      notifyHostLoadAck(reqId, bId, resetRes.ok, resetRes.ok ? '' : (resetRes.error || 'RESET_FAILED'));
       return;
     }
     restoreBoardSnapshot(detail.snapshotJson, reqId, bId);

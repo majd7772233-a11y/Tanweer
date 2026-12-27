@@ -25,8 +25,20 @@ class TanBoardSnapshotCorruptionException(
 object TanBoardSnapshotCodec {
     const val GZIP_PREFIX = "__tanweer_gz_v1__:"
 
-    private val ARRAY_KEYS = listOf("pages", "objects", "pdfSlides", "strokes", "shapes")
-    private val STRING_KEYS = listOf("storageKey", "raw")
+    private val ARRAY_KEYS = setOf("pages", "objects", "pdfSlides", "strokes", "shapes")
+    private val INT_KEYS = setOf("currentPageIndex", "currentSlideIndex")
+    private val STRING_KEYS = setOf("storageKey", "raw", "title")
+    private val NULLABLE_KEYS = setOf("backgroundPdfData", "todoList", "honorBoard", "encouragementGames")
+    private val STRUCTURAL_KEYS = setOf("pages", "objects", "pdfSlides", "strokes", "shapes")
+    val ALLOWED_TOP_LEVEL_KEYS: Set<String> = setOf(
+        "pages", "currentPageIndex",
+        "objects", "pdfSlides", "currentSlideIndex",
+        "storageKey", "raw",
+        "strokes", "shapes",
+        "version", "viewport", "background", "backgroundPdfData",
+        "todoList", "honorBoard", "encouragementGames",
+        "title", "updatedAt"
+    )
 
     fun isCompressed(stored: String): Boolean = stored.startsWith(GZIP_PREFIX)
 
@@ -51,10 +63,11 @@ object TanBoardSnapshotCodec {
     }
 
     /**
-     * Validates that [rawJson] is a single well-formed JSON object matching the expected
-     * TanBoard snapshot contract (`{}` is valid and signals a real empty board reset;
-     * blank strings, `"null"`, malformed JSON, arrays/primitives, trailing tokens, or
-     * wrong field types fail with [TanBoardSnapshotCorruptionException]).
+     * Validates that [rawJson] is a single well-formed JSON object matching the strict
+     * shared TanBoard snapshot schema (`{}` is valid and signals a real empty board reset;
+     * blank strings, `"null"`, malformed JSON, arrays/primitives, trailing tokens, unknown
+     * top-level keys, non-nullable `null` fields, incomplete storage wrappers, missing
+     * structural keys, or wrong field types fail with [TanBoardSnapshotCorruptionException]).
      */
     fun validateSnapshotJson(rawJson: String): String {
         val trimmed = rawJson.trim()
@@ -83,17 +96,86 @@ object TanBoardSnapshotCodec {
         if (root !is JSONObject) {
             throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_STRUCTURE")
         }
-        for (key in ARRAY_KEYS) {
-            if (root.has(key) && !root.isNull(key) && root.opt(key) !is JSONArray) {
-                throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
-            }
-        }
-        for (key in STRING_KEYS) {
-            if (root.has(key) && !root.isNull(key) && root.opt(key) !is String) {
-                throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
-            }
-        }
+        validateSchema(root)
         return rawJson
+    }
+
+    private fun validateSchema(root: JSONObject) {
+        if (root.length() == 0) return
+
+        val keys = root.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key !in ALLOWED_TOP_LEVEL_KEYS) {
+                throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:UNKNOWN_FIELD_$key")
+            }
+            if (root.isNull(key)) {
+                if (key !in NULLABLE_KEYS) {
+                    throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:NULL_FIELD_$key")
+                }
+                continue
+            }
+            val value = root.opt(key)
+            when (key) {
+                in ARRAY_KEYS -> if (value !is JSONArray) {
+                    throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
+                }
+                in STRING_KEYS -> if (value !is String) {
+                    throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
+                }
+                in INT_KEYS -> if (!isNonNegativeInteger(value)) {
+                    throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
+                }
+                "version" -> if (value !is String && !isFiniteNumber(value)) {
+                    throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
+                }
+                "updatedAt" -> if (!isFiniteNumber(value) || (value as Number).toDouble() < 0.0) {
+                    throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
+                }
+                "viewport", "todoList", "honorBoard", "encouragementGames" -> if (value !is JSONObject) {
+                    throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
+                }
+                "background" -> if (value !is JSONObject && value !is String) {
+                    throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
+                }
+                "backgroundPdfData" -> if (value !is String) {
+                    throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
+                }
+            }
+        }
+
+        val hasStorageKey = root.has("storageKey")
+        val hasRaw = root.has("raw")
+        if (hasStorageKey || hasRaw) {
+            if (!hasStorageKey || !hasRaw) {
+                throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_STORAGE_WRAPPER")
+            }
+            val storageKey = root.opt("storageKey")
+            val raw = root.opt("raw")
+            if (storageKey !is String || storageKey.isBlank() || raw !is String) {
+                throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_STORAGE_WRAPPER")
+            }
+            return
+        }
+
+        val hasStructuralKey = STRUCTURAL_KEYS.any { root.has(it) }
+        if (!hasStructuralKey) {
+            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:MISSING_STRUCTURAL_KEY")
+        }
+    }
+
+    private fun isFiniteNumber(value: Any?): Boolean {
+        if (value !is Number) return false
+        val d = value.toDouble()
+        return d.isFinite()
+    }
+
+    private fun isNonNegativeInteger(value: Any?): Boolean = when (value) {
+        is Int -> value >= 0
+        is Long -> value >= 0L
+        is Short -> value >= 0
+        is Byte -> value >= 0
+        else -> false
     }
 
     fun isEmptySnapshot(decodedJson: String): Boolean {

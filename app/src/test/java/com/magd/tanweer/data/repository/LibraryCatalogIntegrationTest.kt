@@ -1290,6 +1290,73 @@ class LibraryCatalogIntegrationTest {
     }
 
     @Test
+    fun `resolveLegacyBookToEdition aborts without updating Room when unarchive commit fails for Room-only archived record`() = runBlocking {
+        seedBundledCatalog()
+        val rawPrefs = context.getSharedPreferences("test_unarchive_room_only_${System.nanoTime()}", Context.MODE_PRIVATE)
+        rawPrefs.edit().clear().commit()
+
+        val roomOnlyLegacyId = "book_88_room_only_archived"
+        val targetEditionId = "book-071093209910df9b0987"
+        val userId = "user-a"
+
+        // Seed Room-only reading record under legacy ID (NO raw reading-stat prefs keys).
+        val secondArchivedId = "book_89_room_only_archived_two"
+        db.bookReadingDao().saveReadingState(
+            com.magd.tanweer.data.local.BookReadingStateEntity(
+                bookId = roomOnlyLegacyId,
+                userId = userId,
+                lastPage = 12,
+                uniquePagesCount = 5,
+                lastReadAt = 1000L,
+                editionId = ""
+            )
+        )
+        db.bookReadingDao().saveReadingState(
+            com.magd.tanweer.data.local.BookReadingStateEntity(
+                bookId = secondArchivedId,
+                userId = userId,
+                lastPage = 7,
+                uniquePagesCount = 3,
+                lastReadAt = 900L,
+                editionId = ""
+            )
+        )
+        // Only the archive marker exists in SharedPreferences (2 items -> putStringSet path first).
+        assertTrue(ReadingPageActivityPolicy.archiveLegacyPrefsForUser(rawPrefs, userId, roomOnlyLegacyId))
+        assertTrue(ReadingPageActivityPolicy.archiveLegacyPrefsForUser(rawPrefs, userId, secondArchivedId))
+        assertTrue(roomOnlyLegacyId in ReadingPageActivityPolicy.getArchivedLegacyPrefsIdsForUser(rawPrefs, userId))
+
+        val repo = TanweerRepository(db, dummyApi, fakeGitHubApi { _, _ -> throw IOException("offline") })
+
+        // 1a. Inject putStringSet commit() failure (2 -> 1 archived ID) -> MUST return false & leave Room untouched.
+        val failPutPrefs = FaultInjectableSharedPreferences(rawPrefs, failPutCommit = true)
+        assertFalse(repo.resolveLegacyBookToEdition(userId, roomOnlyLegacyId, targetEditionId, failPutPrefs))
+        assertTrue(roomOnlyLegacyId in ReadingPageActivityPolicy.getArchivedLegacyPrefsIdsForUser(rawPrefs, userId))
+        assertNotNull(db.bookReadingDao().getReadingStateSyncForUser(roomOnlyLegacyId, userId))
+        assertNull(db.bookReadingDao().getReadingStateSyncForUser(targetEditionId, userId))
+
+        // 1b. Retry first record with healthy prefs -> migrates first record, leaves only secondArchivedId in marker.
+        assertTrue(repo.resolveLegacyBookToEdition(userId, roomOnlyLegacyId, targetEditionId, rawPrefs))
+        assertEquals(setOf(secondArchivedId), ReadingPageActivityPolicy.getArchivedLegacyPrefsIdsForUser(rawPrefs, userId))
+        assertNull(db.bookReadingDao().getReadingStateSyncForUser(roomOnlyLegacyId, userId))
+        assertEquals(12, db.bookReadingDao().getReadingStateSyncForUser(targetEditionId, userId)?.lastPage)
+
+        // 2a. Inject remove commit() failure (1 -> 0 archived ID) -> MUST return false & leave Room untouched.
+        val failRemovePrefs = FaultInjectableSharedPreferences(rawPrefs, failRemoveCommit = true)
+        assertFalse(repo.resolveLegacyBookToEdition(userId, secondArchivedId, targetEditionId, failRemovePrefs))
+        assertEquals(setOf(secondArchivedId), ReadingPageActivityPolicy.getArchivedLegacyPrefsIdsForUser(rawPrefs, userId))
+        assertNotNull(db.bookReadingDao().getReadingStateSyncForUser(secondArchivedId, userId))
+
+        // 2b. Retry second record with healthy prefs -> removes marker & merges Room row idempotently.
+        assertTrue(repo.resolveLegacyBookToEdition(userId, secondArchivedId, targetEditionId, rawPrefs))
+        assertTrue(ReadingPageActivityPolicy.getArchivedLegacyPrefsIdsForUser(rawPrefs, userId).isEmpty())
+        assertNull(db.bookReadingDao().getReadingStateSyncForUser(secondArchivedId, userId))
+        val migrated = db.bookReadingDao().getReadingStateSyncForUser(targetEditionId, userId)
+        assertNotNull(migrated)
+        assertEquals(12, migrated?.lastPage)
+    }
+
+    @Test
     fun `archived prefs-only records are excluded from unassigned counts and isolated per account`() = runBlocking {
         seedBundledCatalog()
         val prefs = context.getSharedPreferences("test_archive_counts_${System.nanoTime()}", Context.MODE_PRIVATE)

@@ -886,6 +886,19 @@ class TanBoardGatewayAndAckSaveTest {
         assertEquals(validObjects, TanBoardSnapshotCodec.decode(validObjects))
         val validStorage = "{\"storageKey\":\"tanboard_pages\",\"raw\":\"[]\"}"
         assertEquals(validStorage, TanBoardSnapshotCodec.decode(validStorage))
+        val validStateManager = "{" +
+            "\"version\":\"1.0.0\"," +
+            "\"viewport\":{\"zoom\":1,\"panX\":0,\"panY\":0}," +
+            "\"background\":{\"type\":\"white\",\"customBgColor\":\"#ffffff\",\"layoutLines\":\"none\",\"gridSize\":40}," +
+            "\"backgroundPdfData\":null," +
+            "\"objects\":[{\"id\":\"o1\"}]," +
+            "\"pdfSlides\":[]," +
+            "\"currentSlideIndex\":0," +
+            "\"todoList\":null," +
+            "\"honorBoard\":null," +
+            "\"encouragementGames\":null" +
+            "}"
+        assertEquals(validStateManager, TanBoardSnapshotCodec.decode(validStateManager))
 
         // Valid compressed JSON (>512 KiB) decodes cleanly.
         val largeJson = "{\"pages\":[{\"id\":\"big\",\"blob\":\"" + "x".repeat(550 * 1024) + "\"}]}"
@@ -893,7 +906,8 @@ class TanBoardGatewayAndAckSaveTest {
         assertTrue(TanBoardSnapshotCodec.isCompressed(compressed))
         assertEquals(largeJson, TanBoardSnapshotCodec.decode(compressed))
 
-        // Invalid raw JSON, primitives, arrays, null, blank, trailing tokens, and bad field types MUST fail.
+        // Invalid raw JSON, primitives, arrays, null, blank, trailing tokens, unknown keys,
+        // non-nullable null fields, incomplete storage wrappers, missing structural keys, and bad field types MUST fail.
         val invalidRawCases = listOf(
             "empty" to "",
             "whitespace" to "   \n\t ",
@@ -905,10 +919,29 @@ class TanBoardGatewayAndAckSaveTest {
             "string_root" to "\"hello\"",
             "boolean_root" to "true",
             "trailing_garbage" to "{\"pages\":[]} trailing",
+            "unknown_only_object" to "{\"unexpected\":true}",
+            "unknown_extra_field" to "{\"pages\":[],\"unexpected\":1}",
+            "pages_null" to "{\"pages\":null}",
+            "objects_null" to "{\"objects\":null}",
+            "pdfSlides_null" to "{\"pdfSlides\":null}",
+            "storageKey_null" to "{\"storageKey\":null,\"raw\":\"[]\"}",
+            "raw_null" to "{\"storageKey\":\"tanboard_pages\",\"raw\":null}",
+            "storageKey_without_raw" to "{\"storageKey\":\"tanboard_pages\"}",
+            "raw_without_storageKey" to "{\"raw\":\"[]\"}",
+            "blank_storageKey" to "{\"storageKey\":\"   \",\"raw\":\"[]\"}",
+            "missing_structural_key" to "{\"version\":\"1.0.0\"}",
             "pages_not_array" to "{\"pages\":\"bad\"}",
             "objects_not_array" to "{\"objects\":42}",
             "pdfSlides_not_array" to "{\"pdfSlides\":{}}",
-            "storageKey_not_string" to "{\"storageKey\":99}"
+            "storageKey_not_string" to "{\"storageKey\":99,\"raw\":\"[]\"}",
+            "currentPageIndex_negative" to "{\"pages\":[],\"currentPageIndex\":-1}",
+            "currentPageIndex_string" to "{\"pages\":[],\"currentPageIndex\":\"0\"}",
+            "currentPageIndex_fraction" to "{\"pages\":[],\"currentPageIndex\":1.5}",
+            "currentSlideIndex_boolean" to "{\"objects\":[],\"currentSlideIndex\":true}",
+            "title_not_string" to "{\"pages\":[],\"title\":123}",
+            "background_not_obj_or_str" to "{\"objects\":[],\"background\":123}",
+            "viewport_array" to "{\"objects\":[],\"viewport\":[]}",
+            "updatedAt_negative" to "{\"pages\":[],\"updatedAt\":-5}"
         )
         for ((label, payload) in invalidRawCases) {
             val result = TanBoardSnapshotCodec.tryDecode(payload)
@@ -994,13 +1027,20 @@ class TanBoardGatewayAndAckSaveTest {
         assertTrue(guard.acknowledgeLoad("load-a-reset", boardA.id, ok = true))
         assertTrue(guard.canSaveToBoard(boardA.id, boardA.id))
 
-        // 4. If JS reports load failure via onBoardLoadAck(ok=false), board locks as corrupt.
+        // 4. If JS reports load/reset failure via onBoardLoadAck(ok=false), board locks as corrupt.
         val failLoad = guard.resolveAndAwaitAck(boardB.id, boardB.snapshotJson, "load-b-fail")
         assertTrue(failLoad is BoardLoadResolution.Loaded)
-        assertFalse(guard.acknowledgeLoad("load-b-fail", boardB.id, ok = false, errorCode = "INVALID_JSON"))
+        assertFalse(guard.acknowledgeLoad("load-b-fail", boardB.id, ok = false, errorCode = "STATE_MANAGER_CLEAR_FAILED"))
         assertTrue(guard.isAnyCorruptLocked())
         assertTrue(guard.isBoardKnownCorrupt(boardB.id))
-        assertEquals("INVALID_JSON", guard.currentCorruptError())
+        assertEquals("STATE_MANAGER_CLEAR_FAILED", guard.currentCorruptError())
+        assertFalse(guard.canSaveToBoard(boardB.id, boardB.id))
+
+        val failVerify = guard.resolveAndAwaitAck(boardB.id, boardB.snapshotJson, "load-b-verify-fail")
+        assertTrue(failVerify is BoardLoadResolution.Loaded)
+        assertFalse(guard.acknowledgeLoad("load-b-verify-fail", boardB.id, ok = false, errorCode = "RESET_VERIFICATION_FAILED"))
+        assertTrue(guard.isAnyCorruptLocked())
+        assertEquals("RESET_VERIFICATION_FAILED", guard.currentCorruptError())
         assertFalse(guard.canSaveToBoard(boardB.id, boardB.id))
     }
 }

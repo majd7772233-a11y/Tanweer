@@ -2734,11 +2734,14 @@ class TanweerRepository(
                     return@withContext false
                 }
             } else {
-                com.magd.tanweer.util.ReadingPageActivityPolicy.unarchiveLegacyPrefsIdForUser(
+                val unarchived = com.magd.tanweer.util.ReadingPageActivityPolicy.unarchiveLegacyPrefsIdForUser(
                     prefs = readingPrefs,
                     userId = userId,
                     legacyBookId = legacyBookId
                 )
+                if (!unarchived) {
+                    return@withContext false
+                }
             }
         }
         db.bookReadingDao().resolveLegacyBookToEdition(legacyBookId, userId, chosenEditionId)
