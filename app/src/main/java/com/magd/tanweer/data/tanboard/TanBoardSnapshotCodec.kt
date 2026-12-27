@@ -14,6 +14,11 @@ import java.util.zip.GZIPOutputStream
  * (many stamps/strokes) to persist safely inside Room without silent data loss or
  * blowing past SQLite's CursorWindow row limit.
  */
+class TanBoardSnapshotCorruptionException(
+    message: String,
+    cause: Throwable? = null
+) : IllegalStateException(message, cause)
+
 object TanBoardSnapshotCodec {
     const val GZIP_PREFIX = "__tanweer_gz_v1__:"
 
@@ -42,25 +47,45 @@ object TanBoardSnapshotCodec {
     fun decode(stored: String): String {
         if (!isCompressed(stored)) return stored
         val base64 = stored.removePrefix(GZIP_PREFIX)
-        val compressed = Base64.decode(base64, Base64.NO_WRAP)
+        if (base64.isBlank()) {
+            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:EMPTY_PAYLOAD")
+        }
+        val compressed = try {
+            Base64.decode(base64, Base64.NO_WRAP)
+        } catch (e: IllegalArgumentException) {
+            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_BASE64", e)
+        }
+        if (compressed.isEmpty()) {
+            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:EMPTY_GZIP")
+        }
         val out = ByteArrayOutputStream()
-        GZIPInputStream(ByteArrayInputStream(compressed)).use { gzip ->
-            val buf = ByteArray(8 * 1024)
-            var total = 0
-            while (true) {
-                val read = gzip.read(buf)
-                if (read <= 0) break
-                total += read
-                require(total <= TanBoardPathPolicy.MAX_LOCAL_RAW_SNAPSHOT_BYTES) {
-                    "PAYLOAD_TOO_LARGE:$total"
+        try {
+            GZIPInputStream(ByteArrayInputStream(compressed)).use { gzip ->
+                val buf = ByteArray(8 * 1024)
+                var total = 0
+                while (true) {
+                    val read = gzip.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > TanBoardPathPolicy.MAX_LOCAL_RAW_SNAPSHOT_BYTES) {
+                        throw IllegalArgumentException("PAYLOAD_TOO_LARGE:$total")
+                    }
+                    out.write(buf, 0, read)
                 }
-                out.write(buf, 0, read)
             }
+        } catch (e: IllegalArgumentException) {
+            throw e
+        } catch (e: Exception) {
+            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_GZIP", e)
         }
         return out.toString(Charsets.UTF_8.name())
     }
 
+    fun tryDecode(stored: String): Result<String> = runCatching { decode(stored) }
+
+    fun tryRawUtf8SizeOrNull(stored: String): Int? =
+        runCatching { decode(stored).toByteArray(Charsets.UTF_8).size }.getOrNull()
+
     fun rawUtf8Size(stored: String): Int =
-        runCatching { decode(stored).toByteArray(Charsets.UTF_8).size }
-            .getOrElse { stored.toByteArray(Charsets.UTF_8).size }
+        decode(stored).toByteArray(Charsets.UTF_8).size
 }

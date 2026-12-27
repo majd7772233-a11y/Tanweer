@@ -195,6 +195,54 @@ object BookCatalogResolver {
     }
 
     /**
+     * Projects a selected edition using metadata strictly belonging to `edition.editionId`
+     * from the matching snapshot (never copying metadata from a previously selected edition).
+     */
+    fun projectEditionWithMetadata(
+        edition: BookEditionEntity,
+        familyEditions: List<BookEditionEntity>,
+        snapshotMeta: com.magd.tanweer.data.model.CatalogV2MetadataStore.SnapshotMetadata?,
+        isDownloadedOffline: Boolean,
+        alternateDownloadedEditionId: String? = null,
+        alternateDownloadedEditionLabel: String? = null,
+        userFlag: UserBookFlagEntity? = null,
+        downloadedFile: DownloadedEditionFileEntity? = null
+    ): BookItem {
+        val edMeta = snapshotMeta?.editionMetadataById?.get(edition.editionId)
+        val maxYear = familyEditions.mapNotNull { it.publicationYear }.maxOrNull() ?: 0
+        val hasNewer = edition.publicationYear != null && maxYear > edition.publicationYear
+        val resolvedCurriculumId = edMeta?.curriculumId?.takeIf { it.isNotBlank() }
+            ?: snapshotMeta?.curriculumId?.takeIf { it.isNotBlank() }
+            ?: "yemen-national-curriculum"
+        val resolvedCurriculumName = edMeta?.curriculumName?.takeIf { it.isNotBlank() }
+            ?: snapshotMeta?.curriculumName?.takeIf { it.isNotBlank() }
+            ?: "المنهج اليمني"
+        return projectEditionToBookItem(
+            edition = edition,
+            family = null,
+            availableEditionsCount = familyEditions.size.coerceAtLeast(1),
+            hasNewerEdition = hasNewer,
+            userFlag = userFlag,
+            downloadedFile = downloadedFile,
+            alternateDownloadedEditionId = alternateDownloadedEditionId,
+            alternateDownloadedEditionLabel = alternateDownloadedEditionLabel,
+            availableEditionYears = familyEditions.mapNotNull { it.publicationYear }.distinct().sortedDescending(),
+            curriculumName = resolvedCurriculumName,
+            ageRangeYears = edMeta?.ageRangeYears,
+            sourceNote = edMeta?.sourceNote,
+            partDetectionNote = edMeta?.partDetectionNote,
+            volumeKind = edMeta?.volumeKind,
+            containsParts = edMeta?.containsParts.orEmpty(),
+            anomalyTreatment = edMeta?.anomalyTreatment,
+            isSelectedFilePresent = isDownloadedOffline,
+            anyFamilyEditionDownloaded = isDownloadedOffline || !alternateDownloadedEditionId.isNullOrBlank()
+        ).copy(
+            curriculumId = resolvedCurriculumId,
+            curriculumName = resolvedCurriculumName
+        )
+    }
+
+    /**
      * Parses a GitHub Release asset filename into canonical metadata.
      */
     fun parseAssetToCanonical(asset: GitHubReleaseAsset): BookEntity? {

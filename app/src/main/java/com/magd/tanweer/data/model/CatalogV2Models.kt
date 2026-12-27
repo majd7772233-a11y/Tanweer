@@ -550,22 +550,32 @@ object CatalogV2ParserAndValidator {
         }
 
         return keyToEditions.map { (legacyKey, group) ->
-            if (group.size == 1) {
+            val distinctFamilies = group.groupBy { it.bookFamilyId }
+            if (distinctFamilies.size == 1) {
+                val chosen = group.firstOrNull { it.isDefault }
+                    ?: group.firstOrNull { it.publicationYear == 2017 }
+                    ?: group.maxWithOrNull(compareBy<BookEditionEntity> { it.publicationYear ?: 0 }.thenBy { it.editionId })
+                    ?: group.first()
+                val reason = if (group.size == 1) {
+                    "UNIQUE_MATCH"
+                } else {
+                    "SINGLE_FAMILY_DEFAULT:${distinctFamilies.keys.single()}:${group.size}"
+                }
                 LegacyBookMappingEntity(
                     legacyBookId = legacyKey,
-                    confirmedEditionId = group.single().editionId,
+                    confirmedEditionId = chosen.editionId,
                     mappingStatus = "CONFIRMED",
-                    reason = "UNIQUE_MATCH",
+                    reason = reason,
                     createdAt = now
                 )
             } else {
-                // Colliding legacy group: NEVER silently overwrite or assume one record is the old reading target.
-                val defaultMatch = group.firstOrNull { it.isDefault }
+                // True cross-family collision: NEVER silently assign to one book family.
+                val familyIds = distinctFamilies.keys.sorted().joinToString(",")
                 LegacyBookMappingEntity(
                     legacyBookId = legacyKey,
                     confirmedEditionId = null,
                     mappingStatus = "AMBIGUOUS",
-                    reason = "COLLIDING_GROUP:${group.size}:default=${defaultMatch?.editionId.orEmpty()}",
+                    reason = "COLLIDING_FAMILIES:${distinctFamilies.size}:$familyIds",
                     createdAt = now
                 )
             }

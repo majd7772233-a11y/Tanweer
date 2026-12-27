@@ -4262,4 +4262,20 @@
     <string name="library_legacy_assigned_toast">تم نقل السجل إلى الطبعة المختارة بنجاح</string>
     <string name="library_legacy_archived_toast">تم حفظ السجل في أرشيف حسابك للوصول إليه لاحقاً</string>
     <string name="library_legacy_empty_resolved">لا توجد سجلات قديمة غير منسوبة حالياً.</string>
+    <string name="library_legacy_no_reliable_candidate">لم يُعثر على كتاب مطابق بشكل موثوق لهذا السجل. يُنصح بإبقائه محفوظاً في الأرشيف لتجنّب نقله إلى كتاب غير مرتبط.</string>
+    <string name="library_legacy_archived_prefs_count">إحصائيات صفحات محفوظة مرتبطة بهذا المعرف: %1$d مفتاح</string>
+    <string name="library_storage_status_missing">ملف غير موجود على الجهاز</string>
+    <string name="library_storage_status_corrupt">ملف تالف أو غير مكتمل</string>
+    <string name="library_storage_delete_failed">تعذّر حذف الملف من الجهاز؛ أُبقي السجل في القائمة.</string>
+    <string name="library_storage_delete_missing_cleaned">لم يكن الملف موجوداً على الجهاز؛ أُزيل السجل القديم.</string>
+    <string name="library_storage_delete_all_partial">تم حذف %1$d ملف، وإزالة %2$d سجل مفقود، وتعذّر حذف %3$d ملف.</string>
+    <string name="library_storage_orphans_title">ملفات غير مرتبطة بسجل (%1$d)</string>
+    <string name="library_storage_orphans_desc">تشغل %1$s على الجهاز ويمكن تنظيفها بأمان دون المساس بكتبك أو ملاحظاتك.</string>
+    <string name="library_storage_orphans_cleanup_btn">تنظيف الملفات اليتيمة</string>
+    <string name="library_storage_orphans_cleanup_done">تم حذف %1$d ملف يتيم وتحرير %2$s.</string>
+    <string name="library_storage_orphans_cleanup_partial">تم حذف %1$d ملف وتعذّر حذف %2$d ملف.</string>
+    <string name="tanboard_status_snapshot_corrupt">تعذّر قراءة بيانات اللوحة</string>
+    <string name="tanboard_snapshot_corrupt_title">تعذّر فتح بيانات اللوحة المحفوظة</string>
+    <string name="tanboard_snapshot_corrupt_subtitle">يبدو أن النسخة المحلية المضغوطة لهذه اللوحة تالفة أو مبتورة. لم تُرفع البيانات التالفة إلى السحابة لحماية حسابك.</string>
+    <string name="tanboard_snapshot_corrupt_dismiss">متابعة بدون تحميل</string>
 </resources>

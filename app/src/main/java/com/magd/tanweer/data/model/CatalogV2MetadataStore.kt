@@ -44,32 +44,72 @@ object CatalogV2MetadataStore {
     }
 
     fun getForSnapshot(snapshotId: String?, context: Context? = null): SnapshotMetadata? {
-        if (!snapshotId.isNullOrBlank()) {
-            memoryBySnapshot[snapshotId]?.let { return it }
+        val requestedId = snapshotId?.trim()?.takeIf { it.isNotEmpty() }
+        if (requestedId != null) {
+            memoryBySnapshot[requestedId]?.let { return it }
+            if (context != null) {
+                val loaded = runCatching { loadFromDisk(context) }.getOrNull()
+                if (loaded != null) {
+                    memoryBySnapshot[loaded.snapshotId] = loaded
+                    if (latestSnapshotId == null) {
+                        latestSnapshotId = loaded.snapshotId
+                    }
+                    if (loaded.snapshotId == requestedId) {
+                        return loaded
+                    }
+                }
+                // Lazy hydrate from bundled catalog.v2.json ONLY when it matches the requested snapshotId.
+                // Never overwrite a valid disk cache for a different snapshot.
+                val hydrated = hydrateBundledCatalog(context)
+                if (hydrated != null) {
+                    val hydratedId = hydrated.snapshot.snapshotId
+                    if (hydratedId == requestedId) {
+                        val meta = toSnapshotMetadata(hydrated)
+                        memoryBySnapshot[hydratedId] = meta
+                        if (loaded == null) {
+                            latestSnapshotId = hydratedId
+                            runCatching { persistToDisk(context, meta) }
+                        }
+                        return meta
+                    }
+                }
+            }
+            return null
         }
+
+        // Blank/null snapshotId: return latest known metadata or load disk/bundled without guessing a mismatched ID.
+        latestSnapshotId?.let { id -> memoryBySnapshot[id]?.let { return it } }
         if (context != null) {
             val loaded = runCatching { loadFromDisk(context) }.getOrNull()
             if (loaded != null) {
                 memoryBySnapshot[loaded.snapshotId] = loaded
                 latestSnapshotId = loaded.snapshotId
-                if (snapshotId.isNullOrBlank() || loaded.snapshotId == snapshotId) {
-                    return loaded
-                }
+                return loaded
             }
-            // Lazy hydrate from bundled catalog.v2.json so pre-seeded snapshots immediately have metadata.
-            val hydrated = runCatching {
-                val raw = context.assets.open(CatalogV2ParserAndValidator.BUNDLED_CATALOG_ASSET_PATH)
-                    .bufferedReader(Charsets.UTF_8)
-                    .use { it.readText() }
-                (CatalogV2ParserAndValidator.parseAndValidate(raw) as? CatalogV2ValidationResult.Valid)?.catalog
-            }.getOrNull()
+            val hydrated = hydrateBundledCatalog(context)
             if (hydrated != null) {
                 put(hydrated, context)
                 return memoryBySnapshot[hydrated.snapshot.snapshotId]
             }
         }
-        return latestSnapshotId?.let { memoryBySnapshot[it] }
+        return null
     }
+
+    private fun toSnapshotMetadata(parsed: ParsedCatalogV2): SnapshotMetadata = SnapshotMetadata(
+        snapshotId = parsed.snapshot.snapshotId,
+        curriculumId = parsed.curriculumId,
+        curriculumName = parsed.curriculumName,
+        editionLabelsByYear = parsed.editionLabelsByYear,
+        sourceAnomalies = parsed.sourceAnomalies,
+        editionMetadataById = parsed.editionMetadataById
+    )
+
+    private fun hydrateBundledCatalog(context: Context): ParsedCatalogV2? = runCatching {
+        val raw = context.assets.open(CatalogV2ParserAndValidator.BUNDLED_CATALOG_ASSET_PATH)
+            .bufferedReader(Charsets.UTF_8)
+            .use { it.readText() }
+        (CatalogV2ParserAndValidator.parseAndValidate(raw) as? CatalogV2ValidationResult.Valid)?.catalog
+    }.getOrNull()
 
     fun getEditionMetadata(editionId: String, snapshotId: String?, context: Context? = null): CatalogV2EditionMetadata? =
         getForSnapshot(snapshotId, context)?.editionMetadataById?.get(editionId)

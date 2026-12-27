@@ -143,7 +143,7 @@ object ReadingPageActivityPolicy {
         )
         var migrated = 0
         var preserved = 0
-        val editor = prefs.edit()
+        val mergedByNewKey = LinkedHashMap<String, MutableSet<Int>>()
         val keysToDelete = mutableListOf<String>()
 
         for (entry in entries) {
@@ -158,17 +158,24 @@ object ReadingPageActivityPolicy {
             } else {
                 lifetimeStorageKey(safeUser, targetEditionId)
             }
-            val existingPages = parsePageIndices(prefs.getString(newKey, null))
-            val merged = existingPages + legacyPages
-            editor.putString(newKey, serializePageIndices(merged))
+            val bucket = mergedByNewKey.getOrPut(newKey) {
+                parsePageIndices(prefs.getString(newKey, null)).toMutableSet()
+            }
+            bucket.addAll(legacyPages)
             keysToDelete.add(entry.rawKey)
             migrated++
         }
 
-        if (migrated > 0 && editor.commit()) {
-            val delEditor = prefs.edit()
-            keysToDelete.forEach { delEditor.remove(it) }
-            delEditor.commit()
+        if (migrated > 0) {
+            val writeEditor = prefs.edit()
+            mergedByNewKey.forEach { (newKey, mergedPages) ->
+                writeEditor.putString(newKey, serializePageIndices(mergedPages))
+            }
+            if (writeEditor.commit()) {
+                val delEditor = prefs.edit()
+                keysToDelete.forEach { delEditor.remove(it) }
+                delEditor.commit()
+            }
         }
         return LegacyPrefsMigrationResult(migratedCount = migrated, preservedUnmappedCount = preserved)
     }

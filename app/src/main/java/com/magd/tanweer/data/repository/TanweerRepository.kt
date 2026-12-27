@@ -2014,6 +2014,12 @@ class TanweerRepository(
         return true
     }
 
+    enum class StorageItemStatus {
+        OK,
+        MISSING_FILE,
+        CORRUPT
+    }
+
     data class StorageManagerItem(
         val editionId: String,
         val bookFamilyId: String,
@@ -2025,7 +2031,21 @@ class TanweerRepository(
         val localPath: String,
         val isPinnedOffline: Boolean,
         val isAlternateEdition: Boolean,
-        val bookItem: BookItem
+        val bookItem: BookItem,
+        val status: StorageItemStatus = StorageItemStatus.OK
+    )
+
+    data class StorageDeleteResult(
+        val editionId: String,
+        val status: com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus,
+        val dbRowRemoved: Boolean
+    )
+
+    data class BulkStorageDeleteResult(
+        val deletedFiles: Int,
+        val deletedDbRows: Int,
+        val missingAlready: Int,
+        val failedFiles: Int
     )
 
     data class LegacyBookRecordGroup(
@@ -2039,7 +2059,8 @@ class TanweerRepository(
         val confirmedEditionId: String?,
         val isArchivedInAccount: Boolean,
         val sampleNotes: List<String>,
-        val candidateEditions: List<BookEditionEntity>
+        val candidateEditions: List<BookEditionEntity>,
+        val linkedPrefsKeysCount: Int = 0
     ) {
         val totalCount: Int
             get() = readingStatesCount + bookmarksCount + notesCount + vocabularyCount + drawingsCount
@@ -2055,9 +2076,20 @@ class TanweerRepository(
             get() = confirmedCount + ambiguousGroups.sumOf { it.totalCount } + legacyPrefsKeysCount
     }
 
+    private fun classifyLocalEditionFile(file: DownloadedEditionFileEntity): StorageItemStatus {
+        val path = file.localPath.trim()
+        if (path.isEmpty()) return StorageItemStatus.MISSING_FILE
+        val diskFile = java.io.File(path)
+        if (!diskFile.exists()) return StorageItemStatus.MISSING_FILE
+        if (file.verificationStatus != "VERIFIED") return StorageItemStatus.CORRUPT
+        if (diskFile.length() <= 1024L) return StorageItemStatus.CORRUPT
+        if (file.sizeBytes > 0L && diskFile.length() != file.sizeBytes) return StorageItemStatus.CORRUPT
+        return StorageItemStatus.OK
+    }
+
     suspend fun getStorageManagerItems(
         userId: String,
-        isFileUsable: (DownloadedEditionFileEntity) -> Boolean = ::isLocalEditionFilePresent
+        isFileUsable: ((DownloadedEditionFileEntity) -> Boolean)? = null
     ): List<StorageManagerItem> = withContext(Dispatchers.IO) {
         val safeUserId = userId.ifBlank { LEGACY_UNASSIGNED_USER_ID }
         val activeEditions = db.libraryCatalogDao().getActiveEditionsSync()
@@ -2070,9 +2102,19 @@ class TanweerRepository(
         val editionById = activeEditions.associateBy { it.editionId }
         val editionsByFamily = activeEditions.groupBy { it.bookFamilyId }
 
-        downloadedRows.filter { isFileUsable(it) }.map { dl ->
+        downloadedRows.map { dl ->
             val ed = editionById[dl.editionId]
             val flag = flagsByEdition[dl.editionId]
+            val itemStatus = when {
+                isFileUsable != null && !isFileUsable(dl) -> {
+                    val f = java.io.File(dl.localPath.trim())
+                    if (dl.localPath.isBlank() || !f.exists()) StorageItemStatus.MISSING_FILE else StorageItemStatus.CORRUPT
+                }
+                else -> classifyLocalEditionFile(dl)
+            }
+            val filePresent = itemStatus == StorageItemStatus.OK
+            val diskFile = java.io.File(dl.localPath.trim())
+            val reportedSize = if (diskFile.exists() && diskFile.length() > 0L) diskFile.length() else dl.sizeBytes
             if (ed != null) {
                 val famEditions = editionsByFamily[ed.bookFamilyId].orEmpty()
                 val preferredId = prefsByFamily[ed.bookFamilyId]?.selectedEditionId
@@ -2093,8 +2135,8 @@ class TanweerRepository(
                     volumeKind = edMeta?.volumeKind,
                     containsParts = edMeta?.containsParts.orEmpty(),
                     anomalyTreatment = edMeta?.anomalyTreatment,
-                    isSelectedFilePresent = true,
-                    anyFamilyEditionDownloaded = true
+                    isSelectedFilePresent = filePresent,
+                    anyFamilyEditionDownloaded = filePresent
                 )
                 StorageManagerItem(
                     editionId = dl.editionId,
@@ -2103,14 +2145,14 @@ class TanweerRepository(
                     subjectName = ed.subjectName,
                     editionLabel = ed.editionLabel.ifBlank { ed.publicationYear?.toString().orEmpty() },
                     publicationYear = ed.publicationYear,
-                    sizeBytes = java.io.File(dl.localPath).length().takeIf { it > 0L } ?: dl.sizeBytes,
+                    sizeBytes = reportedSize,
                     localPath = dl.localPath,
                     isPinnedOffline = flag?.isPinnedOffline == true,
                     isAlternateEdition = preferredId != ed.editionId,
-                    bookItem = projected
+                    bookItem = projected,
+                    status = itemStatus
                 )
             } else {
-                val sizeOnDisk = java.io.File(dl.localPath).length().takeIf { it > 0L } ?: dl.sizeBytes
                 StorageManagerItem(
                     editionId = dl.editionId,
                     bookFamilyId = dl.editionId,
@@ -2118,7 +2160,7 @@ class TanweerRepository(
                     subjectName = "",
                     editionLabel = "",
                     publicationYear = null,
-                    sizeBytes = sizeOnDisk,
+                    sizeBytes = reportedSize,
                     localPath = dl.localPath,
                     isPinnedOffline = flag?.isPinnedOffline == true,
                     isAlternateEdition = false,
@@ -2127,29 +2169,98 @@ class TanweerRepository(
                         gradeId = 0,
                         subjectId = "general",
                         title = dl.editionId,
-                        fileSizeMb = Math.round((sizeOnDisk.toDouble() / (1024.0 * 1024.0)) * 10.0) / 10.0,
+                        fileSizeMb = Math.round((reportedSize.toDouble() / (1024.0 * 1024.0)) * 10.0) / 10.0,
                         editionId = dl.editionId,
                         bookFamilyId = dl.editionId,
-                        sizeBytes = sizeOnDisk,
+                        sizeBytes = reportedSize,
                         sha256 = dl.sha256,
                         pageCount = dl.pageCount,
                         isFavorite = flag?.isFavorite == true,
                         isPinnedOffline = flag?.isPinnedOffline == true,
-                        isDownloadedOffline = true,
-                        anyFamilyEditionDownloaded = true
-                    )
+                        isDownloadedOffline = filePresent,
+                        anyFamilyEditionDownloaded = filePresent
+                    ),
+                    status = itemStatus
                 )
             }
         }
+    }
+
+    suspend fun getTrackedDownloadedPaths(): Set<String> = withContext(Dispatchers.IO) {
+        db.libraryCatalogDao().observeDownloadedEditionFiles().first()
+            .map { it.localPath.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+    }
+
+    suspend fun deleteDownloadedEditionAndFileDetailed(
+        editionId: String,
+        deleteDiskFile: (editionId: String, trackedPath: String?) -> com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteOutcome
+    ): StorageDeleteResult = withContext(Dispatchers.IO) {
+        val existingRow = db.libraryCatalogDao().getDownloadedEditionFile(editionId)
+        val outcome = deleteDiskFile(editionId, existingRow?.localPath)
+        val trackedStillExists = existingRow?.localPath?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            java.io.File(it).exists()
+        } ?: false
+        val canRemoveDb = (outcome.status == com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.DELETED ||
+            outcome.status == com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.MISSING_ALREADY) &&
+            !trackedStillExists
+        if (canRemoveDb) {
+            db.libraryCatalogDao().deleteDownloadedEditionFile(editionId)
+        }
+        val finalStatus = if (!canRemoveDb && outcome.status != com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.FAILED) {
+            com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.FAILED
+        } else {
+            outcome.status
+        }
+        StorageDeleteResult(
+            editionId = editionId,
+            status = finalStatus,
+            dbRowRemoved = canRemoveDb
+        )
     }
 
     suspend fun deleteDownloadedEditionAndFile(
         editionId: String,
         deleteDiskFile: (String) -> Boolean
     ): Boolean = withContext(Dispatchers.IO) {
-        val deletedDisk = deleteDiskFile(editionId)
-        db.libraryCatalogDao().deleteDownloadedEditionFile(editionId)
-        deletedDisk
+        val result = deleteDownloadedEditionAndFileDetailed(editionId) { id, trackedPath ->
+            val fileExistsBefore = trackedPath?.trim()?.takeIf { it.isNotEmpty() }?.let { java.io.File(it).exists() } ?: false
+            val ok = deleteDiskFile(id)
+            val fileExistsAfter = trackedPath?.trim()?.takeIf { it.isNotEmpty() }?.let { java.io.File(it).exists() } ?: false
+            val status = when {
+                ok -> com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.DELETED
+                !fileExistsBefore && !fileExistsAfter -> com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.MISSING_ALREADY
+                else -> com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.FAILED
+            }
+            com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteOutcome(id, status)
+        }
+        result.status != com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.FAILED
+    }
+
+    suspend fun deleteAllDownloadedEditionsAndFilesDetailed(
+        deleteDiskFile: (editionId: String, trackedPath: String?) -> com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteOutcome
+    ): BulkStorageDeleteResult = withContext(Dispatchers.IO) {
+        val allRows = db.libraryCatalogDao().observeDownloadedEditionFiles().first()
+        var deletedFiles = 0
+        var deletedDbRows = 0
+        var missingAlready = 0
+        var failedFiles = 0
+        for (row in allRows) {
+            val res = deleteDownloadedEditionAndFileDetailed(row.editionId, deleteDiskFile)
+            when (res.status) {
+                com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.DELETED -> deletedFiles++
+                com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.MISSING_ALREADY -> missingAlready++
+                com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.FAILED -> failedFiles++
+            }
+            if (res.dbRowRemoved) deletedDbRows++
+        }
+        BulkStorageDeleteResult(
+            deletedFiles = deletedFiles,
+            deletedDbRows = deletedDbRows,
+            missingAlready = missingAlready,
+            failedFiles = failedFiles
+        )
     }
 
     suspend fun deleteAllDownloadedEditionsAndFiles(
@@ -2157,8 +2268,16 @@ class TanweerRepository(
     ): Int = withContext(Dispatchers.IO) {
         val allRows = db.libraryCatalogDao().observeDownloadedEditionFiles().first()
         val deletedDiskCount = deleteAllDiskFiles()
-        allRows.forEach { db.libraryCatalogDao().deleteDownloadedEditionFile(it.editionId) }
-        maxOf(deletedDiskCount, allRows.size)
+        var removedDb = 0
+        allRows.forEach { row ->
+            val path = row.localPath.trim()
+            val stillExists = path.isNotEmpty() && java.io.File(path).exists()
+            if (!stillExists) {
+                db.libraryCatalogDao().deleteDownloadedEditionFile(row.editionId)
+                removedDb++
+            }
+        }
+        if (deletedDiskCount > 0) deletedDiskCount else removedDb
     }
 
     /**
@@ -2324,23 +2443,59 @@ class TanweerRepository(
             legacyVocabs.map { it.bookId } +
             legacyDrawings.map { it.bookId }).toSet()
 
+        val allMappings = db.libraryCatalogDao().getAllLegacyMappings()
+        val confirmedIdsSet = allMappings.filter { it.mappingStatus == "CONFIRMED" }.map { it.legacyBookId }.toSet()
+        val ambiguousIdsSet = allMappings.filter { it.mappingStatus == "AMBIGUOUS" }.map { it.legacyBookId }.toSet()
+        val allPrefsEntries = if (readingPrefs != null) {
+            com.magd.tanweer.util.ReadingPageActivityPolicy.findLegacyUnassignedPrefsKeys(
+                prefs = readingPrefs,
+                confirmedLegacyIds = confirmedIdsSet,
+                ambiguousLegacyIds = ambiguousIdsSet
+            )
+        } else emptyList()
+        val prefsCountByLegacyId = allPrefsEntries.groupingBy { it.legacyBookId }.eachCount()
+
+        val hashIdPattern = Regex("^book-[0-9a-f]{12,}$", RegexOption.IGNORE_CASE)
+        val structuredIdPattern = Regex("^book_(\\d+)_([a-z0-9_]+?)(?:_(scientific|literary|general|sci|lit))?(?:_(\\d+))?$", RegexOption.IGNORE_CASE)
+
+        fun normalizeParsedTrack(rawTrack: String?): String? = when (rawTrack?.lowercase()) {
+            "scientific", "sci" -> "SCIENTIFIC"
+            "literary", "lit" -> "LITERARY"
+            "general" -> "GENERAL"
+            else -> null
+        }
+
         fun findCandidates(legacyBookId: String): List<BookEditionEntity> {
-            val match = Regex("^book_(\\d+)_([a-z0-9_]+?)(?:_(\\d+))?$", RegexOption.IGNORE_CASE).matchEntire(legacyBookId)
-            if (match != null) {
-                val grade = match.groupValues[1].toIntOrNull()
-                val rawSubj = match.groupValues[2]
-                val normSubj = com.magd.tanweer.util.SubjectNormalizer.normalizeKey(rawSubj)
-                val part = match.groupValues[3].toIntOrNull()
-                val exact = activeEditions.filter { ed ->
-                    ed.gradeId == grade &&
-                        (ed.subjectId == normSubj || com.magd.tanweer.util.SubjectNormalizer.legacyTokenAliasesForSubject(ed.subjectId).contains(rawSubj)) &&
-                        (part == null || ed.partNumber == part)
-                }
-                if (exact.isNotEmpty()) return exact.sortedWith(compareByDescending<BookEditionEntity> { it.isDefault }.thenByDescending { it.publicationYear ?: 0 })
-                val byGrade = activeEditions.filter { it.gradeId == grade }
-                if (byGrade.isNotEmpty()) return byGrade.take(12)
+            val clean = legacyBookId.trim()
+            // Never suggest random books for opaque hash IDs (e.g. excluded_source_records `book-<hash>`).
+            if (clean.isEmpty() || hashIdPattern.matches(clean)) return emptyList()
+            val match = structuredIdPattern.matchEntire(clean) ?: return emptyList()
+            val grade = match.groupValues[1].toIntOrNull() ?: return emptyList()
+            val rawSubj = match.groupValues[2].lowercase()
+            val normSubj = com.magd.tanweer.util.SubjectNormalizer.normalizeKey(rawSubj)
+            val track = normalizeParsedTrack(match.groupValues[3].takeIf { it.isNotBlank() })
+            val part = match.groupValues[4].toIntOrNull()
+
+            val exact = activeEditions.filter { ed ->
+                val subjectMatch = ed.subjectId == normSubj ||
+                    com.magd.tanweer.util.SubjectNormalizer.legacyTokenAliasesForSubject(ed.subjectId).contains(rawSubj)
+                val partMatch = if (part != null) ed.partNumber == part else true
+                val trackMatch = if (track != null) {
+                    com.magd.tanweer.util.SubjectNormalizer.normalizeTrack(ed.track) == track
+                } else true
+                ed.gradeId == grade && subjectMatch && partMatch && trackMatch
             }
-            return activeEditions.take(12)
+            if (exact.isEmpty()) return emptyList()
+
+            // Deduplicate strictly by bookFamilyId (one best representative per family).
+            return exact.groupBy { it.bookFamilyId }.values.mapNotNull { familyGroup ->
+                familyGroup.firstOrNull { it.isDefault }
+                    ?: familyGroup.maxWithOrNull(compareBy<BookEditionEntity> { it.publicationYear ?: 0 }.thenBy { it.editionId })
+            }.sortedWith(
+                compareBy<BookEditionEntity> { it.partNumber ?: Int.MAX_VALUE }
+                    .thenBy { com.magd.tanweer.util.SubjectNormalizer.normalizeTrack(it.track) }
+                    .thenBy { it.title }
+            )
         }
 
         var confirmedCount = 0
@@ -2367,7 +2522,8 @@ class TanweerRepository(
                         confirmedEditionId = null,
                         isArchivedInAccount = false,
                         sampleNotes = ntList.map { it.noteText }.take(2),
-                        candidateEditions = findCandidates(bookId)
+                        candidateEditions = findCandidates(bookId),
+                        linkedPrefsKeysCount = prefsCountByLegacyId[bookId] ?: 0
                     )
                 )
             }
@@ -2401,20 +2557,14 @@ class TanweerRepository(
                         confirmedEditionId = null,
                         isArchivedInAccount = true,
                         sampleNotes = ntList.map { it.noteText }.take(2),
-                        candidateEditions = findCandidates(bookId)
+                        candidateEditions = findCandidates(bookId),
+                        linkedPrefsKeysCount = prefsCountByLegacyId[bookId] ?: 0
                     )
                 )
             }
         }
 
-        val prefsKeysCount = if (readingPrefs != null) {
-            val mappings = db.libraryCatalogDao().getAllLegacyMappings()
-            com.magd.tanweer.util.ReadingPageActivityPolicy.findLegacyUnassignedPrefsKeys(
-                prefs = readingPrefs,
-                confirmedLegacyIds = mappings.filter { it.mappingStatus == "CONFIRMED" }.map { it.legacyBookId }.toSet(),
-                ambiguousLegacyIds = mappings.filter { it.mappingStatus == "AMBIGUOUS" }.map { it.legacyBookId }.toSet()
-            ).size
-        } else 0
+        val prefsKeysCount = allPrefsEntries.size
 
         LegacyRecoverySnapshot(
             confirmedCount = confirmedCount,

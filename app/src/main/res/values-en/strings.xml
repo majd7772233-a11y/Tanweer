@@ -4254,4 +4254,20 @@
     <string name="library_legacy_assigned_toast">Record moved to the selected edition</string>
     <string name="library_legacy_archived_toast">Record saved in your accessible legacy archive</string>
     <string name="library_legacy_empty_resolved">No unassigned legacy records remain.</string>
+    <string name="library_legacy_no_reliable_candidate">No reliable matching book was found for this record. Keep it in the archive to avoid linking it to an unrelated book.</string>
+    <string name="library_legacy_archived_prefs_count">Preserved page-stats keys linked to this ID: %1$d</string>
+    <string name="library_storage_status_missing">File missing on device</string>
+    <string name="library_storage_status_corrupt">Corrupt or incomplete file</string>
+    <string name="library_storage_delete_failed">Could not delete the file from disk; record kept in list.</string>
+    <string name="library_storage_delete_missing_cleaned">File was already missing on disk; stale record removed.</string>
+    <string name="library_storage_delete_all_partial">Deleted %1$d file(s), removed %2$d missing record(s), failed to delete %3$d file(s).</string>
+    <string name="library_storage_orphans_title">Unlinked disk files (%1$d)</string>
+    <string name="library_storage_orphans_desc">Using %1$s on disk. Safe to clean without touching your books or notes.</string>
+    <string name="library_storage_orphans_cleanup_btn">Clean up orphan files</string>
+    <string name="library_storage_orphans_cleanup_done">Deleted %1$d orphan file(s) and freed %2$s.</string>
+    <string name="library_storage_orphans_cleanup_partial">Deleted %1$d file(s), failed to delete %2$d file(s).</string>
+    <string name="tanboard_status_snapshot_corrupt">Board data corrupt</string>
+    <string name="tanboard_snapshot_corrupt_title">Could not read saved board data</string>
+    <string name="tanboard_snapshot_corrupt_subtitle">The compressed local snapshot appears corrupted or truncated. It was blocked from cloud sync to protect your account.</string>
+    <string name="tanboard_snapshot_corrupt_dismiss">Continue without loading</string>
 </resources>

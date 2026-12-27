@@ -346,7 +346,10 @@ class LibraryCatalogIntegrationTest {
                 )
             )
             assertFalse(repo.isLocalEditionFilePresent(repo.getDownloadedEditionFileSync(ed2014)))
-            assertTrue(repo.getStorageManagerItems("user-b").isEmpty())
+            val ghostItems = repo.getStorageManagerItems("user-b")
+            assertEquals(1, ghostItems.size)
+            assertEquals(TanweerRepository.StorageItemStatus.MISSING_FILE, ghostItems.single().status)
+            assertFalse(ghostItems.single().bookItem.isDownloadedOffline)
 
             // Bulk delete cleans up remaining DB row as well.
             repo.deleteAllDownloadedEditionsAndFiles { 0 }
@@ -609,5 +612,356 @@ class LibraryCatalogIntegrationTest {
 
         // Every projected BookItem keeps curriculumYear null (never defaulted to printYear).
         assertTrue(books.all { it.curriculumYear == null })
+    }
+
+    @Test
+    fun `findCandidates returns empty for excluded source records and hash IDs and deduplicates by family`() = runBlocking {
+        seedBundledCatalog()
+        val dao = db.bookReadingDao()
+        val excludedIds = listOf(
+            "book-cee05c12ee9acae287f4",
+            "book-c0a3b2054e7e6e784d96",
+            "book-60ad8362c373b1feefbd",
+            "book-bcf9a82ad155861f7ab5",
+            "book_9_nonexistent_subject",
+            "book-0123456789abcdef0123",
+            "totally_unparseable_legacy_id"
+        )
+        excludedIds.forEachIndexed { idx, id ->
+            dao.insertNote(
+                BookNoteEntity(
+                    id = "note-excl-$idx",
+                    bookId = id,
+                    pageIndex = 0,
+                    noteText = "Note for $id",
+                    userId = LEGACY_UNASSIGNED_USER_ID
+                )
+            )
+        }
+        // Structured key that matches a real grade+subject with 2014 & 2017 editions.
+        dao.insertNote(
+            BookNoteEntity(
+                id = "note-track-test",
+                bookId = "book_9_arabic_scientific",
+                pageIndex = 0,
+                noteText = "Track filter test",
+                userId = LEGACY_UNASSIGNED_USER_ID
+            )
+        )
+        dao.insertNote(
+            BookNoteEntity(
+                id = "note-dedup-test",
+                bookId = "book_1_science_1",
+                pageIndex = 0,
+                noteText = "Family dedup test",
+                userId = LEGACY_UNASSIGNED_USER_ID
+            )
+        )
+
+        val repo = TanweerRepository(db, dummyApi, fakeGitHubApi { _, _ -> throw IOException("offline") })
+        val snapshot = repo.loadLegacyRecoverySnapshot("user-a", readingPrefs = null)
+
+        for (id in excludedIds) {
+            val group = snapshot.ambiguousGroups.firstOrNull { it.legacyBookId == id }
+            assertNotNull("Expected ambiguous group for $id", group)
+            assertTrue(
+                "Expected empty candidates for $id, got ${group!!.candidateEditions.map { it.editionId }}",
+                group.candidateEditions.isEmpty()
+            )
+        }
+
+        // Track mismatch (grade 9 arabic has GENERAL track, not SCIENTIFIC) returns empty instead of unrelated books.
+        val wrongTrack = snapshot.ambiguousGroups.firstOrNull { it.legacyBookId == "book_9_arabic_scientific" }
+        if (wrongTrack != null) {
+            assertTrue(wrongTrack.candidateEditions.isEmpty())
+        }
+
+        // Any group with candidates must never contain duplicate bookFamilyIds.
+        snapshot.ambiguousGroups.forEach { group ->
+            val familyIds = group.candidateEditions.map { it.bookFamilyId }
+            assertEquals(
+                "Duplicate families in candidates for ${group.legacyBookId}",
+                familyIds.distinct().size,
+                familyIds.size
+            )
+        }
+    }
+
+    @Test
+    fun `swapCatalogSnapshotAtomically migrates user_book_edition_preferences across changed book_family_id`() = runBlocking {
+        val parsed = seedBundledCatalog()
+        val catalogDao = db.libraryCatalogDao()
+        // Pick a real family that has both 2014 and 2017 editions.
+        val pairFamily = parsed.editions.groupBy { it.bookFamilyId }.entries.first { (_, eds) ->
+            eds.any { it.publicationYear == 2014 } && eds.any { it.publicationYear == 2017 }
+        }
+        val ed2014 = pairFamily.value.first { it.publicationYear == 2014 }
+        val ed2017 = pairFamily.value.first { it.publicationYear == 2017 }
+
+        // Seed an "old" snapshot where the family IDs are completely different.
+        val oldSnapshotId = "old-snap-v1"
+        val oldFam2014 = "old_fam_alpha_for_2014"
+        val oldFam2017 = "old_fam_beta_for_2017"
+        val oldFamilies = parsed.families.map { f ->
+            if (f.bookFamilyId == pairFamily.key) f.copy(bookFamilyId = oldFam2014, snapshotId = oldSnapshotId)
+            else f.copy(snapshotId = oldSnapshotId)
+        } + parsed.families.first { it.bookFamilyId == pairFamily.key }.copy(
+            bookFamilyId = oldFam2017,
+            snapshotId = oldSnapshotId
+        )
+        val oldEditions = parsed.editions.map { e ->
+            when (e.editionId) {
+                ed2014.editionId -> e.copy(bookFamilyId = oldFam2014, snapshotId = oldSnapshotId)
+                ed2017.editionId -> e.copy(bookFamilyId = oldFam2017, snapshotId = oldSnapshotId)
+                else -> e.copy(snapshotId = oldSnapshotId)
+            }
+        }
+        catalogDao.swapCatalogSnapshotAtomically(
+            snapshot = parsed.snapshot.copy(snapshotId = oldSnapshotId),
+            families = oldFamilies,
+            editions = oldEditions,
+            legacyMappings = emptyList(),
+            projectedLegacyBooks = emptyList()
+        )
+
+        // User A chose 2014 (newer updatedAt=2000) under oldFam2014 AND has an older stale 2017 pref (updatedAt=1000) under oldFam2017.
+        // User B chose 2014 under oldFam2014.
+        // User C has an unmapped editionId that must NOT be deleted.
+        catalogDao.saveUserEditionPreference(
+            com.magd.tanweer.data.local.UserBookEditionPreferenceEntity("user-a", oldFam2014, ed2014.editionId, 2000L)
+        )
+        catalogDao.saveUserEditionPreference(
+            com.magd.tanweer.data.local.UserBookEditionPreferenceEntity("user-a", oldFam2017, ed2017.editionId, 1000L)
+        )
+        catalogDao.saveUserEditionPreference(
+            com.magd.tanweer.data.local.UserBookEditionPreferenceEntity("user-b", oldFam2014, ed2014.editionId, 1500L)
+        )
+        catalogDao.saveUserEditionPreference(
+            com.magd.tanweer.data.local.UserBookEditionPreferenceEntity("user-c", "old_unmapped_fam", "nonexistent-ed", 500L)
+        )
+
+        // Swap to the new real catalog v2 snapshot.
+        catalogDao.swapCatalogSnapshotAtomically(
+            snapshot = parsed.snapshot,
+            families = parsed.families,
+            editions = parsed.editions,
+            legacyMappings = parsed.legacyMappings,
+            projectedLegacyBooks = emptyList()
+        )
+
+        // User A: conflict resolved deterministically to newest updatedAt (2014) under NEW family ID; old rows deleted.
+        val userANew = catalogDao.getUserEditionPreference("user-a", pairFamily.key)
+        assertNotNull(userANew)
+        assertEquals(ed2014.editionId, userANew!!.selectedEditionId)
+        assertEquals(2000L, userANew.updatedAt)
+        assertNull(catalogDao.getUserEditionPreference("user-a", oldFam2014))
+        assertNull(catalogDao.getUserEditionPreference("user-a", oldFam2017))
+
+        // User B: 2014 choice preserved under NEW family ID.
+        val userBNew = catalogDao.getUserEditionPreference("user-b", pairFamily.key)
+        assertNotNull(userBNew)
+        assertEquals(ed2014.editionId, userBNew!!.selectedEditionId)
+        assertEquals(1500L, userBNew.updatedAt)
+        assertNull(catalogDao.getUserEditionPreference("user-b", oldFam2014))
+
+        // User C: unmapped preference preserved safely (never deleted).
+        val userC = catalogDao.getUserEditionPreference("user-c", "old_unmapped_fam")
+        assertNotNull(userC)
+        assertEquals("nonexistent-ed", userC!!.selectedEditionId)
+    }
+
+    @Test
+    fun `migrateLegacyPrefsForUser unions multiple legacy keys mapping to same edition and archive keeps prefs linked`() = runBlocking {
+        seedBundledCatalog()
+        val prefs = context.getSharedPreferences("test_multi_legacy_union", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+
+        val legA = "book_9_arabic_1"
+        val legB = "book_9_ar_1"
+        val ambigId = "book_9_ambig_arch"
+        val targetEd = "book-target-union-2017"
+        val lifeKey = ReadingPageActivityPolicy.lifetimeStorageKey("user-u", targetEd)
+        val dailyKey1 = ReadingPageActivityPolicy.dailyStorageKey("user-u", targetEd, "2026-12-21")
+        val dailyKey2 = ReadingPageActivityPolicy.dailyStorageKey("user-u", targetEd, "2026-12-22")
+
+        prefs.edit()
+            .putString("unique_pages_$legA", "1,2,3")
+            .putString("unique_pages_$legB", "3,4,5")
+            .putString("daily_human_unique_pages_${legA}_2026-12-21", "10,11")
+            .putString("daily_human_unique_pages_${legB}_2026-12-21", "11,12")
+            .putString("daily_human_unique_pages_${legB}_2026-12-22", "20")
+            .putString("unique_pages_$ambigId", "7,8")
+            .putString("daily_human_unique_pages_${ambigId}_2026-12-21", "9")
+            .commit()
+
+        val mapping = mapOf(legA to targetEd, legB to targetEd)
+        val res1 = ReadingPageActivityPolicy.migrateLegacyPrefsForUser(prefs, "user-u", mapping)
+        assertEquals(5, res1.migratedCount)
+        assertEquals(2, res1.preservedUnmappedCount)
+
+        // Must be the FULL union (NOT last-write-wins).
+        assertEquals(setOf(1, 2, 3, 4, 5), ReadingPageActivityPolicy.parsePageIndices(prefs.getString(lifeKey, null)))
+        assertEquals(setOf(10, 11, 12), ReadingPageActivityPolicy.parsePageIndices(prefs.getString(dailyKey1, null)))
+        assertEquals(setOf(20), ReadingPageActivityPolicy.parsePageIndices(prefs.getString(dailyKey2, null)))
+        assertNull(prefs.getString("unique_pages_$legA", null))
+        assertNull(prefs.getString("unique_pages_$legB", null))
+
+        // Repeat run is idempotent.
+        val res2 = ReadingPageActivityPolicy.migrateLegacyPrefsForUser(prefs, "user-u", mapping)
+        assertEquals(0, res2.migratedCount)
+        assertEquals(setOf(1, 2, 3, 4, 5), ReadingPageActivityPolicy.parsePageIndices(prefs.getString(lifeKey, null)))
+
+        // Keep ambiguous book in archive: prefs must remain preserved AND linked on archived group.
+        db.bookReadingDao().insertNote(
+            BookNoteEntity(id = "note-arch-1", bookId = ambigId, pageIndex = 0, noteText = "Keep me", userId = LEGACY_UNASSIGNED_USER_ID)
+        )
+        val repo = TanweerRepository(db, dummyApi, fakeGitHubApi { _, _ -> throw IOException("offline") })
+        repo.keepLegacyBookInArchive("user-u", ambigId)
+        assertEquals("7,8", prefs.getString("unique_pages_$ambigId", null))
+        assertEquals("9", prefs.getString("daily_human_unique_pages_${ambigId}_2026-12-21", null))
+
+        val snap = repo.loadLegacyRecoverySnapshot("user-u", readingPrefs = prefs)
+        val archived = snap.archivedGroups.firstOrNull { it.legacyBookId == ambigId }
+        assertNotNull(archived)
+        assertEquals(2, archived!!.linkedPrefsKeysCount)
+    }
+
+    @Test
+    fun `storage deletion preserves DB row on disk failure reports missing and cleans orphan files`() = runBlocking {
+        seedBundledCatalog()
+        val catalogDao = db.libraryCatalogDao()
+        val pdfManager = PdfBookManager(context)
+        val repo = TanweerRepository(db, dummyApi, fakeGitHubApi { _, _ -> throw IOException("offline") })
+        val booksDir = File(context.filesDir, "pdf_books").apply { mkdirs() }
+        booksDir.listFiles()?.forEach { it.deleteRecursively() }
+
+        val okFile = File(File(booksDir, "ed-ok").apply { mkdirs() }, "book.pdf").apply {
+            writeBytes(ByteArray(2048) { 1 })
+        }
+        val failFile = File(File(booksDir, "ed-fail").apply { mkdirs() }, "book.pdf").apply {
+            writeBytes(ByteArray(2048) { 2 })
+        }
+        val corruptFile = File(File(booksDir, "ed-corrupt").apply { mkdirs() }, "book.pdf").apply {
+            writeBytes(ByteArray(256) { 3 })
+        }
+        val missingPath = File(File(booksDir, "ed-missing").apply { mkdirs() }, "book.pdf").absolutePath
+        val orphanFile = File(File(booksDir, "ed-orphan").apply { mkdirs() }, "book.pdf").apply {
+            writeBytes(ByteArray(4096) { 4 })
+        }
+
+        catalogDao.upsertDownloadedEditionFile(
+            DownloadedEditionFileEntity(
+                editionId = "ed-ok",
+                localPath = okFile.absolutePath,
+                sha256 = "a".repeat(64),
+                sizeBytes = okFile.length(),
+                pageCount = 10,
+                verificationStatus = "VERIFIED"
+            )
+        )
+        catalogDao.upsertDownloadedEditionFile(
+            DownloadedEditionFileEntity(
+                editionId = "ed-fail",
+                localPath = failFile.absolutePath,
+                sha256 = "b".repeat(64),
+                sizeBytes = failFile.length(),
+                pageCount = 10,
+                verificationStatus = "VERIFIED"
+            )
+        )
+        catalogDao.upsertDownloadedEditionFile(
+            DownloadedEditionFileEntity(
+                editionId = "ed-corrupt",
+                localPath = corruptFile.absolutePath,
+                sha256 = "c".repeat(64),
+                sizeBytes = 5000L,
+                pageCount = 10,
+                verificationStatus = "CORRUPT"
+            )
+        )
+        catalogDao.upsertDownloadedEditionFile(
+            DownloadedEditionFileEntity(
+                editionId = "ed-missing",
+                localPath = missingPath,
+                sha256 = "d".repeat(64),
+                sizeBytes = 2048L,
+                pageCount = 10,
+                verificationStatus = "VERIFIED"
+            )
+        )
+
+        // Storage Manager must NOT hide missing or corrupt DB rows.
+        val items = repo.getStorageManagerItems("user-a").associateBy { it.editionId }
+        assertEquals(TanweerRepository.StorageItemStatus.OK, items["ed-ok"]?.status)
+        assertEquals(TanweerRepository.StorageItemStatus.MISSING_FILE, items["ed-missing"]?.status)
+        assertEquals(TanweerRepository.StorageItemStatus.CORRUPT, items["ed-corrupt"]?.status)
+
+        // Single delete failure keeps DB row intact.
+        val failedSingle = repo.deleteDownloadedEditionAndFileDetailed("ed-fail") { id, path ->
+            pdfManager.deleteBookFileDetailed(id, path) { false }
+        }
+        assertEquals(PdfBookManager.FileDeleteStatus.FAILED, failedSingle.status)
+        assertFalse(failedSingle.dbRowRemoved)
+        assertNotNull(catalogDao.getDownloadedEditionFile("ed-fail"))
+        assertTrue(failFile.exists())
+
+        // Bulk delete with mixed outcomes reports exact real counts (never maxOf).
+        val bulk = repo.deleteAllDownloadedEditionsAndFilesDetailed { id, path ->
+            pdfManager.deleteBookFileDetailed(id, path) { file ->
+                if (file.canonicalPath == failFile.canonicalPath) false else file.delete()
+            }
+        }
+        assertEquals(2, bulk.deletedFiles) // ed-ok + ed-corrupt deleted on disk
+        assertEquals(1, bulk.missingAlready) // ed-missing
+        assertEquals(1, bulk.failedFiles) // ed-fail stayed on disk
+        assertEquals(3, bulk.deletedDbRows)
+        assertNotNull(catalogDao.getDownloadedEditionFile("ed-fail"))
+        assertNull(catalogDao.getDownloadedEditionFile("ed-ok"))
+        assertNull(catalogDao.getDownloadedEditionFile("ed-missing"))
+
+        // Orphan detection & cleanup.
+        val tracked = repo.getTrackedDownloadedPaths()
+        val orphans = pdfManager.listOrphanedBookFiles(tracked)
+        assertEquals(listOf(orphanFile.canonicalPath), orphans.map { it.canonicalPath })
+        val cleanup = pdfManager.deleteOrphanedBookFiles(tracked)
+        assertEquals(1, cleanup.deletedFiles)
+        assertEquals(0, cleanup.failedFiles)
+        assertEquals(4096L, cleanup.reclaimedBytes)
+        assertFalse(orphanFile.exists())
+        assertTrue(failFile.exists())
+    }
+
+    @Test
+    fun `projectEditionWithMetadata updates metadata independently when switching editions`() = runBlocking {
+        val parsed = seedBundledCatalog()
+        val edA = parsed.editions.first { it.editionId == "book-178ff7b802e41083df4a" } // combined_full_copy
+        val edB = parsed.editions.first { it.editionId == "book-071093209910df9b0987" } // KG ageRangeYears 5-6
+
+        val snapshotMeta = com.magd.tanweer.data.model.CatalogV2MetadataStore.getForSnapshot(
+            parsed.snapshot.snapshotId,
+            context
+        )
+        assertNotNull(snapshotMeta)
+
+        val itemA = BookCatalogResolver.projectEditionWithMetadata(
+            edition = edA,
+            familyEditions = listOf(edA, edB),
+            snapshotMeta = snapshotMeta,
+            isDownloadedOffline = false
+        )
+        assertEquals("combined_full_copy", itemA.volumeKind)
+        assertEquals("combined_full_copy", itemA.anomalyTreatment)
+        assertNull(itemA.ageRangeYears)
+
+        val itemB = BookCatalogResolver.projectEditionWithMetadata(
+            edition = edB,
+            familyEditions = listOf(edA, edB),
+            snapshotMeta = snapshotMeta,
+            isDownloadedOffline = true
+        )
+        assertEquals("5-6", itemB.ageRangeYears)
+        assertNull(itemB.anomalyTreatment)
+        assertNull(itemB.volumeKind)
+        assertEquals("yemen-national-curriculum", itemB.curriculumId)
     }
 }

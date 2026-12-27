@@ -1054,6 +1054,16 @@ fun LibraryScreen(
                     else -> storageItems
                 }
             }
+            var orphanFiles by remember { mutableStateOf<List<java.io.File>>(emptyList()) }
+            LaunchedEffect(isStorageSheetOpen, refreshTrigger, storageItems) {
+                if (isStorageSheetOpen) {
+                    orphanFiles = withContext(Dispatchers.IO) {
+                        val tracked = viewModel.repository.getTrackedDownloadedPaths()
+                        pdfManager.listOrphanedBookFiles(tracked)
+                    }
+                }
+            }
+            val orphanTotalBytes = remember(orphanFiles) { orphanFiles.sumOf { it.length() } }
 
             ModalBottomSheet(
                 onDismissRequest = { isStorageSheetOpen = false },
@@ -1190,6 +1200,67 @@ fun LibraryScreen(
                         }
                     }
 
+                    // Orphaned Disk Files Cleanup Card (files under pdf_books/ with no matching DB record)
+                    if (orphanFiles.isNotEmpty()) {
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth().testTag("storage_orphans_card"),
+                            backgroundColor = MidnightBackground,
+                            borderColor = WarmAmber.copy(alpha = 0.45f)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.library_storage_orphans_title, orphanFiles.size),
+                                        fontSize = tanweerTextSize(12f),
+                                        fontWeight = FontWeight.Bold,
+                                        color = WarmAmber
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.library_storage_orphans_desc,
+                                            pdfManager.formatFileSize(orphanTotalBytes)
+                                        ),
+                                        fontSize = tanweerTextSize(10f),
+                                        color = TextSecondary
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val outcome = withContext(Dispatchers.IO) {
+                                                val tracked = viewModel.repository.getTrackedDownloadedPaths()
+                                                pdfManager.deleteOrphanedBookFiles(tracked)
+                                            }
+                                            refreshTrigger++
+                                            val msg = if (outcome.failedFiles > 0) {
+                                                context.getString(R.string.library_storage_orphans_cleanup_partial, outcome.deletedFiles, outcome.failedFiles)
+                                            } else {
+                                                context.getString(
+                                                    R.string.library_storage_orphans_cleanup_done,
+                                                    outcome.deletedFiles,
+                                                    pdfManager.formatFileSize(outcome.reclaimedBytes)
+                                                )
+                                            }
+                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        }
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("storage_orphans_cleanup_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.library_storage_orphans_cleanup_btn),
+                                        fontSize = tanweerTextSize(11f),
+                                        color = WarmAmber,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // Sort Chips
                     if (storageItems.isNotEmpty()) {
                         Row(
@@ -1275,6 +1346,21 @@ fun LibraryScreen(
                                                         fontWeight = FontWeight.Bold
                                                     )
                                                 }
+                                                when (item.status) {
+                                                    TanweerRepository.StorageItemStatus.MISSING_FILE -> Text(
+                                                        text = stringResource(R.string.library_storage_status_missing),
+                                                        fontSize = tanweerTextSize(10f),
+                                                        color = RubyRed,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    TanweerRepository.StorageItemStatus.CORRUPT -> Text(
+                                                        text = stringResource(R.string.library_storage_status_corrupt),
+                                                        fontSize = tanweerTextSize(10f),
+                                                        color = RubyRed,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    TanweerRepository.StorageItemStatus.OK -> Unit
+                                                }
                                             }
                                         }
 
@@ -1331,12 +1417,20 @@ fun LibraryScreen(
                         Button(
                             onClick = {
                                 scope.launch {
-                                    viewModel.repository.deleteDownloadedEditionAndFile(target.editionId) {
-                                        pdfManager.deleteBookFile(it)
+                                    val result = viewModel.repository.deleteDownloadedEditionAndFileDetailed(target.editionId) { edId, trackedPath ->
+                                        pdfManager.deleteBookFileDetailed(edId, trackedPath)
                                     }
                                     refreshTrigger++
                                     itemToDelete = null
-                                    Toast.makeText(context, context.getString(R.string.library_delete_book_success), Toast.LENGTH_SHORT).show()
+                                    val msg = when (result.status) {
+                                        com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.DELETED ->
+                                            context.getString(R.string.library_delete_book_success)
+                                        com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.MISSING_ALREADY ->
+                                            context.getString(R.string.library_storage_delete_missing_cleaned)
+                                        com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.FAILED ->
+                                            context.getString(R.string.library_storage_delete_failed)
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = RubyRed)
@@ -1360,12 +1454,22 @@ fun LibraryScreen(
                         Button(
                             onClick = {
                                 scope.launch {
-                                    val count = viewModel.repository.deleteAllDownloadedEditionsAndFiles {
-                                        pdfManager.deleteAllDownloadedBooks()
+                                    val result = viewModel.repository.deleteAllDownloadedEditionsAndFilesDetailed { edId, trackedPath ->
+                                        pdfManager.deleteBookFileDetailed(edId, trackedPath)
                                     }
                                     refreshTrigger++
                                     confirmDeleteAll = false
-                                    Toast.makeText(context, context.getString(R.string.library_delete_all_success, count), Toast.LENGTH_SHORT).show()
+                                    val msg = if (result.failedFiles > 0) {
+                                        context.getString(
+                                            R.string.library_storage_delete_all_partial,
+                                            result.deletedFiles,
+                                            result.missingAlready,
+                                            result.failedFiles
+                                        )
+                                    } else {
+                                        context.getString(R.string.library_delete_all_success, result.deletedFiles + result.missingAlready)
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = RubyRed)
@@ -1758,32 +1862,40 @@ fun LibraryScreen(
                                         val altDownloaded = familyEditions.firstOrNull { candidate ->
                                             candidate.editionId != ed.editionId && pdfManager.isBookDownloaded(candidate.editionId)
                                         }
-                                        val projected = BookCatalogResolver.projectEditionToBookItem(
+                                        val snapshotMeta = com.magd.tanweer.data.model.CatalogV2MetadataStore.getForSnapshot(
+                                            ed.snapshotId,
+                                            context
+                                        )
+                                        val projected = BookCatalogResolver.projectEditionWithMetadata(
                                             edition = ed,
-                                            family = null,
-                                            availableEditionsCount = familyEditions.size,
-                                            hasNewerEdition = (familyEditions.maxOfOrNull { it.publicationYear ?: 0 } ?: 0) > (ed.publicationYear ?: 0),
-                                            alternateDownloadedEditionId = altDownloaded?.editionId,
-                                            alternateDownloadedEditionLabel = altDownloaded?.editionLabel,
-                                            availableEditionYears = familyEditions.mapNotNull { it.publicationYear }.distinct().sortedDescending()
-                                        ).copy(
+                                            familyEditions = familyEditions,
+                                            snapshotMeta = snapshotMeta,
                                             isDownloadedOffline = isEdDownloaded,
-                                            curriculumId = book.curriculumId,
-                                            curriculumName = book.curriculumName
+                                            alternateDownloadedEditionId = altDownloaded?.editionId,
+                                            alternateDownloadedEditionLabel = altDownloaded?.editionLabel
                                         )
                                         selectedBookForDetail = projected
                                         scope.launch(Dispatchers.IO) {
                                             val flag = viewModel.repository.getUserBookFlagSync(activeUserId, ed.editionId)
                                             val dl = viewModel.repository.getDownloadedEditionFileSync(ed.editionId)
                                             val reallyDownloaded = viewModel.repository.isLocalEditionFilePresent(dl) || isEdDownloaded
+                                            val freshMeta = com.magd.tanweer.data.model.CatalogV2MetadataStore.getForSnapshot(
+                                                ed.snapshotId,
+                                                context
+                                            )
+                                            val refreshed = BookCatalogResolver.projectEditionWithMetadata(
+                                                edition = ed,
+                                                familyEditions = familyEditions,
+                                                snapshotMeta = freshMeta,
+                                                isDownloadedOffline = reallyDownloaded,
+                                                alternateDownloadedEditionId = altDownloaded?.editionId,
+                                                alternateDownloadedEditionLabel = altDownloaded?.editionLabel,
+                                                userFlag = flag,
+                                                downloadedFile = dl
+                                            )
                                             withContext(Dispatchers.Main) {
                                                 if (selectedBookForDetail?.id == ed.editionId) {
-                                                    selectedBookForDetail = projected.copy(
-                                                        isFavorite = flag?.isFavorite == true,
-                                                        isPinnedOffline = flag?.isPinnedOffline == true,
-                                                        isDownloadedOffline = reallyDownloaded,
-                                                        lastOpenedAt = flag?.lastOpenedAt ?: 0L
-                                                    )
+                                                    selectedBookForDetail = refreshed
                                                 }
                                             }
                                         }
@@ -1878,12 +1990,20 @@ fun LibraryScreen(
                         Button(
                             onClick = {
                                 scope.launch {
-                                    viewModel.repository.deleteDownloadedEditionAndFile(book.id) {
-                                        pdfManager.deleteBookFile(it)
+                                    val result = viewModel.repository.deleteDownloadedEditionAndFileDetailed(book.id) { edId, trackedPath ->
+                                        pdfManager.deleteBookFileDetailed(edId, trackedPath)
                                     }
                                     refreshTrigger++
                                     confirmDeleteSingleDetail = false
-                                    Toast.makeText(context, context.getString(R.string.library_delete_book_success), Toast.LENGTH_SHORT).show()
+                                    val msg = when (result.status) {
+                                        com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.DELETED ->
+                                            context.getString(R.string.library_delete_book_success)
+                                        com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.MISSING_ALREADY ->
+                                            context.getString(R.string.library_storage_delete_missing_cleaned)
+                                        com.magd.tanweer.data.pdf.PdfBookManager.FileDeleteStatus.FAILED ->
+                                            context.getString(R.string.library_storage_delete_failed)
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = RubyRed)
@@ -2271,6 +2391,14 @@ private fun LegacyGroupCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            if (group.linkedPrefsKeysCount > 0) {
+                Text(
+                    text = stringResource(R.string.library_legacy_archived_prefs_count, group.linkedPrefsKeysCount),
+                    fontSize = tanweerTextSize(10f),
+                    color = CyanAccent,
+                    fontWeight = FontWeight.Medium
+                )
+            }
             if (group.candidateEditions.isNotEmpty()) {
                 Text(
                     text = stringResource(R.string.library_legacy_choose_edition_hint),
@@ -2303,6 +2431,13 @@ private fun LegacyGroupCard(
                         )
                     }
                 }
+            } else {
+                Text(
+                    text = stringResource(R.string.library_legacy_no_reliable_candidate),
+                    fontSize = tanweerTextSize(10f),
+                    color = WarmAmber,
+                    fontWeight = FontWeight.Medium
+                )
             }
             if (showArchiveButton) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

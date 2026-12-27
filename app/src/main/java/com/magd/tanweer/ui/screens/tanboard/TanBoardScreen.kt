@@ -152,6 +152,7 @@ fun TanBoardScreen(
     var previousOwnerId by remember { mutableStateOf(ownerId) }
     var isPageReady by remember { mutableStateOf(false) }
     var pageLoadError by remember { mutableStateOf<String?>(null) }
+    var snapshotCorruptError by remember { mutableStateOf<String?>(null) }
     var splashAttempt by remember { mutableIntStateOf(0) }
     var minSplashElapsed by remember { mutableStateOf(false) }
     var maxSplashElapsed by remember { mutableStateOf(false) }
@@ -210,7 +211,13 @@ fun TanBoardScreen(
     val latestAssignments by rememberUpdatedState(assignments)
 
     fun dispatchLoadBoard(wv: WebView?, board: TanBoardEntity) {
-        val decodedSnapshot = com.magd.tanweer.data.tanboard.TanBoardSnapshotCodec.decode(board.snapshotJson)
+        val decodedSnapshot = try {
+            com.magd.tanweer.data.tanboard.TanBoardSnapshotCodec.decode(board.snapshotJson)
+        } catch (e: Exception) {
+            snapshotCorruptError = e.message ?: "SNAPSHOT_CORRUPT"
+            return
+        }
+        snapshotCorruptError = null
         val payload = JSONObject()
             .put("boardId", board.id)
             .put("snapshotJson", decodedSnapshot)
@@ -617,7 +624,19 @@ fun TanBoardScreen(
             },
             onLoadBoardState = { boardId ->
                 val raw = latestActiveBoard?.takeIf { boardId.isBlank() || it.id == boardId }?.snapshotJson.orEmpty()
-                if (raw.isBlank()) "" else com.magd.tanweer.data.tanboard.TanBoardSnapshotCodec.decode(raw)
+                if (raw.isBlank()) {
+                    ""
+                } else {
+                    try {
+                        val decoded = com.magd.tanweer.data.tanboard.TanBoardSnapshotCodec.decode(raw)
+                        webViewRef?.post { snapshotCorruptError = null }
+                        decoded
+                    } catch (e: Exception) {
+                        val msg = e.message ?: "SNAPSHOT_CORRUPT"
+                        webViewRef?.post { snapshotCorruptError = msg }
+                        ""
+                    }
+                }
             },
             onSaveOversizedLocalAsync = { requestId, boardId, snapshotJson ->
                 val targetId = boardId.ifBlank { latestActiveBoard?.id.orEmpty() }
@@ -776,6 +795,7 @@ fun TanBoardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val statusLabel = when {
+                        !snapshotCorruptError.isNullOrBlank() -> stringResource(R.string.tanboard_status_snapshot_corrupt)
                         isSaving -> stringResource(R.string.tanboard_status_saving)
                         lastSaveError == "PAYLOAD_TOO_LARGE" -> stringResource(R.string.tanboard_status_too_large)
                         !lastSaveError.isNullOrBlank() -> stringResource(R.string.tanboard_status_save_failed)
@@ -794,7 +814,7 @@ fun TanBoardScreen(
                         else -> stringResource(R.string.tanboard_status_saving)
                     }
                     val statusColor = when {
-                        !lastSaveError.isNullOrBlank() || syncStatus == TanBoardSyncStatus.CONFLICT || activeBoard?.hasConflict == true -> RubyRed
+                        !snapshotCorruptError.isNullOrBlank() || !lastSaveError.isNullOrBlank() || syncStatus == TanBoardSyncStatus.CONFLICT || activeBoard?.hasConflict == true -> RubyRed
                         !isOnline || isReadOnly || syncStatus == TanBoardSyncStatus.CLOUD_PENDING || !cloudSyncError.isNullOrBlank() -> WarmAmber
                         activeBoard?.activeSessionId != null || syncStatus == TanBoardSyncStatus.CLOUD_SYNCED -> EmeraldGreen
                         else -> CyanAccent
@@ -1129,6 +1149,51 @@ fun TanBoardScreen(
                 }
             }
         }
+    }
+
+    if (snapshotCorruptError != null) {
+        AlertDialog(
+            onDismissRequest = { snapshotCorruptError = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = null,
+                    tint = RubyRed
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.tanboard_snapshot_corrupt_title),
+                    fontSize = tanweerTextSize(16f),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.tanboard_snapshot_corrupt_subtitle),
+                    fontSize = tanweerTextSize(13f)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { snapshotCorruptError = null },
+                    modifier = Modifier.testTag("tanboard_corrupt_dismiss_button")
+                ) {
+                    Text(stringResource(R.string.tanboard_snapshot_corrupt_dismiss))
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = {
+                        snapshotCorruptError = null
+                        onBack()
+                    },
+                    modifier = Modifier.testTag("tanboard_corrupt_back_button")
+                ) {
+                    Text(stringResource(R.string.pdf_back_btn))
+                }
+            }
+        )
     }
 
     if (showBoardsSheet) {

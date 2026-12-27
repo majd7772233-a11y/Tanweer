@@ -192,6 +192,9 @@ interface LibraryCatalogDao {
     @Query("SELECT * FROM legacy_book_id_mappings WHERE mappingStatus = 'AMBIGUOUS'")
     suspend fun getAmbiguousLegacyMappings(): List<LegacyBookMappingEntity>
 
+    @Query("SELECT * FROM user_book_edition_preferences")
+    suspend fun getAllUserEditionPreferences(): List<UserBookEditionPreferenceEntity>
+
     @Query("SELECT * FROM user_book_edition_preferences WHERE userId = :userId")
     fun observeUserEditionPreferences(userId: String): Flow<List<UserBookEditionPreferenceEntity>>
 
@@ -200,6 +203,12 @@ interface LibraryCatalogDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveUserEditionPreference(pref: UserBookEditionPreferenceEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveUserEditionPreferences(prefs: List<UserBookEditionPreferenceEntity>)
+
+    @Query("DELETE FROM user_book_edition_preferences WHERE userId = :userId AND bookFamilyId = :familyId")
+    suspend fun deleteUserEditionPreference(userId: String, familyId: String)
 
     @Query("SELECT * FROM user_book_flags WHERE userId = :userId")
     fun observeUserBookFlags(userId: String): Flow<List<UserBookFlagEntity>>
@@ -298,7 +307,48 @@ interface LibraryCatalogDao {
         pruneEditionsNotIn(keepIds)
         pruneSnapshotsNotIn(keepIds)
 
-        // 4. Refresh the compatibility `cached_books` table inside the same atomic transaction
+        // 4. Migrate existing user edition preferences to the new bookFamilyId via stable selectedEditionId.
+        // Always write migrated rows first and delete obsolete old keys only after saving, all in this transaction.
+        val existingPrefs = getAllUserEditionPreferences()
+        if (existingPrefs.isNotEmpty()) {
+            val newFamilyByEditionId = editions.associate { it.editionId to it.bookFamilyId }
+            val candidatesByTarget = LinkedHashMap<Pair<String, String>, MutableList<Pair<UserBookEditionPreferenceEntity, String>>>()
+            val obsoleteKeys = LinkedHashSet<Pair<String, String>>()
+
+            for (pref in existingPrefs) {
+                val mappedFamilyId = newFamilyByEditionId[pref.selectedEditionId]
+                val targetFamilyId = mappedFamilyId ?: pref.bookFamilyId
+                val targetKey = pref.userId to targetFamilyId
+                val migrated = if (targetFamilyId != pref.bookFamilyId) {
+                    obsoleteKeys.add(pref.userId to pref.bookFamilyId)
+                    pref.copy(bookFamilyId = targetFamilyId)
+                } else {
+                    pref
+                }
+                candidatesByTarget.getOrPut(targetKey) { mutableListOf() }.add(migrated to pref.bookFamilyId)
+            }
+
+            val winnersToSave = mutableListOf<UserBookEditionPreferenceEntity>()
+            for ((_, candidates) in candidatesByTarget) {
+                val winner = candidates.maxWith(
+                    compareBy<Pair<UserBookEditionPreferenceEntity, String>> { it.first.updatedAt }
+                        .thenBy { it.first.selectedEditionId }
+                        .thenBy { it.second }
+                ).first
+                winnersToSave.add(winner)
+            }
+
+            if (winnersToSave.isNotEmpty()) {
+                saveUserEditionPreferences(winnersToSave)
+            }
+            for ((userId, oldFamilyId) in obsoleteKeys) {
+                if ((userId to oldFamilyId) !in candidatesByTarget.keys) {
+                    deleteUserEditionPreference(userId, oldFamilyId)
+                }
+            }
+        }
+
+        // 5. Refresh the compatibility `cached_books` table inside the same atomic transaction
         // so all existing screens & queries immediately see default editions with zero flash.
         if (projectedLegacyBooks.isNotEmpty()) {
             clearLegacyBooksCacheInternal()

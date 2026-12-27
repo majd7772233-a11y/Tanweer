@@ -122,8 +122,21 @@ class TanBoardRepository(
     suspend fun syncBoardToCloud(boardId: String): Result<TanBoardEntity> = withContext(Dispatchers.IO) {
         val local = dao.getBoardById(boardId)
             ?: return@withContext Result.failure(IllegalArgumentException("Board not found locally"))
-        val decodedSize = TanBoardSnapshotCodec.rawUtf8Size(local.snapshotJson)
+        val decodedSnapshot = try {
+            TanBoardSnapshotCodec.decode(local.snapshotJson)
+        } catch (e: TanBoardSnapshotCorruptionException) {
+            return@withContext Result.failure(e)
+        } catch (e: Exception) {
+            return@withContext Result.failure(
+                TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:${e.message.orEmpty()}", e)
+            )
+        }
+        val decodedSize = decodedSnapshot.toByteArray(Charsets.UTF_8).size
         if (decodedSize > TanBoardPathPolicy.MAX_SNAPSHOT_BYTES) {
+            return@withContext Result.failure(IllegalStateException("LOCAL_ONLY_OVERSIZED:$decodedSize"))
+        }
+        if (TanBoardSnapshotCodec.isCompressed(local.snapshotJson)) {
+            // Never upload the raw local compression wrapper to the backend API.
             return@withContext Result.failure(IllegalStateException("LOCAL_ONLY_OVERSIZED:$decodedSize"))
         }
 

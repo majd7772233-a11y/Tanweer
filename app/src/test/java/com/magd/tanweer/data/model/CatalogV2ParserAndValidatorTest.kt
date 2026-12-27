@@ -307,4 +307,131 @@ class CatalogV2ParserAndValidatorTest {
             com.magd.tanweer.util.AppLocaleManager.setLanguage(context, original)
         }
     }
+
+    @Test
+    fun `same-family 2014 and 2017 editions map CONFIRMED to default and only cross-family collisions stay AMBIGUOUS`() {
+        val parsed = (CatalogV2ParserAndValidator.parseAndValidate(loadBundledCatalog())
+            as CatalogV2ValidationResult.Valid).catalog
+        val editionById = parsed.editions.associateBy { it.editionId }
+
+        val singleFamilyConfirmed = parsed.legacyMappings.filter {
+            it.mappingStatus == "CONFIRMED" && it.reason.startsWith("SINGLE_FAMILY_DEFAULT:")
+        }
+        val crossFamilyAmbiguous = parsed.legacyMappings.filter {
+            it.mappingStatus == "AMBIGUOUS"
+        }
+
+        // Every single-family collision must link to that family's default edition (never null).
+        assertTrue("Expected single-family default confirmed mappings", singleFamilyConfirmed.isNotEmpty())
+        singleFamilyConfirmed.forEach { m ->
+            assertNotNull("Confirmed mapping ${m.legacyBookId} must have confirmedEditionId", m.confirmedEditionId)
+            val chosen = editionById[m.confirmedEditionId]
+            assertNotNull(chosen)
+            assertTrue(
+                "Expected default edition for single-family collision ${m.legacyBookId}, got ${chosen!!.editionId}",
+                chosen.isDefault
+            )
+        }
+
+        // Every AMBIGUOUS mapping must be a genuine cross-family collision with confirmedEditionId == null.
+        crossFamilyAmbiguous.forEach { m ->
+            assertNull("AMBIGUOUS mapping ${m.legacyBookId} must have null confirmedEditionId", m.confirmedEditionId)
+            assertTrue(
+                "Expected COLLIDING_FAMILIES reason for ${m.legacyBookId}, got ${m.reason}",
+                m.reason.startsWith("COLLIDING_FAMILIES:")
+            )
+        }
+
+        // Verify exact real catalog canonical keys:
+        // - 150 canonical keys belong to a single book family across 2014/2017 editions => CONFIRMED to default edition.
+        // - 9 canonical keys genuinely span 2+ families => AMBIGUOUS with null confirmedEditionId:
+        //     4 pure catalog collisions (book_0_kindergarten, book_11_math_exercises, book_12_math, book_12_math_exercises)
+        //     + 5 collisions via v1 asset_subject_token/aliases:
+        //       book_10_biology, book_11_biology, book_12_biology (biology vs biology_act),
+        //       book_11_math (math vs math_exercises),
+        //       book_12_science (science vs logic with asset_subject_token=science).
+        val canonicalKeys = parsed.editions.map { ed ->
+            val partSuffix = if (ed.partNumber != null && ed.partNumber > 0) "_${ed.partNumber}" else ""
+            "book_${ed.gradeId}_${ed.subjectId}$partSuffix"
+        }.toSet()
+        val byLegacyId = parsed.legacyMappings.associateBy { it.legacyBookId }
+        val canonicalSingleFamilyConfirmed = canonicalKeys.mapNotNull { byLegacyId[it] }.filter {
+            it.mappingStatus == "CONFIRMED" && it.reason.startsWith("SINGLE_FAMILY_DEFAULT:")
+        }
+        val canonicalCrossFamilyAmbiguous = canonicalKeys.mapNotNull { byLegacyId[it] }.filter {
+            it.mappingStatus == "AMBIGUOUS"
+        }
+
+        assertEquals(
+            "Expected 150 canonical single-family colliding keys confirmed to default edition",
+            150,
+            canonicalSingleFamilyConfirmed.size
+        )
+        assertEquals(
+            setOf(
+                "book_0_kindergarten",
+                "book_11_math_exercises",
+                "book_12_math",
+                "book_12_math_exercises",
+                "book_10_biology",
+                "book_11_biology",
+                "book_12_biology",
+                "book_11_math",
+                "book_12_science"
+            ),
+            canonicalCrossFamilyAmbiguous.map { it.legacyBookId }.toSet()
+        )
+        assertTrue(
+            "Every AMBIGUOUS mapping must be a cross-family collision",
+            crossFamilyAmbiguous.isNotEmpty()
+        )
+    }
+
+    @Test
+    fun `CatalogV2MetadataStore strictly matches snapshotId and never overwrites disk cache or falls back across snapshots`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        CatalogV2MetadataStore.clearForTesting()
+        val cacheFile = java.io.File(context.filesDir, "catalog_v2_metadata_cache.json")
+        if (cacheFile.exists()) cacheFile.delete()
+
+        val parsedBundled = (CatalogV2ParserAndValidator.parseAndValidate(loadBundledCatalog())
+            as CatalogV2ValidationResult.Valid).catalog
+        val bundledId = parsedBundled.snapshot.snapshotId
+
+        // 1. Matching bundled snapshot hydrates cleanly.
+        val matched = CatalogV2MetadataStore.getForSnapshot(bundledId, context)
+        assertNotNull(matched)
+        assertEquals(bundledId, matched!!.snapshotId)
+
+        // 2. Missing/unknown/old snapshot MUST return null (never fall back to latest/bundled!).
+        assertNull(CatalogV2MetadataStore.getForSnapshot("nonexistent-snapshot-id", context))
+        assertNull(CatalogV2MetadataStore.getForSnapshot("old-snapshot-v1", context))
+
+        // 3. Put a different valid snapshot into cache; requesting bundled snapshot must NOT overwrite disk cache for the other snapshot.
+        val customSnapshot = parsedBundled.copy(
+            snapshot = parsedBundled.snapshot.copy(snapshotId = "custom-active-snap-v3"),
+            curriculumName = "منهج مخصص"
+        )
+        CatalogV2MetadataStore.put(customSnapshot, context)
+        val diskBefore = cacheFile.readText(Charsets.UTF_8)
+        assertTrue(diskBefore.contains("custom-active-snap-v3"))
+
+        // Clear memory so lookup hits disk + bundled check.
+        CatalogV2MetadataStore.clearForTesting()
+
+        // Requesting another unknown snapshot returns null and does NOT overwrite disk cache.
+        assertNull(CatalogV2MetadataStore.getForSnapshot("completely-other-snap", context))
+        assertEquals(diskBefore, cacheFile.readText(Charsets.UTF_8))
+
+        // Requesting the cached custom snapshot returns its exact metadata.
+        val loadedCustom = CatalogV2MetadataStore.getForSnapshot("custom-active-snap-v3", context)
+        assertNotNull(loadedCustom)
+        assertEquals("منهج مخصص", loadedCustom!!.curriculumName)
+
+        // Requesting bundled snapshot ID returns bundled metadata WITHOUT clobbering disk cache of custom snapshot.
+        val bundledAgain = CatalogV2MetadataStore.getForSnapshot(bundledId, context)
+        assertNotNull(bundledAgain)
+        assertEquals(bundledId, bundledAgain!!.snapshotId)
+        assertTrue(cacheFile.readText(Charsets.UTF_8).contains("custom-active-snap-v3"))
+    }
 }

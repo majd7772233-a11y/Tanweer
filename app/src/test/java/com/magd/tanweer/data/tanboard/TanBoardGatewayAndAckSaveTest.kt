@@ -699,5 +699,64 @@ class TanBoardGatewayAndAckSaveTest {
         assertNotNull(stillIntact)
         assertEquals(largeJson, TanBoardSnapshotCodec.decode(stillIntact!!.snapshotJson))
     }
+
+    @Test
+    fun corruptCompressedSnapshot_throwsExplicitly_andNeverCallsCloudApi() = runBlocking {
+        var apiInvoked = false
+        val trackingApi = Proxy.newProxyInstance(
+            TanweerApiService::class.java.classLoader,
+            arrayOf(TanweerApiService::class.java)
+        ) { _, method, _ ->
+            apiInvoked = true
+            throw AssertionError("Cloud API must not be called for corrupt snapshot (called ${method.name})")
+        } as TanweerApiService
+
+        val repo = TanBoardRepository(db.tanBoardDao(), trackingApi)
+        val validLarge = "{\"p\":\"" + "z".repeat(TanBoardPathPolicy.MAX_SNAPSHOT_BYTES + 2048) + "\"}"
+        val encoded = TanBoardSnapshotCodec.encodeForLocalStorage(validLarge)
+        val truncatedGzip = encoded.substring(0, encoded.length / 2)
+
+        val corruptCases = listOf(
+            "invalid_base64" to (TanBoardSnapshotCodec.GZIP_PREFIX + "!!!not-base64!!!"),
+            "empty_payload" to TanBoardSnapshotCodec.GZIP_PREFIX,
+            "truncated_gzip" to truncatedGzip
+        )
+
+        for ((label, corruptValue) in corruptCases) {
+            val decodeFailed = runCatching { TanBoardSnapshotCodec.decode(corruptValue) }.isFailure
+            assertTrue("Expected decode failure for $label", decodeFailed)
+            assertTrue("Expected tryDecode failure for $label", TanBoardSnapshotCodec.tryDecode(corruptValue).isFailure)
+            assertNull("Expected null size for $label", TanBoardSnapshotCodec.tryRawUtf8SizeOrNull(corruptValue))
+
+            val sizeFailed = runCatching { TanBoardSnapshotCodec.rawUtf8Size(corruptValue) }
+            assertTrue("Expected rawUtf8Size to throw for $label", sizeFailed.isFailure)
+            assertTrue(
+                "Expected TanBoardSnapshotCorruptionException for $label, got ${sizeFailed.exceptionOrNull()}",
+                sizeFailed.exceptionOrNull() is TanBoardSnapshotCorruptionException
+            )
+
+            val boardId = "corrupt-$label"
+            db.tanBoardDao().upsertBoard(
+                com.magd.tanweer.data.local.TanBoardEntity(
+                    id = boardId,
+                    ownerId = "teacher-1",
+                    title = "Corrupt $label",
+                    snapshotJson = corruptValue,
+                    pageCount = 1,
+                    version = 1,
+                    isLocalOnly = true,
+                    isSynced = false,
+                    updatedAt = 100L
+                )
+            )
+            val syncRes = repo.syncBoardToCloud(boardId)
+            assertTrue("Expected sync failure for $label", syncRes.isFailure)
+            assertTrue(
+                "Expected corruption exception for $label",
+                syncRes.exceptionOrNull() is TanBoardSnapshotCorruptionException
+            )
+            assertFalse("API must NEVER be called for $label", apiInvoked)
+        }
+    }
 }
 

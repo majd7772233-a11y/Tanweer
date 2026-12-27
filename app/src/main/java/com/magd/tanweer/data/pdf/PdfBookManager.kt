@@ -309,32 +309,169 @@ class PdfBookManager(private val context: Context) {
         return out
     }
 
-    fun deleteBookFile(bookId: String): Boolean {
-        if (currentBookId == bookId || currentBookId == getCanonicalBookId(bookId)) closeRenderer()
-        val artifacts = bookArtifactCandidates(bookId)
-        var allDeleted = artifacts.isNotEmpty()
-        artifacts.forEach { if (!it.delete()) allDeleted = false }
-        val editionDir = File(rootBooksDir(), PdfUrlSecurityPolicy.sanitizeEditionFolderName(bookId))
-        if (editionDir.exists() && editionDir.isDirectory && editionDir.listFiles().isNullOrEmpty()) {
-            editionDir.delete()
-        }
-        return allDeleted
+    enum class FileDeleteStatus {
+        DELETED,
+        MISSING_ALREADY,
+        FAILED
     }
 
-    fun deleteAllDownloadedBooks(): Int {
-        closeRenderer()
-        val files = listAllManagedArtifacts()
-        var deletedBooks = 0
-        files.forEach { file ->
-            val wasBook = file.name.endsWith(".pdf")
-            if (file.delete() && wasBook) deletedBooks++
-        }
-        rootBooksDir().listFiles()?.forEach { child ->
-            if (child.isDirectory && child.listFiles().isNullOrEmpty()) {
-                child.delete()
+    data class FileDeleteOutcome(
+        val editionId: String,
+        val status: FileDeleteStatus,
+        val failedPaths: List<String> = emptyList(),
+        val deletedCount: Int = 0
+    )
+
+    data class BulkDeleteOutcome(
+        val deletedFiles: Int,
+        val failedFiles: Int,
+        val deletedEditionIds: Set<String> = emptySet(),
+        val failedPaths: List<String> = emptyList()
+    )
+
+    data class OrphanCleanupOutcome(
+        val deletedFiles: Int,
+        val failedFiles: Int,
+        val reclaimedBytes: Long
+    )
+
+    fun deleteBookFileDetailed(
+        bookId: String,
+        trackedPath: String? = null,
+        fileDeleter: (File) -> Boolean = { it.delete() }
+    ): FileDeleteOutcome {
+        if (currentBookId == bookId || currentBookId == getCanonicalBookId(bookId)) closeRenderer()
+        val artifacts = LinkedHashSet<File>(bookArtifactCandidates(bookId))
+        trackedPath?.trim()?.takeIf { it.isNotEmpty() }?.let { path ->
+            val explicit = File(path)
+            if (explicit.exists() && explicit.isFile) {
+                artifacts.add(explicit)
             }
         }
-        return deletedBooks
+        if (artifacts.isEmpty()) {
+            return FileDeleteOutcome(editionId = bookId, status = FileDeleteStatus.MISSING_ALREADY)
+        }
+        val failed = mutableListOf<String>()
+        var deletedCount = 0
+        for (file in artifacts) {
+            if (!file.exists()) continue
+            val removed = runCatching { fileDeleter(file) }.getOrDefault(false)
+            if (!removed && file.exists()) {
+                failed.add(file.absolutePath)
+            } else {
+                deletedCount++
+            }
+        }
+        val editionDir = File(rootBooksDir(), PdfUrlSecurityPolicy.sanitizeEditionFolderName(bookId))
+        if (editionDir.exists() && editionDir.isDirectory && editionDir.listFiles().isNullOrEmpty()) {
+            runCatching { editionDir.delete() }
+        }
+        return when {
+            failed.isNotEmpty() -> FileDeleteOutcome(
+                editionId = bookId,
+                status = FileDeleteStatus.FAILED,
+                failedPaths = failed,
+                deletedCount = deletedCount
+            )
+            deletedCount > 0 -> FileDeleteOutcome(
+                editionId = bookId,
+                status = FileDeleteStatus.DELETED,
+                deletedCount = deletedCount
+            )
+            else -> FileDeleteOutcome(
+                editionId = bookId,
+                status = FileDeleteStatus.MISSING_ALREADY
+            )
+        }
+    }
+
+    fun deleteBookFile(bookId: String): Boolean =
+        deleteBookFileDetailed(bookId).status == FileDeleteStatus.DELETED
+
+    fun deleteAllDownloadedBooksDetailed(
+        fileDeleter: (File) -> Boolean = { it.delete() }
+    ): BulkDeleteOutcome {
+        closeRenderer()
+        val files = listAllManagedArtifacts()
+        var deletedFiles = 0
+        var failedFiles = 0
+        val failedPaths = mutableListOf<String>()
+        val deletedEditionIds = LinkedHashSet<String>()
+        val root = rootBooksDir()
+        files.forEach { file ->
+            if (!file.exists()) return@forEach
+            val removed = runCatching { fileDeleter(file) }.getOrDefault(false)
+            if (!removed && file.exists()) {
+                failedFiles++
+                failedPaths.add(file.absolutePath)
+            } else {
+                if (file.name.endsWith(".pdf")) {
+                    deletedFiles++
+                    val parent = file.parentFile
+                    if (parent != null && parent != root) {
+                        deletedEditionIds.add(parent.name)
+                    } else {
+                        deletedEditionIds.add(file.name.removeSuffix(".pdf"))
+                    }
+                }
+            }
+        }
+        root.listFiles()?.forEach { child ->
+            if (child.isDirectory && child.listFiles().isNullOrEmpty()) {
+                runCatching { child.delete() }
+            }
+        }
+        return BulkDeleteOutcome(
+            deletedFiles = deletedFiles,
+            failedFiles = failedFiles,
+            deletedEditionIds = deletedEditionIds,
+            failedPaths = failedPaths
+        )
+    }
+
+    fun deleteAllDownloadedBooks(): Int = deleteAllDownloadedBooksDetailed().deletedFiles
+
+    fun listOrphanedBookFiles(trackedPaths: Set<String>): List<File> {
+        val canonicalTracked = trackedPaths.mapNotNull { raw ->
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) null
+            else runCatching { File(trimmed).canonicalPath }.getOrElse { trimmed }
+        }.toSet()
+        return listAllManagedArtifacts().filter { file ->
+            val canonical = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+            canonical !in canonicalTracked
+        }
+    }
+
+    fun deleteOrphanedBookFiles(
+        trackedPaths: Set<String>,
+        fileDeleter: (File) -> Boolean = { it.delete() }
+    ): OrphanCleanupOutcome {
+        val orphans = listOrphanedBookFiles(trackedPaths)
+        var deleted = 0
+        var failed = 0
+        var reclaimed = 0L
+        val root = rootBooksDir()
+        for (file in orphans) {
+            val size = if (file.exists()) file.length() else 0L
+            val removed = runCatching { fileDeleter(file) }.getOrDefault(false)
+            if (!removed && file.exists()) {
+                failed++
+            } else {
+                deleted++
+                reclaimed += size
+            }
+        }
+        root.listFiles()?.forEach { child ->
+            if (child.isDirectory && child.listFiles().isNullOrEmpty()) {
+                runCatching { child.delete() }
+            }
+        }
+        return OrphanCleanupOutcome(
+            deletedFiles = deleted,
+            failedFiles = failed,
+            reclaimedBytes = reclaimed
+        )
     }
 
     /**
