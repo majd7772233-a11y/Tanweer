@@ -84,7 +84,7 @@ tanweer-staging-db هي قاعدة D1 النشطة الوحيدة المرتبط
 - [خارطة الطريق](ROADMAP.md)
 - [دليل الخادم](server/README.md)
 - [تكامل المحاكاة](docs/SIMULATIONS_INTEGRATION.md)
-- [تكامل السبورة التفاعلية TanBoard](app/src/main/assets/board/RESOURCE-INTEGRATION.md) — تعتمد المشاركة الحية رسمياً ودون تعديل على `https://spahboard-meeting.ninjascribe.workers.dev` داخل `WebView` ثانوي معزول بدون جسر JS (مع السماح بـ `sapah-board-95e6d-default-rtdb.firebaseio.com` كمورد فرعي فقط هناك وإبقائه محجوباً محلياً)، واستقلالية لقطات السبورة المحلية عن غرفة Spahboard، وحفظ مؤكد بـ `UUID requestId` + `boardId`، ومخزن محلي دائم لتسجيل الغرفة المعلّق، وتنزيل متسلسل عبر `WorkManager` مع تحقق `SHA-256` عند التقديم. (تدقيق التراخيص الكامل مؤجّل حالياً بقرار المالك.)
+- [تكامل السبورة التفاعلية TanBoard](app/src/main/assets/board/RESOURCE-INTEGRATION.md) — تعتمد المشاركة الحية رسمياً ودون تعديل على `https://spahboard-meeting.ninjascribe.workers.dev` داخل `WebView` ثانوي معزول بدون جسر JS (مع السماح بـ `sapah-board-95e6d-default-rtdb.firebaseio.com` كمورد فرعي فقط هناك وإبقائه محجوباً محلياً)، واستقلالية لقطات السبورة المحلية عن غرفة Spahboard (`externalSyncsLocalSnapshot: false`)، وحفظ مؤكد بـ `UUID requestId` + `boardId`، مع ضغط محلي غير فاقد للبيانات للقطات التي تتجاوز `512 KiB` (حتى `4 MiB` خام / `1 MiB` مخزّن) بحالة `LOCAL_ONLY_OVERSIZED`، ومخزن محلي دائم لتسجيل الغرفة المعلّق، وتنزيل متسلسل عبر `WorkManager` مع تحقق `SHA-256` عند التقديم. (قاعدة البيانات المحلية Room v34، ومكتبة الكتب تعتمد `catalog.v2.json` بـ362 كتاباً و203 عائلات ضمن المنهج اليمني الموحّد. تدقيق التراخيص الكامل مؤجّل حالياً بقرار المالك.)
 
 ## السلامة والنشر
 

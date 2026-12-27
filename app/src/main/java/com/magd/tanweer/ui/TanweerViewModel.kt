@@ -1411,9 +1411,8 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
             SubScreen.GROUPS -> syncGroups(isRefresh = true)
             SubScreen.PRIVATE_CHATS -> Unit // The inbox screen owns its account-scoped refresh lifecycle.
             SubScreen.LIBRARY, SubScreen.STORAGE_MANAGER ->
-                // The Library grade strip displays counts for every grade, so fetch the
-                // complete catalogue on entry instead of only the signed-in user's grade.
-                syncBooks(0, isRefresh = true)
+                // Respect ETag / Last-Modified / contentHash on screen entry; manual refresh button passes isRefresh = true.
+                syncBooks(0, isRefresh = false)
 
             SubScreen.TIMELINE -> {
                 syncSectionContents(groupId, isRefresh = true)
@@ -2266,10 +2265,10 @@ class TanweerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun claimLegacyReadingRecordsForUser(userId: String, onDone: (() -> Unit)? = null) {
+    fun claimLegacyReadingRecordsForUser(userId: String, onDone: ((Int) -> Unit)? = null) {
         viewModelScope.launch {
-            repository.claimLegacyReadingRecordsForUser(userId)
-            onDone?.invoke()
+            val remaining = repository.claimLegacyReadingRecordsForUser(userId)
+            onDone?.invoke(remaining)
         }
     }
 

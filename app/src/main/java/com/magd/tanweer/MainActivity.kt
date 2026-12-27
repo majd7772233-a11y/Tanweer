@@ -68,6 +68,9 @@ class MainActivity : ComponentActivity() {
         // Keep periodic version/catalog requests off the critical path of a notification launch.
         if (NotificationNavigationPolicy.parseTargetFromIntent(intent) == null) {
             TanweerNotificationManager.performBackgroundMaintenance(this)
+            runCatching {
+                com.magd.tanweer.data.pdf.BookCatalogSyncWorker.schedulePeriodicRefresh(applicationContext)
+            }
         }
         checkAndRequestNotificationPermission()
 

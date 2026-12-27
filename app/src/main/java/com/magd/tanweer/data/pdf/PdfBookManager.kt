@@ -185,16 +185,19 @@ class PdfBookManager(private val context: Context) {
             return editionPdf
         }
 
-        // 2. Legacy flat fallback read so pre-migration downloaded PDFs are never lost.
-        val canonicalId = getCanonicalBookId(bookId)
-        val canonicalFile = File(dir, "${canonicalId}.pdf")
-        if (canonicalFile.exists() && canonicalFile.length() > 1024) {
-            return canonicalFile
-        }
-        val rawSanitized = bookId.replace("[^a-zA-Z0-9_-]".toRegex(), "_")
-        val rawFile = File(dir, "${rawSanitized}.pdf")
-        if (rawFile.exists() && rawFile.length() > 1024) {
-            return rawFile
+        // 2. Legacy flat fallback read ONLY for legacy book IDs (never for v2 unique `book-<hex>` IDs)
+        // so two v2 editions can never accidentally open each other's PDF file.
+        if (!bookId.startsWith("book-")) {
+            val canonicalId = getCanonicalBookId(bookId)
+            val canonicalFile = File(dir, "${canonicalId}.pdf")
+            if (canonicalFile.exists() && canonicalFile.length() > 1024) {
+                return canonicalFile
+            }
+            val rawSanitized = bookId.replace("[^a-zA-Z0-9_-]".toRegex(), "_")
+            val rawFile = File(dir, "${rawSanitized}.pdf")
+            if (rawFile.exists() && rawFile.length() > 1024) {
+                return rawFile
+            }
         }
 
         // New downloads go into the isolated per-edition folder.
@@ -501,11 +504,12 @@ class PdfBookManager(private val context: Context) {
 
             if (targetFile.exists() && targetFile.length() > 1024) {
                 try {
-                    val pages = initRenderer(bookId, targetFile)
-                    emit(PdfDownloadState.Ready(targetFile, pages))
+                    val pages = verifyFileIntegrity(targetFile, expectedSha256, expectedSizeBytes)
+                    val openedPages = initRenderer(bookId, targetFile)
+                    emit(PdfDownloadState.Ready(targetFile, if (openedPages > 0) openedPages else pages))
                     return@flow
                 } catch (error: Exception) {
-                    Log.w("PdfBookManager", "Cached PDF is invalid; preserving it while downloading a replacement", error)
+                    Log.w("PdfBookManager", "Cached PDF failed integrity check; preserving it while downloading a replacement", error)
                 }
             }
 

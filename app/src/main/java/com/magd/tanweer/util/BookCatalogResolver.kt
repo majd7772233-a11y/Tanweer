@@ -50,7 +50,27 @@ data class ResolvedBookCatalog(
     val totalCount: Int
 )
 
+enum class EditionDownloadState {
+    NONE_DOWNLOADED,
+    SELECTED_DOWNLOADED,
+    ALTERNATE_DOWNLOADED_ONLY,
+    BOTH_DOWNLOADED,
+    SELECTED_MISSING_WITH_ALTERNATE_LOCAL
+}
+
 object BookCatalogResolver {
+
+    fun resolveEditionDownloadState(
+        selectedDownloaded: Boolean,
+        alternateDownloaded: Boolean,
+        selectedFileMissing: Boolean = false
+    ): EditionDownloadState = when {
+        selectedDownloaded && alternateDownloaded -> EditionDownloadState.BOTH_DOWNLOADED
+        selectedDownloaded -> EditionDownloadState.SELECTED_DOWNLOADED
+        selectedFileMissing && alternateDownloaded -> EditionDownloadState.SELECTED_MISSING_WITH_ALTERNATE_LOCAL
+        alternateDownloaded -> EditionDownloadState.ALTERNATE_DOWNLOADED_ONLY
+        else -> EditionDownloadState.NONE_DOWNLOADED
+    }
 
     /**
      * Generates a deterministic, canonical ID for any school book.
@@ -93,11 +113,31 @@ object BookCatalogResolver {
         hasNewerEdition: Boolean = false,
         readingProgressPercent: Int = 0,
         userFlag: UserBookFlagEntity? = null,
-        downloadedFile: DownloadedEditionFileEntity? = null
+        downloadedFile: DownloadedEditionFileEntity? = null,
+        alternateDownloadedEditionId: String? = null,
+        alternateDownloadedEditionLabel: String? = null,
+        availableEditionYears: List<Int> = listOfNotNull(edition.publicationYear),
+        curriculumName: String = "المنهج اليمني",
+        ageRangeYears: String? = null,
+        sourceNote: String? = null,
+        partDetectionNote: String? = null,
+        volumeKind: String? = null,
+        containsParts: List<Int> = emptyList(),
+        anomalyTreatment: String? = null,
+        isSelectedFilePresent: Boolean? = null,
+        anyFamilyEditionDownloaded: Boolean = false
     ): BookItem {
         val sizeMb = if (edition.sizeBytes > 0L) {
             Math.round((edition.sizeBytes.toDouble() / (1024.0 * 1024.0)) * 10.0) / 10.0
         } else 0.0
+        val resolvedVolumeKind = volumeKind ?: when (edition.bookType.uppercase()) {
+            "COMBINED_FULL_COPY" -> "combined_full_copy"
+            "UNSEGMENTED_COMPLETE" -> "unsegmented_complete"
+            else -> null
+        }
+        val resolvedCurriculumId = family?.curriculum?.takeIf { it.isNotBlank() && it != "YE" }
+            ?: "yemen-national-curriculum"
+        val isDownloaded = isSelectedFilePresent ?: (downloadedFile?.verificationStatus == "VERIFIED")
         return BookItem(
             id = edition.editionId,
             gradeId = edition.gradeId,
@@ -134,9 +174,23 @@ object BookCatalogResolver {
             hasNewerEdition = hasNewerEdition,
             readingProgressPercent = readingProgressPercent.coerceIn(0, 100),
             isFavorite = userFlag?.isFavorite == true,
-            isPinnedOffline = userFlag?.isPinnedOffline == true || downloadedFile?.isPinnedOffline == true,
-            isDownloadedOffline = downloadedFile?.verificationStatus == "VERIFIED",
-            lastOpenedAt = userFlag?.lastOpenedAt ?: 0L
+            // Strictly per-user preference; NEVER conflate with global DownloadedEditionFileEntity.isPinnedOffline
+            isPinnedOffline = userFlag?.isPinnedOffline == true,
+            isDownloadedOffline = isDownloaded,
+            lastOpenedAt = userFlag?.lastOpenedAt ?: 0L,
+            curriculumId = resolvedCurriculumId,
+            curriculumName = curriculumName,
+            volumeKind = resolvedVolumeKind,
+            containsParts = containsParts,
+            ageRangeYears = ageRangeYears,
+            sourceNote = sourceNote,
+            partDetectionNote = partDetectionNote,
+            anomalyTreatment = anomalyTreatment,
+            alternateEditionDownloaded = !alternateDownloadedEditionId.isNullOrBlank(),
+            anyFamilyEditionDownloaded = anyFamilyEditionDownloaded || isDownloaded || !alternateDownloadedEditionId.isNullOrBlank(),
+            alternateDownloadedEditionId = alternateDownloadedEditionId,
+            alternateDownloadedEditionLabel = alternateDownloadedEditionLabel,
+            availableEditionYears = availableEditionYears.distinct().sortedDescending()
         )
     }
 

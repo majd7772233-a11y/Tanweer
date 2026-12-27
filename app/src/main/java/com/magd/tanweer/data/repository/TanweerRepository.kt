@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -1762,6 +1763,7 @@ class TanweerRepository(
                                     legacyMappings = parsed.legacyMappings,
                                     projectedLegacyBooks = projectedLegacyBooks
                                 )
+                                com.magd.tanweer.data.model.CatalogV2MetadataStore.put(parsed, appContext)
                                 db.syncMetaDao().setLastSyncTime(
                                     SyncMetaEntity(key = syncKey, lastSyncedAt = now, etag = parsed.snapshot.etag)
                                 )
@@ -1894,6 +1896,7 @@ class TanweerRepository(
                         legacyMappings = parsed.legacyMappings,
                         projectedLegacyBooks = projectedLegacyBooks
                     )
+                    com.magd.tanweer.data.model.CatalogV2MetadataStore.put(parsed, ctx)
                     db.syncMetaDao().setLastSyncTime(
                         SyncMetaEntity(key = syncKey, lastSyncedAt = 0L, etag = null)
                     )
@@ -1972,7 +1975,6 @@ class TanweerRepository(
                 updatedAt = System.currentTimeMillis()
             )
         db.libraryCatalogDao().saveUserBookFlag(updated)
-        db.libraryCatalogDao().setEditionPinnedOffline(editionId, newPinned)
         newPinned
     }
 
@@ -1991,6 +1993,172 @@ class TanweerRepository(
 
     suspend fun removeDownloadedEditionRecord(editionId: String) = withContext(Dispatchers.IO) {
         db.libraryCatalogDao().deleteDownloadedEditionFile(editionId)
+    }
+
+    suspend fun getUserBookFlagSync(userId: String, editionId: String): UserBookFlagEntity? = withContext(Dispatchers.IO) {
+        val safeUserId = userId.ifBlank { LEGACY_UNASSIGNED_USER_ID }
+        db.libraryCatalogDao().getUserBookFlag(safeUserId, editionId)
+    }
+
+    suspend fun getDownloadedEditionFileSync(editionId: String): DownloadedEditionFileEntity? = withContext(Dispatchers.IO) {
+        db.libraryCatalogDao().getDownloadedEditionFile(editionId)
+    }
+
+    fun isLocalEditionFilePresent(file: DownloadedEditionFileEntity?): Boolean {
+        if (file == null || file.verificationStatus != "VERIFIED") return false
+        val path = file.localPath.trim()
+        if (path.isEmpty()) return false
+        val diskFile = java.io.File(path)
+        if (!diskFile.exists() || diskFile.length() <= 1024L) return false
+        if (file.sizeBytes > 0L && diskFile.length() != file.sizeBytes) return false
+        return true
+    }
+
+    data class StorageManagerItem(
+        val editionId: String,
+        val bookFamilyId: String,
+        val title: String,
+        val subjectName: String,
+        val editionLabel: String,
+        val publicationYear: Int?,
+        val sizeBytes: Long,
+        val localPath: String,
+        val isPinnedOffline: Boolean,
+        val isAlternateEdition: Boolean,
+        val bookItem: BookItem
+    )
+
+    data class LegacyBookRecordGroup(
+        val legacyBookId: String,
+        val readingStatesCount: Int,
+        val bookmarksCount: Int,
+        val notesCount: Int,
+        val vocabularyCount: Int,
+        val drawingsCount: Int,
+        val isConfirmed: Boolean,
+        val confirmedEditionId: String?,
+        val isArchivedInAccount: Boolean,
+        val sampleNotes: List<String>,
+        val candidateEditions: List<BookEditionEntity>
+    ) {
+        val totalCount: Int
+            get() = readingStatesCount + bookmarksCount + notesCount + vocabularyCount + drawingsCount
+    }
+
+    data class LegacyRecoverySnapshot(
+        val confirmedCount: Int,
+        val ambiguousGroups: List<LegacyBookRecordGroup>,
+        val archivedGroups: List<LegacyBookRecordGroup>,
+        val legacyPrefsKeysCount: Int
+    ) {
+        val totalUnassignedCount: Int
+            get() = confirmedCount + ambiguousGroups.sumOf { it.totalCount } + legacyPrefsKeysCount
+    }
+
+    suspend fun getStorageManagerItems(
+        userId: String,
+        isFileUsable: (DownloadedEditionFileEntity) -> Boolean = ::isLocalEditionFilePresent
+    ): List<StorageManagerItem> = withContext(Dispatchers.IO) {
+        val safeUserId = userId.ifBlank { LEGACY_UNASSIGNED_USER_ID }
+        val activeEditions = db.libraryCatalogDao().getActiveEditionsSync()
+        val activeFamilies = db.libraryCatalogDao().observeActiveFamilies().first().associateBy { it.bookFamilyId }
+        val prefsByFamily = db.libraryCatalogDao().observeUserEditionPreferences(safeUserId).first().associateBy { it.bookFamilyId }
+        val flagsByEdition = db.libraryCatalogDao().observeUserBookFlags(safeUserId).first().associateBy { it.editionId }
+        val downloadedRows = db.libraryCatalogDao().observeDownloadedEditionFiles().first()
+        val activeSnapshot = db.libraryCatalogDao().getActiveSnapshot()
+        val snapshotMeta = com.magd.tanweer.data.model.CatalogV2MetadataStore.getForSnapshot(activeSnapshot?.snapshotId, appContext)
+        val editionById = activeEditions.associateBy { it.editionId }
+        val editionsByFamily = activeEditions.groupBy { it.bookFamilyId }
+
+        downloadedRows.filter { isFileUsable(it) }.map { dl ->
+            val ed = editionById[dl.editionId]
+            val flag = flagsByEdition[dl.editionId]
+            if (ed != null) {
+                val famEditions = editionsByFamily[ed.bookFamilyId].orEmpty()
+                val preferredId = prefsByFamily[ed.bookFamilyId]?.selectedEditionId
+                    ?: famEditions.firstOrNull { it.isDefault }?.editionId
+                    ?: ed.editionId
+                val edMeta = snapshotMeta?.editionMetadataById?.get(ed.editionId)
+                val projected = com.magd.tanweer.util.BookCatalogResolver.projectEditionToBookItem(
+                    edition = ed,
+                    family = activeFamilies[ed.bookFamilyId],
+                    availableEditionsCount = famEditions.size.coerceAtLeast(1),
+                    userFlag = flag,
+                    downloadedFile = dl,
+                    availableEditionYears = famEditions.mapNotNull { it.publicationYear }.distinct().sortedDescending(),
+                    curriculumName = edMeta?.curriculumName ?: snapshotMeta?.curriculumName ?: "المنهج اليمني",
+                    ageRangeYears = edMeta?.ageRangeYears,
+                    sourceNote = edMeta?.sourceNote,
+                    partDetectionNote = edMeta?.partDetectionNote,
+                    volumeKind = edMeta?.volumeKind,
+                    containsParts = edMeta?.containsParts.orEmpty(),
+                    anomalyTreatment = edMeta?.anomalyTreatment,
+                    isSelectedFilePresent = true,
+                    anyFamilyEditionDownloaded = true
+                )
+                StorageManagerItem(
+                    editionId = dl.editionId,
+                    bookFamilyId = ed.bookFamilyId,
+                    title = ed.title,
+                    subjectName = ed.subjectName,
+                    editionLabel = ed.editionLabel.ifBlank { ed.publicationYear?.toString().orEmpty() },
+                    publicationYear = ed.publicationYear,
+                    sizeBytes = java.io.File(dl.localPath).length().takeIf { it > 0L } ?: dl.sizeBytes,
+                    localPath = dl.localPath,
+                    isPinnedOffline = flag?.isPinnedOffline == true,
+                    isAlternateEdition = preferredId != ed.editionId,
+                    bookItem = projected
+                )
+            } else {
+                val sizeOnDisk = java.io.File(dl.localPath).length().takeIf { it > 0L } ?: dl.sizeBytes
+                StorageManagerItem(
+                    editionId = dl.editionId,
+                    bookFamilyId = dl.editionId,
+                    title = dl.editionId,
+                    subjectName = "",
+                    editionLabel = "",
+                    publicationYear = null,
+                    sizeBytes = sizeOnDisk,
+                    localPath = dl.localPath,
+                    isPinnedOffline = flag?.isPinnedOffline == true,
+                    isAlternateEdition = false,
+                    bookItem = BookItem(
+                        id = dl.editionId,
+                        gradeId = 0,
+                        subjectId = "general",
+                        title = dl.editionId,
+                        fileSizeMb = Math.round((sizeOnDisk.toDouble() / (1024.0 * 1024.0)) * 10.0) / 10.0,
+                        editionId = dl.editionId,
+                        bookFamilyId = dl.editionId,
+                        sizeBytes = sizeOnDisk,
+                        sha256 = dl.sha256,
+                        pageCount = dl.pageCount,
+                        isFavorite = flag?.isFavorite == true,
+                        isPinnedOffline = flag?.isPinnedOffline == true,
+                        isDownloadedOffline = true,
+                        anyFamilyEditionDownloaded = true
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun deleteDownloadedEditionAndFile(
+        editionId: String,
+        deleteDiskFile: (String) -> Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        val deletedDisk = deleteDiskFile(editionId)
+        db.libraryCatalogDao().deleteDownloadedEditionFile(editionId)
+        deletedDisk
+    }
+
+    suspend fun deleteAllDownloadedEditionsAndFiles(
+        deleteAllDiskFiles: () -> Int
+    ): Int = withContext(Dispatchers.IO) {
+        val allRows = db.libraryCatalogDao().observeDownloadedEditionFiles().first()
+        val deletedDiskCount = deleteAllDiskFiles()
+        allRows.forEach { db.libraryCatalogDao().deleteDownloadedEditionFile(it.editionId) }
+        maxOf(deletedDiskCount, allRows.size)
     }
 
     /**
@@ -2022,6 +2190,7 @@ class TanweerRepository(
                     val dl = dlMap[b.id]
                     val flag = flagMap[b.id]
                     val state = readMap[b.id]
+                    val filePresent = isLocalEditionFilePresent(dl)
                     val progress = if (dl != null && dl.pageCount > 0 && state != null) {
                         (((state.lastPage + 1).toFloat() / dl.pageCount.toFloat()) * 100f).toInt().coerceIn(0, 100)
                     } else 0
@@ -2041,8 +2210,9 @@ class TanweerRepository(
                         editionLabel = b.edition.orEmpty(),
                         readingProgressPercent = progress,
                         isFavorite = flag?.isFavorite == true,
-                        isPinnedOffline = flag?.isPinnedOffline == true || dl?.isPinnedOffline == true,
-                        isDownloadedOffline = dl?.verificationStatus == "VERIFIED",
+                        isPinnedOffline = flag?.isPinnedOffline == true,
+                        isDownloadedOffline = filePresent,
+                        anyFamilyEditionDownloaded = filePresent,
                         lastOpenedAt = flag?.lastOpenedAt ?: state?.lastReadAt ?: 0L
                     )
                 }
@@ -2054,6 +2224,8 @@ class TanweerRepository(
             val flagByEdition = bundle.flags.associateBy { it.editionId }
             val dlByEdition = bundle.downloads.associateBy { it.editionId }
             val stateByBookId = readingStates.associateBy { it.bookId }
+            val snapshotId = bundle.families.firstOrNull()?.snapshotId
+            val snapshotMeta = com.magd.tanweer.data.model.CatalogV2MetadataStore.getForSnapshot(snapshotId, appContext)
 
             editionsByFamily.mapNotNull { (familyId, familyEditions) ->
                 val prefEditionId = prefByFamily[familyId]?.selectedEditionId
@@ -2064,12 +2236,19 @@ class TanweerRepository(
                 val maxYear = familyEditions.mapNotNull { it.publicationYear }.maxOrNull()
                 val hasNewer = selected.publicationYear != null && maxYear != null && maxYear > selected.publicationYear
                 val dl = dlByEdition[selected.editionId]
+                val selectedPresent = isLocalEditionFilePresent(dl)
                 val flag = flagByEdition[selected.editionId]
                 val rs = stateByBookId[selected.editionId]
                 val totalPages = if (selected.pageCount > 0) selected.pageCount else (dl?.pageCount ?: 0)
                 val progress = if (totalPages > 0 && rs != null) {
                     (((rs.lastPage + 1).toFloat() / totalPages.toFloat()) * 100f).toInt().coerceIn(0, 100)
                 } else 0
+                val alternateDownloaded = familyEditions.firstOrNull { candidate ->
+                    candidate.editionId != selected.editionId && isLocalEditionFilePresent(dlByEdition[candidate.editionId])
+                }
+                val anyFamilyDownloaded = selectedPresent || alternateDownloaded != null
+                val editionYears = familyEditions.mapNotNull { it.publicationYear }.distinct().sortedDescending()
+                val edMeta = snapshotMeta?.editionMetadataById?.get(selected.editionId)
                 com.magd.tanweer.util.BookCatalogResolver.projectEditionToBookItem(
                     edition = selected,
                     family = familyMap[familyId],
@@ -2077,7 +2256,19 @@ class TanweerRepository(
                     hasNewerEdition = hasNewer,
                     readingProgressPercent = progress,
                     userFlag = flag,
-                    downloadedFile = dl
+                    downloadedFile = dl,
+                    alternateDownloadedEditionId = alternateDownloaded?.editionId,
+                    alternateDownloadedEditionLabel = alternateDownloaded?.editionLabel,
+                    availableEditionYears = editionYears,
+                    curriculumName = edMeta?.curriculumName ?: snapshotMeta?.curriculumName ?: "المنهج اليمني",
+                    ageRangeYears = edMeta?.ageRangeYears,
+                    sourceNote = edMeta?.sourceNote,
+                    partDetectionNote = edMeta?.partDetectionNote,
+                    volumeKind = edMeta?.volumeKind,
+                    containsParts = edMeta?.containsParts.orEmpty(),
+                    anomalyTreatment = edMeta?.anomalyTreatment,
+                    isSelectedFilePresent = selectedPresent,
+                    anyFamilyEditionDownloaded = anyFamilyDownloaded
                 ).copy(
                     lastOpenedAt = maxOf(flag?.lastOpenedAt ?: 0L, rs?.lastReadAt ?: 0L)
                 )
@@ -2093,14 +2284,189 @@ class TanweerRepository(
         val downloads: List<DownloadedEditionFileEntity>
     )
 
-    suspend fun countLegacyUnassignedReadingRecords(): Int = withContext(Dispatchers.IO) {
-        db.bookReadingDao().countLegacyUnassignedReadingStates()
+    suspend fun countLegacyUnassignedReadingRecords(
+        readingPrefs: android.content.SharedPreferences? = appContext?.getSharedPreferences("tanweer_book_reading_stats", android.content.Context.MODE_PRIVATE)
+    ): Int = withContext(Dispatchers.IO) {
+        val dbCount = db.bookReadingDao().countLegacyUnassignedAllRecords()
+        val prefsCount = if (readingPrefs != null) {
+            val mappings = db.libraryCatalogDao().getAllLegacyMappings()
+            val confirmedIds = mappings.filter { it.mappingStatus == "CONFIRMED" }.map { it.legacyBookId }.toSet()
+            val ambiguousIds = mappings.filter { it.mappingStatus == "AMBIGUOUS" }.map { it.legacyBookId }.toSet()
+            com.magd.tanweer.util.ReadingPageActivityPolicy.findLegacyUnassignedPrefsKeys(
+                prefs = readingPrefs,
+                confirmedLegacyIds = confirmedIds,
+                ambiguousLegacyIds = ambiguousIds
+            ).size
+        } else 0
+        dbCount + prefsCount
     }
 
-    suspend fun claimLegacyReadingRecordsForUser(userId: String) = withContext(Dispatchers.IO) {
-        if (userId.isNotBlank() && userId != LEGACY_UNASSIGNED_USER_ID) {
-            db.bookReadingDao().claimAllLegacyRecordsForUser(userId)
+    suspend fun loadLegacyRecoverySnapshot(
+        userId: String,
+        readingPrefs: android.content.SharedPreferences? = appContext?.getSharedPreferences("tanweer_book_reading_stats", android.content.Context.MODE_PRIVATE)
+    ): LegacyRecoverySnapshot = withContext(Dispatchers.IO) {
+        val dao = db.bookReadingDao()
+        val activeEditions = db.libraryCatalogDao().getActiveEditionsSync()
+        val activeEditionIds = activeEditions.map { it.editionId }.toSet()
+        val confirmedMap = db.libraryCatalogDao().getAllLegacyMappings()
+            .filter { it.mappingStatus == "CONFIRMED" }
+            .mapNotNull { m -> m.confirmedEditionId?.takeIf { it.isNotBlank() }?.let { m.legacyBookId to it } }
+            .toMap()
+
+        val legacyStates = dao.getLegacyReadingStates()
+        val legacyBms = dao.getLegacyBookmarks()
+        val legacyNotes = dao.getLegacyNotes()
+        val legacyVocabs = dao.getLegacyVocabulary()
+        val legacyDrawings = dao.getLegacyDrawings()
+        val unassignedIds = (legacyStates.map { it.bookId } +
+            legacyBms.map { it.bookId } +
+            legacyNotes.map { it.bookId } +
+            legacyVocabs.map { it.bookId } +
+            legacyDrawings.map { it.bookId }).toSet()
+
+        fun findCandidates(legacyBookId: String): List<BookEditionEntity> {
+            val match = Regex("^book_(\\d+)_([a-z0-9_]+?)(?:_(\\d+))?$", RegexOption.IGNORE_CASE).matchEntire(legacyBookId)
+            if (match != null) {
+                val grade = match.groupValues[1].toIntOrNull()
+                val rawSubj = match.groupValues[2]
+                val normSubj = com.magd.tanweer.util.SubjectNormalizer.normalizeKey(rawSubj)
+                val part = match.groupValues[3].toIntOrNull()
+                val exact = activeEditions.filter { ed ->
+                    ed.gradeId == grade &&
+                        (ed.subjectId == normSubj || com.magd.tanweer.util.SubjectNormalizer.legacyTokenAliasesForSubject(ed.subjectId).contains(rawSubj)) &&
+                        (part == null || ed.partNumber == part)
+                }
+                if (exact.isNotEmpty()) return exact.sortedWith(compareByDescending<BookEditionEntity> { it.isDefault }.thenByDescending { it.publicationYear ?: 0 })
+                val byGrade = activeEditions.filter { it.gradeId == grade }
+                if (byGrade.isNotEmpty()) return byGrade.take(12)
+            }
+            return activeEditions.take(12)
         }
+
+        var confirmedCount = 0
+        val ambiguousGroups = mutableListOf<LegacyBookRecordGroup>()
+        for (bookId in unassignedIds.sorted()) {
+            val rsCount = legacyStates.count { it.bookId == bookId }
+            val bmCount = legacyBms.count { it.bookId == bookId }
+            val ntList = legacyNotes.filter { it.bookId == bookId }
+            val vcCount = legacyVocabs.count { it.bookId == bookId }
+            val drCount = legacyDrawings.count { it.bookId == bookId }
+            val confirmedTarget = confirmedMap[bookId] ?: bookId.takeIf { it in activeEditionIds }
+            if (confirmedTarget != null) {
+                confirmedCount += rsCount + bmCount + ntList.size + vcCount + drCount
+            } else {
+                ambiguousGroups.add(
+                    LegacyBookRecordGroup(
+                        legacyBookId = bookId,
+                        readingStatesCount = rsCount,
+                        bookmarksCount = bmCount,
+                        notesCount = ntList.size,
+                        vocabularyCount = vcCount,
+                        drawingsCount = drCount,
+                        isConfirmed = false,
+                        confirmedEditionId = null,
+                        isArchivedInAccount = false,
+                        sampleNotes = ntList.map { it.noteText }.take(2),
+                        candidateEditions = findCandidates(bookId)
+                    )
+                )
+            }
+        }
+
+        // Archived records: owned by target user but still referencing a legacy ID not in active catalog.
+        val safeUserId = userId.ifBlank { LEGACY_UNASSIGNED_USER_ID }
+        val archivedGroups = mutableListOf<LegacyBookRecordGroup>()
+        if (safeUserId != LEGACY_UNASSIGNED_USER_ID) {
+            val uStates = dao.getAllReadingStatesForUserSync(safeUserId).filter { it.bookId !in activeEditionIds }
+            val uBms = dao.getAllBookmarksForUserSync(safeUserId).filter { it.bookId !in activeEditionIds }
+            val uNotes = dao.getAllNotesForUserSync(safeUserId).filter { it.bookId !in activeEditionIds }
+            val uVocabs = dao.getAllVocabularyForUserSync(safeUserId).filter { it.bookId !in activeEditionIds }
+            val uDrawings = dao.getAllDrawingsForUserSync(safeUserId).filter { it.bookId !in activeEditionIds }
+            val archivedIds = (uStates.map { it.bookId } +
+                uBms.map { it.bookId } +
+                uNotes.map { it.bookId } +
+                uVocabs.map { it.bookId } +
+                uDrawings.map { it.bookId }).toSet()
+            for (bookId in archivedIds.sorted()) {
+                val ntList = uNotes.filter { it.bookId == bookId }
+                archivedGroups.add(
+                    LegacyBookRecordGroup(
+                        legacyBookId = bookId,
+                        readingStatesCount = uStates.count { it.bookId == bookId },
+                        bookmarksCount = uBms.count { it.bookId == bookId },
+                        notesCount = ntList.size,
+                        vocabularyCount = uVocabs.count { it.bookId == bookId },
+                        drawingsCount = uDrawings.count { it.bookId == bookId },
+                        isConfirmed = false,
+                        confirmedEditionId = null,
+                        isArchivedInAccount = true,
+                        sampleNotes = ntList.map { it.noteText }.take(2),
+                        candidateEditions = findCandidates(bookId)
+                    )
+                )
+            }
+        }
+
+        val prefsKeysCount = if (readingPrefs != null) {
+            val mappings = db.libraryCatalogDao().getAllLegacyMappings()
+            com.magd.tanweer.util.ReadingPageActivityPolicy.findLegacyUnassignedPrefsKeys(
+                prefs = readingPrefs,
+                confirmedLegacyIds = mappings.filter { it.mappingStatus == "CONFIRMED" }.map { it.legacyBookId }.toSet(),
+                ambiguousLegacyIds = mappings.filter { it.mappingStatus == "AMBIGUOUS" }.map { it.legacyBookId }.toSet()
+            ).size
+        } else 0
+
+        LegacyRecoverySnapshot(
+            confirmedCount = confirmedCount,
+            ambiguousGroups = ambiguousGroups,
+            archivedGroups = archivedGroups,
+            legacyPrefsKeysCount = prefsKeysCount
+        )
+    }
+
+    suspend fun claimLegacyReadingRecordsForUser(
+        userId: String,
+        readingPrefs: android.content.SharedPreferences? = appContext?.getSharedPreferences("tanweer_book_reading_stats", android.content.Context.MODE_PRIVATE)
+    ): Int = withContext(Dispatchers.IO) {
+        if (userId.isBlank() || userId == LEGACY_UNASSIGNED_USER_ID) return@withContext 0
+        val remainingDb = db.bookReadingDao().claimAllLegacyRecordsForUser(userId)
+        val remainingPrefs = if (readingPrefs != null) {
+            val confirmedMap = db.libraryCatalogDao().getAllLegacyMappings()
+                .filter { it.mappingStatus == "CONFIRMED" }
+                .mapNotNull { m -> m.confirmedEditionId?.takeIf { it.isNotBlank() }?.let { m.legacyBookId to it } }
+                .toMap()
+            com.magd.tanweer.util.ReadingPageActivityPolicy.migrateLegacyPrefsForUser(
+                prefs = readingPrefs,
+                targetUserId = userId,
+                confirmedLegacyToEdition = confirmedMap
+            ).preservedUnmappedCount
+        } else 0
+        remainingDb + remainingPrefs
+    }
+
+    suspend fun resolveLegacyBookToEdition(
+        userId: String,
+        legacyBookId: String,
+        chosenEditionId: String,
+        readingPrefs: android.content.SharedPreferences? = appContext?.getSharedPreferences("tanweer_book_reading_stats", android.content.Context.MODE_PRIVATE)
+    ) = withContext(Dispatchers.IO) {
+        if (userId.isBlank() || userId == LEGACY_UNASSIGNED_USER_ID) return@withContext
+        db.bookReadingDao().resolveLegacyBookToEdition(legacyBookId, userId, chosenEditionId)
+        if (readingPrefs != null) {
+            com.magd.tanweer.util.ReadingPageActivityPolicy.migrateLegacyPrefsForUser(
+                prefs = readingPrefs,
+                targetUserId = userId,
+                confirmedLegacyToEdition = mapOf(legacyBookId to chosenEditionId)
+            )
+        }
+    }
+
+    suspend fun keepLegacyBookInArchive(
+        userId: String,
+        legacyBookId: String
+    ) = withContext(Dispatchers.IO) {
+        if (userId.isBlank() || userId == LEGACY_UNASSIGNED_USER_ID) return@withContext
+        db.bookReadingDao().keepLegacyBookAccessibleInArchive(legacyBookId, userId)
     }
 
     suspend fun searchBookExtractedPages(editionId: String, query: String): List<BookExtractedPageEntity> =

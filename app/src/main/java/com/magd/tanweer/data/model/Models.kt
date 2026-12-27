@@ -654,7 +654,20 @@ data class BookItem(
     val isFavorite: Boolean = false,
     val isPinnedOffline: Boolean = false,
     val isDownloadedOffline: Boolean = false,
-    val lastOpenedAt: Long = 0L
+    val lastOpenedAt: Long = 0L,
+    val curriculumId: String = "yemen-national-curriculum",
+    val curriculumName: String = "المنهج اليمني",
+    val volumeKind: String? = null,
+    val containsParts: List<Int> = emptyList(),
+    val ageRangeYears: String? = null,
+    val sourceNote: String? = null,
+    val partDetectionNote: String? = null,
+    val anomalyTreatment: String? = null,
+    val alternateEditionDownloaded: Boolean = false,
+    val anyFamilyEditionDownloaded: Boolean = false,
+    val alternateDownloadedEditionId: String? = null,
+    val alternateDownloadedEditionLabel: String? = null,
+    val availableEditionYears: List<Int> = emptyList()
 )
 
 // GitHub auto-generated catalog.json models for tanweer-books

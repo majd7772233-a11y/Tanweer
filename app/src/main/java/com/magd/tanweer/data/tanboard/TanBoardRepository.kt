@@ -56,18 +56,25 @@ class TanBoardRepository(
         boardId: String,
         snapshotJson: String,
         ownerId: String,
-        defaultTitle: String = "TanBoard"
+        defaultTitle: String = "TanBoard",
+        allowCompressedLocal: Boolean = false
     ): TanBoardEntity = withContext(Dispatchers.IO) {
         val byteSize = snapshotJson.toByteArray(Charsets.UTF_8).size
-        require(byteSize <= TanBoardPathPolicy.MAX_SNAPSHOT_BYTES) {
-            "PAYLOAD_TOO_LARGE:$byteSize"
+        val storedSnapshot = if (byteSize > TanBoardPathPolicy.MAX_SNAPSHOT_BYTES) {
+            if (allowCompressedLocal) {
+                TanBoardSnapshotCodec.encodeForLocalStorage(snapshotJson)
+            } else {
+                throw IllegalArgumentException("PAYLOAD_TOO_LARGE:$byteSize")
+            }
+        } else {
+            snapshotJson
         }
         val existing = dao.getBoardById(boardId)
         val now = System.currentTimeMillis()
         val pageCount = estimatePageCount(snapshotJson)
         val updated = if (existing != null) {
             existing.copy(
-                snapshotJson = snapshotJson,
+                snapshotJson = storedSnapshot,
                 pageCount = pageCount,
                 isSynced = false,
                 updatedAt = now
@@ -77,7 +84,7 @@ class TanBoardRepository(
                 id = boardId.ifBlank { "local-${UUID.randomUUID()}" },
                 ownerId = ownerId,
                 title = defaultTitle,
-                snapshotJson = snapshotJson,
+                snapshotJson = storedSnapshot,
                 pageCount = pageCount,
                 version = 1,
                 isSynced = false,
@@ -115,9 +122,9 @@ class TanBoardRepository(
     suspend fun syncBoardToCloud(boardId: String): Result<TanBoardEntity> = withContext(Dispatchers.IO) {
         val local = dao.getBoardById(boardId)
             ?: return@withContext Result.failure(IllegalArgumentException("Board not found locally"))
-        val byteSize = local.snapshotJson.toByteArray(Charsets.UTF_8).size
-        if (byteSize > TanBoardPathPolicy.MAX_SNAPSHOT_BYTES) {
-            return@withContext Result.failure(IllegalStateException("PAYLOAD_TOO_LARGE:$byteSize"))
+        val decodedSize = TanBoardSnapshotCodec.rawUtf8Size(local.snapshotJson)
+        if (decodedSize > TanBoardPathPolicy.MAX_SNAPSHOT_BYTES) {
+            return@withContext Result.failure(IllegalStateException("LOCAL_ONLY_OVERSIZED:$decodedSize"))
         }
 
         runCatching {

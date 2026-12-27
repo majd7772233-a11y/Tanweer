@@ -78,6 +78,8 @@ object SubjectNormalizer {
         "calculus" to "math",
         "algebra" to "math",
         "geometry" to "math",
+        "math_exercises" to "math_exercises",
+        "تمارين الرياضيات" to "math_exercises",
 
         // English
         "english" to "english",
@@ -98,6 +100,10 @@ object SubjectNormalizer {
         "workbook" to "english_work",
         "اللغة الإنجليزية (كتاب الأنشطة)" to "english_work",
         "أنشطة اللغة الإنجليزية" to "english_work",
+        "english_handwriting" to "english_handwriting",
+        "الخط الإنجليزي" to "english_handwriting",
+        "english_handwriting_work" to "english_handwriting_work",
+        "تدريبات الخط الإنجليزي" to "english_handwriting_work",
 
         // Arabic & sub-branches
         "arabic" to "arabic",
@@ -192,7 +198,9 @@ object SubjectNormalizer {
         "geography" to "geography",
         "geographic" to "geography",
         "geo" to "geography",
-        "principlescartography" to "geography",
+        "cartography" to "cartography",
+        "principlescartography" to "cartography",
+        "مبادئ علم الخرائط" to "cartography",
         "الجغرافيا" to "geography",
         "جغرافيا" to "geography",
         "civics" to "civics",
@@ -262,7 +270,9 @@ object SubjectNormalizer {
         "chemistry" to setOf("chemistry_act"),
         "physics" to setOf("physics_act"),
         "science" to setOf("science_act"),
-        "english" to setOf("english_work")
+        "english" to setOf("english_work", "english_handwriting", "english_handwriting_work"),
+        "math" to setOf("math_exercises"),
+        "geography" to setOf("cartography")
     )
 
     fun normalizeKey(raw: String): String {
@@ -279,6 +289,27 @@ object SubjectNormalizer {
     fun subSubjectIds(parentSubjectId: String): Set<String> =
         subSubjectsByParent[normalizeKey(parentSubjectId)].orEmpty()
 
+    fun legacyTokenAliasesForSubject(rawSubjectId: String): Set<String> {
+        val norm = normalizeKey(rawSubjectId)
+        val fromAliases = exactAliases.entries
+            .filter { (key, target) ->
+                target == norm && key.all { ch -> ch in 'a'..'z' || ch in '0'..'9' || ch == '_' }
+            }
+            .map { it.key }
+        val extraKnown = when (norm) {
+            "social" -> listOf("social_studies", "socialstudies", "social_edu_7th")
+            "cartography" -> listOf("principlescartography")
+            "math_exercises" -> listOf("math")
+            "english_handwriting" -> listOf("englishpupils")
+            "english_handwriting_work" -> listOf("englishwork")
+            "biology_act" -> listOf("biology", "biologyactivities", "neighborhoodsactivities")
+            "physics_act" -> listOf("physicsactivities", "physical_actions_10th", "physical_actions_11th", "physical_actions_12th")
+            "chemistry_act" -> listOf("chemistryactivities")
+            else -> emptyList()
+        }
+        return (fromAliases + extraKnown).toSet()
+    }
+
     fun subjectMeta(rawSubjectId: String): Triple<String, String, String> {
         val norm = normalizeKey(rawSubjectId)
         return when (norm) {
@@ -291,6 +322,8 @@ object SubjectNormalizer {
             "science_act" -> Triple(norm, AppLocaleManager.str(R.string.book_subject_science_act, "أنشطة العلوم"), "🔬")
             "science" -> Triple(norm, AppLocaleManager.str(R.string.book_subject_science, "العلوم"), "🔬")
             "english_work" -> Triple(norm, AppLocaleManager.str(R.string.book_subject_english_work, "اللغة الإنجليزية (كتاب الأنشطة)"), "🇬🇧")
+            "english_handwriting" -> Triple(norm, AppLocaleManager.str(R.string.book_subject_english_handwriting, "الخط الإنجليزي"), "✍️")
+            "english_handwriting_work" -> Triple(norm, AppLocaleManager.str(R.string.book_subject_english_handwriting_work, "تدريبات الخط الإنجليزي"), "✍️")
             "english" -> Triple(norm, AppLocaleManager.str(R.string.school_subject_english, "اللغة الإنجليزية"), "🇬🇧")
             "syntax" -> Triple(norm, AppLocaleManager.str(R.string.book_subject_syntax, "النحو والصرف والقواعد"), "📖")
             "literature" -> Triple(norm, AppLocaleManager.str(R.string.book_subject_literature, "الأدب والنصوص والبلاغة"), "📖")
@@ -304,8 +337,10 @@ object SubjectNormalizer {
             "civics" -> Triple(norm, AppLocaleManager.str(R.string.school_subject_civics, "التربية الوطنية"), "🇾🇪")
             "yemen_society" -> Triple(norm, AppLocaleManager.str(R.string.book_subject_yemen_society, "المجتمع اليمني والقضايا المعاصرة"), "🇾🇪")
             "social" -> Triple(norm, AppLocaleManager.str(R.string.school_subject_social, "الاجتماعيات"), "🌍")
+            "cartography" -> Triple(norm, AppLocaleManager.str(R.string.book_subject_cartography, "مبادئ علم الخرائط"), "🗺️")
             "geography" -> Triple(norm, AppLocaleManager.str(R.string.school_subject_geography, "الجغرافيا"), "🧭")
             "history" -> Triple(norm, AppLocaleManager.str(R.string.school_subject_history, "التاريخ"), "🏛️")
+            "math_exercises" -> Triple(norm, AppLocaleManager.str(R.string.book_subject_math_exercises, "تمارين الرياضيات"), "📝")
             "math" -> Triple(norm, AppLocaleManager.str(R.string.school_subject_math, "الرياضيات"), "📐")
             "computer" -> Triple(norm, AppLocaleManager.str(R.string.school_subject_computer, "الحاسوب وتكنولوجيا المعلومات"), "💻")
             "philosophy" -> Triple(norm, AppLocaleManager.str(R.string.book_subject_philosophy, "الفلسفة"), "🧠")

@@ -629,4 +629,75 @@ class TanBoardGatewayAndAckSaveTest {
         assertFalse("Legacy unsplash fallback must be removed", mainJsCode.contains("unsplash", ignoreCase = true))
         assertTrue("Official room share entry must be present", mainJsCode.contains("TanBoardOfficialCreateRoom"))
     }
+
+    @Test
+    fun oversizedSnapshot_compressesLosslesslyLocally_marksLocalOnlyOversized_andPreservesPreviousOnFailure() = runBlocking {
+        // Compressible board snapshot > 512 KiB (simulates stamp-heavy lesson board)
+        val stampChunk = "{\"type\":\"stamp\",\"label\":\"Bravo!\",\"x\":120,\"y\":240},"
+        val largeJson = "{\"pages\":[{\"items\":[" + stampChunk.repeat(12_000) + "{\"type\":\"end\"}]}]}"
+        val rawSize = largeJson.toByteArray(Charsets.UTF_8).size
+        assertTrue("Snapshot must exceed 512 KiB cloud cap, got $rawSize", rawSize > TanBoardPathPolicy.MAX_SNAPSHOT_BYTES)
+
+        val encoded = TanBoardSnapshotCodec.encodeForLocalStorage(largeJson)
+        assertTrue(TanBoardSnapshotCodec.isCompressed(encoded))
+        assertTrue(encoded.toByteArray(Charsets.UTF_8).size <= TanBoardPathPolicy.MAX_LOCAL_STORED_SNAPSHOT_BYTES)
+        assertEquals(largeJson, TanBoardSnapshotCodec.decode(encoded))
+
+        val repo = TanBoardRepository(db.tanBoardDao(), dummyApi)
+        val coordinator = TanBoardSaveCoordinator(
+            repository = repo,
+            isOnlineProvider = { true }
+        )
+
+        var ack: TanBoardSaveCoordinator.SaveAck? = null
+        val accepted = coordinator.enqueueSave(
+            requestId = "req-oversized-ok",
+            boardId = "board-oversized-1",
+            snapshotJson = largeJson,
+            ownerId = "teacher-1",
+            defaultTitle = "Stamp Board",
+            allowCloudSync = true,
+            allowCompressedLocal = true,
+            onComplete = { ack = it }
+        )
+        assertTrue(accepted)
+        assertTrue(coordinator.awaitPendingSaves(timeoutMs = 5_000L))
+        assertTrue("Expected Committed ACK, got $ack", ack is TanBoardSaveCoordinator.SaveAck.Committed)
+        val committed = ack as TanBoardSaveCoordinator.SaveAck.Committed
+        assertEquals("LOCAL_ONLY_OVERSIZED", committed.cloudSyncError)
+        assertEquals("LOCAL_ONLY_OVERSIZED", coordinator.cloudSyncError.value)
+        assertEquals(TanBoardSyncStatus.LOCAL_SAVED, coordinator.syncStatus.value)
+        assertNull(coordinator.lastError.value)
+
+        val stored = db.tanBoardDao().getBoardById("board-oversized-1")
+        assertNotNull(stored)
+        assertEquals(largeJson, TanBoardSnapshotCodec.decode(stored!!.snapshotJson))
+
+        // Cloud push must explicitly refuse oversized snapshots instead of failing silently
+        val cloudRes = repo.syncBoardToCloud("board-oversized-1")
+        assertTrue(cloudRes.isFailure)
+        assertTrue(cloudRes.exceptionOrNull()?.message?.startsWith("LOCAL_ONLY_OVERSIZED") == true)
+
+        // An uncompressible snapshot beyond raw cap must fail cleanly WITHOUT overwriting the valid board
+        val hugeRaw = "{\"x\":\"" + "a".repeat(TanBoardPathPolicy.MAX_LOCAL_RAW_SNAPSHOT_BYTES + 128) + "\"}"
+        var failAck: TanBoardSaveCoordinator.SaveAck? = null
+        val acceptedHuge = coordinator.enqueueSave(
+            requestId = "req-oversized-huge",
+            boardId = "board-oversized-1",
+            snapshotJson = hugeRaw,
+            ownerId = "teacher-1",
+            defaultTitle = "Too Huge",
+            allowCloudSync = false,
+            allowCompressedLocal = true,
+            onComplete = { failAck = it }
+        )
+        assertFalse(acceptedHuge)
+        assertTrue(failAck is TanBoardSaveCoordinator.SaveAck.Failed)
+        assertEquals("PAYLOAD_TOO_LARGE", (failAck as TanBoardSaveCoordinator.SaveAck.Failed).errorCode)
+
+        val stillIntact = db.tanBoardDao().getBoardById("board-oversized-1")
+        assertNotNull(stillIntact)
+        assertEquals(largeJson, TanBoardSnapshotCodec.decode(stillIntact!!.snapshotJson))
+    }
 }
+

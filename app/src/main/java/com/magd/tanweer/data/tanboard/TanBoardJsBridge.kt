@@ -21,7 +21,8 @@ class TanBoardJsBridge(
     private val onOpenResourceSettings: () -> Unit,
     private val onRequestShareBoard: (boardId: String) -> Unit,
     private val onShareRoomCreatedCallback: (roomCode: String, canonicalShareUrl: String) -> Unit = { _, _ -> },
-    private val onRequestPackDownload: (packId: String?) -> String = { _ -> "" }
+    private val onRequestPackDownload: (packId: String?) -> String = { _ -> "" },
+    private val onSaveOversizedLocalAsync: ((requestId: String, boardId: String, snapshotJson: String) -> Boolean)? = null
 ) {
     data class TanBoardHostContext(
         val boardId: String,
@@ -105,6 +106,31 @@ class TanBoardJsBridge(
             return false
         }
         return runCatching { onSaveBoardStateAsync(cleanReqId, cleanId, snapshotJson) }.getOrDefault(false)
+    }
+
+    /**
+     * Local-only compressed save path for heavily decorated boards (> 512 KiB raw UTF-8,
+     * up to [TanBoardPathPolicy.MAX_LOCAL_RAW_SNAPSHOT_BYTES]) so drawings are preserved
+     * locally in Room without silent loss while keeping cloud sync capped at 512 KiB.
+     */
+    @JavascriptInterface
+    fun saveOversizedBoardStateAsync(requestId: String?, boardId: String?, snapshotJson: String?): Boolean {
+        val cleanReqId = requestId?.trim().takeUnless { it.isNullOrBlank() } ?: return false
+        val cleanId = boardId?.trim().orEmpty()
+        if (snapshotJson.isNullOrBlank()) {
+            onSaveSkipped(cleanReqId, "EMPTY_SNAPSHOT")
+            return false
+        }
+        if (snapshotJson.toByteArray(Charsets.UTF_8).size > TanBoardPathPolicy.MAX_LOCAL_RAW_SNAPSHOT_BYTES) {
+            onSaveSkipped(cleanReqId, "PAYLOAD_TOO_LARGE")
+            return false
+        }
+        val handler = onSaveOversizedLocalAsync
+        if (handler == null) {
+            onSaveSkipped(cleanReqId, "PAYLOAD_TOO_LARGE")
+            return false
+        }
+        return runCatching { handler(cleanReqId, cleanId, snapshotJson) }.getOrDefault(false)
     }
 
     @JavascriptInterface

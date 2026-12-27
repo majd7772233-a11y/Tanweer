@@ -210,9 +210,10 @@ fun TanBoardScreen(
     val latestAssignments by rememberUpdatedState(assignments)
 
     fun dispatchLoadBoard(wv: WebView?, board: TanBoardEntity) {
+        val decodedSnapshot = com.magd.tanweer.data.tanboard.TanBoardSnapshotCodec.decode(board.snapshotJson)
         val payload = JSONObject()
             .put("boardId", board.id)
-            .put("snapshotJson", board.snapshotJson)
+            .put("snapshotJson", decodedSnapshot)
             .toString()
         wv?.evaluateJavascript(
             "document.dispatchEvent(new CustomEvent('tanboard:load-board',{detail:$payload}));",
@@ -615,7 +616,34 @@ fun TanBoardScreen(
                 }
             },
             onLoadBoardState = { boardId ->
-                latestActiveBoard?.takeIf { boardId.isBlank() || it.id == boardId }?.snapshotJson.orEmpty()
+                val raw = latestActiveBoard?.takeIf { boardId.isBlank() || it.id == boardId }?.snapshotJson.orEmpty()
+                if (raw.isBlank()) "" else com.magd.tanweer.data.tanboard.TanBoardSnapshotCodec.decode(raw)
+            },
+            onSaveOversizedLocalAsync = { requestId, boardId, snapshotJson ->
+                val targetId = boardId.ifBlank { latestActiveBoard?.id.orEmpty() }
+                saveAckConfirmed = false
+                saveCoordinator.enqueueSave(
+                    requestId = requestId,
+                    boardId = targetId,
+                    snapshotJson = snapshotJson,
+                    ownerId = latestOwnerId,
+                    defaultTitle = latestDefaultTitle,
+                    allowCloudSync = false,
+                    allowCompressedLocal = true,
+                    onComplete = { ack ->
+                        when (ack) {
+                            is TanBoardSaveCoordinator.SaveAck.Committed -> {
+                                if (targetId.startsWith("local-") && targetId != ack.board.id) {
+                                    localToRemoteBoardId[targetId] = ack.board.id
+                                }
+                                dispatchSaveAckToWebView(ack.requestId, true)
+                            }
+                            is TanBoardSaveCoordinator.SaveAck.Failed -> {
+                                dispatchSaveAckToWebView(ack.requestId, false, ack.errorCode)
+                            }
+                        }
+                    }
+                )
             },
             onOpenResourceSettings = { showResourceSheet = true },
             onRequestShareBoard = { triggerOneTapOfficialShare() },
@@ -755,6 +783,8 @@ fun TanBoardScreen(
                             stringResource(R.string.tanboard_status_conflict)
                         isReadOnly -> stringResource(R.string.tanboard_status_view_only)
                         activeBoard?.activeSessionId != null -> stringResource(R.string.tanboard_room_registered_badge)
+                        cloudSyncError == "LOCAL_ONLY_OVERSIZED" && saveAckConfirmed ->
+                            stringResource(R.string.tanboard_status_saved_local_oversized)
                         !isOnline -> stringResource(R.string.tanboard_status_offline)
                         syncStatus == TanBoardSyncStatus.CLOUD_SYNCED ->
                             stringResource(R.string.tanboard_status_cloud_synced)

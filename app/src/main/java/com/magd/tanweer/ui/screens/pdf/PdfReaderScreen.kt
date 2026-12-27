@@ -134,13 +134,14 @@ fun PdfReaderScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
-    val readingStateSaveMutex = remember(book.id) { Mutex() }
+    val editionKey = book.editionId.ifBlank { book.id }
     val pdfManager = remember { PdfBookManager(context) }
     val db = remember { TanweerDatabase.getInstance(context) }
     val repository = remember { TanweerRepository(db) }
     val activeUser by remember(db) { db.userDao().getUser() }.collectAsStateWithLifecycle(initialValue = null)
     val activeUserId = activeUser?.id?.takeIf { it.isNotBlank() } ?: LEGACY_UNASSIGNED_USER_ID
-    val editionKey = book.editionId.ifBlank { book.id }
+    val readingStateSaveMutex = remember(activeUserId, editionKey) { Mutex() }
+
     val focusNoisePlayer = remember { FocusNoisePlayer() }
 
     DisposableEffect(focusNoisePlayer) {
@@ -156,10 +157,10 @@ fun PdfReaderScreen(
     var activeSpeechFinalUtteranceId by remember { mutableStateOf<String?>(null) }
 
     // Study Stopwatch & Real Reading Time (Point 47.5)
-    var sessionReadingSeconds by remember(book.id) { mutableLongStateOf(0L) }
-    var sessionHumanReadingSeconds by remember(book.id) { mutableLongStateOf(0L) }
-    var lifetimeStudySeconds by remember { mutableLongStateOf(0L) }
-    var isTimerRunning by remember { mutableStateOf(false) }
+    var sessionReadingSeconds by remember(activeUserId, editionKey) { mutableLongStateOf(0L) }
+    var sessionHumanReadingSeconds by remember(activeUserId, editionKey) { mutableLongStateOf(0L) }
+    var lifetimeStudySeconds by remember(activeUserId, editionKey) { mutableLongStateOf(0L) }
+    var isTimerRunning by remember(activeUserId, editionKey) { mutableStateOf(false) }
 
     // Pomodoro (25m study / 5m break)
     var isPomodoroActive by remember { mutableStateOf(false) }
@@ -268,18 +269,18 @@ fun PdfReaderScreen(
         }
     }
 
-    // Download & Document State
-    var downloadState by remember { mutableStateOf<PdfDownloadState>(PdfDownloadState.Idle) }
-    var totalPages by remember { mutableIntStateOf(0) }
-    var currentPageIndex by remember { mutableIntStateOf(0) }
-    var pageVisitSource by remember(book.id) { mutableStateOf(ReadingPageVisitSource.HUMAN) }
+    // Download & Document State (isolated per account + edition)
+    var downloadState by remember(activeUserId, editionKey) { mutableStateOf<PdfDownloadState>(PdfDownloadState.Idle) }
+    var totalPages by remember(activeUserId, editionKey) { mutableIntStateOf(0) }
+    var currentPageIndex by remember(activeUserId, editionKey) { mutableIntStateOf(initialPageIndex ?: 0) }
+    var pageVisitSource by remember(activeUserId, editionKey) { mutableStateOf(ReadingPageVisitSource.HUMAN) }
     val latestPageVisitSource by rememberUpdatedState(pageVisitSource)
 
-    // Rendered Bitmaps
-    var currentPageBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var nextPageBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var prevPageBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var isRenderingPage by remember { mutableStateOf(false) }
+    // Rendered Bitmaps (isolated per account + edition)
+    var currentPageBitmap by remember(activeUserId, editionKey) { mutableStateOf<Bitmap?>(null) }
+    var nextPageBitmap by remember(activeUserId, editionKey) { mutableStateOf<Bitmap?>(null) }
+    var prevPageBitmap by remember(activeUserId, editionKey) { mutableStateOf<Bitmap?>(null) }
+    var isRenderingPage by remember(activeUserId, editionKey) { mutableStateOf(false) }
 
     // UI & Immersive Controls
     var isControlsVisible by remember { mutableStateOf(true) }
@@ -298,12 +299,12 @@ fun PdfReaderScreen(
     var hasPerformedBookSearch by remember { mutableStateOf(false) }
     var showAnnotationsLayer by remember { mutableStateOf(true) }
 
-    // Reading Modes & Options (+50 Total Features)
+    // Reading Modes & Options (+50 Total Features, per-account/edition isolated)
     var pageTurnMode by remember { mutableStateOf(PageTurnMode.CANVAS_CURL_3D) }
-    var readingTheme by remember { mutableStateOf(ReadingTheme.DAY) }
-    var zoomScale by remember { mutableFloatStateOf(1f) }
-    var panOffset by remember { mutableStateOf(Offset.Zero) }
-    var rotationAngle by remember { mutableFloatStateOf(0f) }
+    var readingTheme by remember(activeUserId, editionKey) { mutableStateOf(ReadingTheme.DAY) }
+    var zoomScale by remember(activeUserId, editionKey) { mutableFloatStateOf(1f) }
+    var panOffset by remember(activeUserId, editionKey) { mutableStateOf(Offset.Zero) }
+    var rotationAngle by remember(activeUserId, editionKey) { mutableFloatStateOf(0f) }
 
     // Eye Protection, Warmth & Brightness
     var blueLightFilterWarmth by remember { mutableFloatStateOf(0f) } // 0f to 0.5f alpha
@@ -335,35 +336,38 @@ fun PdfReaderScreen(
     var currentPenWidth by remember { mutableFloatStateOf(4f) }
     var currentDrawingTool by remember { mutableStateOf(DrawingToolType.PEN) }
     var currentLineType by remember { mutableStateOf(DrawingLineType.SOLID) }
-    // Store immutable page snapshots so every add/remove/clear operation invalidates Compose immediately.
-    val pageStrokesMap = remember { mutableStateMapOf<Int, List<DrawnStroke>>() }
-    val drawingPersistenceMutex = remember(book.id) { Mutex() }
+    // Store immutable page snapshots isolated per account + edition so switches never leak drawings.
+    val pageStrokesMap = remember(activeUserId, editionKey) { mutableStateMapOf<Int, List<DrawnStroke>>() }
+    val drawingPersistenceMutex = remember(activeUserId, editionKey) { Mutex() }
 
-    // Bookmarks, Notes & Vocabulary (Persisted in Room)
-    val bookmarksList = remember { mutableStateListOf<PageBookmark>() }
-    val notesList = remember { mutableStateListOf<PageStudyNote>() }
-    val vocabList = remember { mutableStateListOf<PageVocabulary>() }
+    // Bookmarks, Notes & Vocabulary (Persisted in Room, isolated per account + edition)
+    val bookmarksList = remember(activeUserId, editionKey) { mutableStateListOf<PageBookmark>() }
+    val notesList = remember(activeUserId, editionKey) { mutableStateListOf<PageStudyNote>() }
+    val vocabList = remember(activeUserId, editionKey) { mutableStateListOf<PageVocabulary>() }
 
-    // Lifetime pages retain the original storage key; daily and session activity use separate sets.
+    // Account- and edition-isolated reading stats keys prevent leakage across logout/login or between editions.
     val readingPrefs = remember { context.getSharedPreferences("tanweer_book_reading_stats", Context.MODE_PRIVATE) }
-    val initialSavedPages = remember(book.id) {
-        ReadingPageActivityPolicy.parsePageIndices(readingPrefs.getString("unique_pages_${book.id}", null))
+    val lifetimeStatsKey = remember(activeUserId, editionKey) {
+        ReadingPageActivityPolicy.lifetimeStorageKey(activeUserId, editionKey)
     }
-    var persistedUniquePages by remember(book.id) { mutableStateOf(initialSavedPages) }
+    val initialSavedPages = remember(activeUserId, editionKey) {
+        ReadingPageActivityPolicy.parsePageIndices(readingPrefs.getString(lifetimeStatsKey, null))
+    }
+    var persistedUniquePages by remember(activeUserId, editionKey) { mutableStateOf(initialSavedPages) }
 
     fun currentLocalStatsDate(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
-    val initialDailyStatsDate = remember(book.id) { currentLocalStatsDate() }
-    val initialDailyPageKey = remember(book.id, initialDailyStatsDate) {
-        ReadingPageActivityPolicy.dailyStorageKey(book.id, initialDailyStatsDate)
+    val initialDailyStatsDate = remember(activeUserId, editionKey) { currentLocalStatsDate() }
+    val initialDailyPageKey = remember(activeUserId, editionKey, initialDailyStatsDate) {
+        ReadingPageActivityPolicy.dailyStorageKey(activeUserId, editionKey, initialDailyStatsDate)
     }
-    val initialDailyPages = remember(book.id, initialDailyPageKey) {
+    val initialDailyPages = remember(activeUserId, editionKey, initialDailyPageKey) {
         ReadingPageActivityPolicy.parsePageIndices(readingPrefs.getString(initialDailyPageKey, null))
     }
-    var dailyStatsDate by remember(book.id) { mutableStateOf(initialDailyStatsDate) }
-    var todayUniquePages by remember(book.id) { mutableStateOf(initialDailyPages) }
-    var sessionUniquePages by remember(book.id) { mutableStateOf(emptySet<Int>()) }
-    var autoScrolledPageIndices by remember(book.id) { mutableStateOf(emptySet<Int>()) }
+    var dailyStatsDate by remember(activeUserId, editionKey) { mutableStateOf(initialDailyStatsDate) }
+    var todayUniquePages by remember(activeUserId, editionKey) { mutableStateOf(initialDailyPages) }
+    var sessionUniquePages by remember(activeUserId, editionKey) { mutableStateOf(emptySet<Int>()) }
+    var autoScrolledPageIndices by remember(activeUserId, editionKey) { mutableStateOf(emptySet<Int>()) }
 
     fun navigateToPage(targetPageIndex: Int, source: ReadingPageVisitSource = ReadingPageVisitSource.HUMAN) {
         if (totalPages <= 0) return
@@ -454,21 +458,27 @@ fun PdfReaderScreen(
     }
 
     fun saveCurrentPageStrokes() {
+        val targetUserId = activeUserId
+        val targetEditionId = editionKey
+        val targetMutex = drawingPersistenceMutex
         val pageIndex = currentPageIndex
         val json = serializeStrokes(pageStrokesMap[pageIndex].orEmpty())
         coroutineScope.launch {
-            drawingPersistenceMutex.withLock {
-                repository.saveBookDrawing(book.id, pageIndex, json, userId = activeUserId, editionId = editionKey)
+            targetMutex.withLock {
+                repository.saveBookDrawing(targetEditionId, pageIndex, json, userId = targetUserId, editionId = targetEditionId)
             }
         }
     }
 
     fun persistAllPendingDrawings() {
-        for ((pageIdx, strokes) in pageStrokesMap) {
-            val json = serializeStrokes(strokes)
+        val targetUserId = activeUserId
+        val targetEditionId = editionKey
+        val targetMutex = drawingPersistenceMutex
+        val snapshot = pageStrokesMap.entries.map { (idx, strokes) -> idx to serializeStrokes(strokes) }
+        for ((pageIdx, json) in snapshot) {
             coroutineScope.launch {
-                drawingPersistenceMutex.withLock {
-                    repository.saveBookDrawing(book.id, pageIdx, json, userId = activeUserId, editionId = editionKey)
+                targetMutex.withLock {
+                    repository.saveBookDrawing(targetEditionId, pageIdx, json, userId = targetUserId, editionId = targetEditionId)
                 }
             }
         }
@@ -546,11 +556,12 @@ fun PdfReaderScreen(
             // Stop the previous page immediately; extraction for this page may take time.
             stopAudioPlayback()
             val requestedPageIndex = currentPageIndex
+            val targetEditionId = editionKey
             coroutineScope.launch {
                 isExtractingAudioText = true
-                val bookFile = pdfManager.getCachedFile(book.id)
+                val bookFile = pdfManager.getCachedFile(targetEditionId)
                 val pageText = try {
-                    repository.getOrExtractPageText(context.applicationContext, book.id, requestedPageIndex, bookFile, editionId = editionKey)
+                    repository.getOrExtractPageText(context.applicationContext, targetEditionId, requestedPageIndex, bookFile, editionId = targetEditionId)
                 } finally {
                     isExtractingAudioText = false
                 }
@@ -638,34 +649,47 @@ fun PdfReaderScreen(
             totalStudySeconds = lifetimeStudySeconds + sessionReadingSeconds
         )
 
-    suspend fun persistReadingStateCheckpoint(checkpoint: ReadingStateCheckpoint) {
-        readingStateSaveMutex.withLock {
+    suspend fun persistReadingStateCheckpoint(
+        checkpoint: ReadingStateCheckpoint,
+        targetUserId: String = activeUserId,
+        targetEditionId: String = editionKey,
+        targetMutex: Mutex = readingStateSaveMutex
+    ) {
+        targetMutex.withLock {
             repository.saveBookReadingState(
-                bookId = book.id,
+                bookId = targetEditionId,
                 lastPage = checkpoint.lastPageIndex,
                 zoom = checkpoint.zoom,
                 theme = checkpoint.theme,
                 totalStudySeconds = checkpoint.totalStudySeconds,
                 uniquePagesCount = checkpoint.uniquePagesCount,
-                userId = activeUserId,
-                editionId = editionKey
+                userId = targetUserId,
+                editionId = targetEditionId
             )
         }
     }
 
     // Save the current position independently of whether the page was visited before.
     fun persistReadingState(saveDrawings: Boolean = true) {
+        val targetUserId = activeUserId
+        val targetEditionId = editionKey
+        val targetMutex = readingStateSaveMutex
         if (saveDrawings) persistAllPendingDrawings()
         val checkpoint = captureReadingStateCheckpoint()
-        coroutineScope.launch { persistReadingStateCheckpoint(checkpoint) }
+        coroutineScope.launch {
+            persistReadingStateCheckpoint(checkpoint, targetUserId, targetEditionId, targetMutex)
+        }
     }
 
     // Finish the Room write before launching an external chooser or closing the reader.
     fun persistReadingStateBeforeLeaving(afterSaved: () -> Unit) {
+        val targetUserId = activeUserId
+        val targetEditionId = editionKey
+        val targetMutex = readingStateSaveMutex
         persistAllPendingDrawings()
         val checkpoint = captureReadingStateCheckpoint()
         coroutineScope.launch {
-            persistReadingStateCheckpoint(checkpoint)
+            persistReadingStateCheckpoint(checkpoint, targetUserId, targetEditionId, targetMutex)
             afterSaved()
         }
     }
@@ -717,12 +741,14 @@ fun PdfReaderScreen(
     }
 
     fun tagExamQuestion(tag: String) {
+        val targetUserId = activeUserId
+        val targetEditionId = editionKey
         val pageIndexToTag = currentPageIndex
         val noteText = context.getString(R.string.pdf_tag_note_format, tag, pageIndexToTag + 1)
         coroutineScope.launch {
             try {
                 val noteId = "note_${java.util.UUID.randomUUID()}"
-                val savedNote = repository.addNote(book.id, pageIndexToTag, noteText, noteId, userId = activeUserId, editionId = editionKey)
+                val savedNote = repository.addNote(targetEditionId, pageIndexToTag, noteText, noteId, userId = targetUserId, editionId = targetEditionId)
                 withTimeout(5_000L) {
                     snapshotFlow { notesList.any { it.id == savedNote.id } }.first { it }
                 }
@@ -744,7 +770,7 @@ fun PdfReaderScreen(
         }
     }
 
-    DisposableEffect(lifecycleOwner, book.id) {
+    DisposableEffect(lifecycleOwner, activeUserId, editionKey) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) {
                 persistReadingState(saveDrawings = false)
@@ -823,12 +849,14 @@ fun PdfReaderScreen(
     }
 
     // Initial Download & Render Flow, and User/Edition-Scoped Room State Synchronization
-    LaunchedEffect(book.id, activeUserId) {
+    LaunchedEffect(editionKey, activeUserId) {
+        val targetUserId = activeUserId
+        val targetEditionId = editionKey
         // 0. Record last opened timestamp for this user/edition
-        repository.recordEditionOpened(activeUserId, editionKey)
+        repository.recordEditionOpened(targetUserId, targetEditionId)
 
-        // 1. Restore persistent reading state from Room
-        val savedState = repository.getBookReadingStateSync(book.id, userId = activeUserId)
+        // 1. Restore persistent reading state from Room (reset cleanly to defaults if null)
+        val savedState = repository.getBookReadingStateSync(targetEditionId, userId = targetUserId)
         if (savedState != null) {
             currentPageIndex = savedState.lastPage
             zoomScale = savedState.zoom
@@ -836,11 +864,18 @@ fun PdfReaderScreen(
             sessionReadingSeconds = 0L
             sessionHumanReadingSeconds = 0L
             readingTheme = try { ReadingTheme.valueOf(savedState.theme) } catch (_: Exception) { ReadingTheme.DAY }
+        } else {
+            currentPageIndex = initialPageIndex ?: 0
+            zoomScale = 1f
+            lifetimeStudySeconds = 0L
+            sessionReadingSeconds = 0L
+            sessionHumanReadingSeconds = 0L
+            readingTheme = ReadingTheme.DAY
         }
 
         // 2. Observe bookmarks from Room
         launch {
-            repository.getBookBookmarks(book.id, userId = activeUserId).collect { list ->
+            repository.getBookBookmarks(targetEditionId, userId = targetUserId).collect { list ->
                 bookmarksList.clear()
                 bookmarksList.addAll(list.map { PageBookmark(it.id, it.pageIndex, it.title, it.createdAt) })
             }
@@ -848,7 +883,7 @@ fun PdfReaderScreen(
 
         // 3. Observe notes from Room
         launch {
-            repository.getBookNotes(book.id, userId = activeUserId).collect { list ->
+            repository.getBookNotes(targetEditionId, userId = targetUserId).collect { list ->
                 val orderedNotes = list.distinctBy { it.id }
                 notesList.clear()
                 notesList.addAll(orderedNotes.map { PageStudyNote(it.id, it.pageIndex, it.noteText, it.createdAt) })
@@ -857,7 +892,7 @@ fun PdfReaderScreen(
 
         // 4. Observe vocabulary from Room
         launch {
-            repository.getBookVocabulary(book.id, userId = activeUserId).collect { list ->
+            repository.getBookVocabulary(targetEditionId, userId = targetUserId).collect { list ->
                 vocabList.clear()
                 vocabList.addAll(list.map { PageVocabulary(it.id, it.pageIndex, it.word, it.meaning) })
             }
@@ -865,7 +900,7 @@ fun PdfReaderScreen(
 
         // 5. Restore drawings from Room
         launch {
-            val drawings = repository.getBookDrawingsSync(book.id, userId = activeUserId)
+            val drawings = repository.getBookDrawingsSync(targetEditionId, userId = targetUserId)
             pageStrokesMap.clear()
             for (drawing in drawings) {
                 val strokes = deserializeStrokes(drawing.strokesJson)
@@ -875,7 +910,7 @@ fun PdfReaderScreen(
 
         // 6. Download (with SHA-256 & size integrity checks) and open PDF
         pdfManager.downloadAndOpenBook(
-            bookId = book.id,
+            bookId = targetEditionId,
             downloadUrl = book.fileUrl,
             expectedSha256 = book.sha256,
             expectedSizeBytes = book.sizeBytes
@@ -924,7 +959,7 @@ fun PdfReaderScreen(
                     val dailyBase = if (activityDate == dailyStatsDate) {
                         todayUniquePages
                     } else {
-                        val dateKey = ReadingPageActivityPolicy.dailyStorageKey(book.id, activityDate)
+                        val dateKey = ReadingPageActivityPolicy.dailyStorageKey(activeUserId, editionKey, activityDate)
                         ReadingPageActivityPolicy.parsePageIndices(readingPrefs.getString(dateKey, null))
                     }
                     val activity = ReadingPageActivityPolicy.recordHumanPage(
@@ -942,9 +977,9 @@ fun PdfReaderScreen(
                     todayUniquePages = activity.dailyHumanPages
                     persistedUniquePages = activity.lifetimeUniquePages
 
-                    val dailyKey = ReadingPageActivityPolicy.dailyStorageKey(book.id, activityDate)
+                    val dailyKey = ReadingPageActivityPolicy.dailyStorageKey(activeUserId, editionKey, activityDate)
                     readingPrefs.edit()
-                        .putString("unique_pages_${book.id}", ReadingPageActivityPolicy.serializePageIndices(activity.lifetimeUniquePages))
+                        .putString(lifetimeStatsKey, ReadingPageActivityPolicy.serializePageIndices(activity.lifetimeUniquePages))
                         .putString(dailyKey, ReadingPageActivityPolicy.serializePageIndices(activity.dailyHumanPages))
                         .apply()
                     if (lifetimeChanged) {
@@ -954,12 +989,12 @@ fun PdfReaderScreen(
             }
         }
     }
-    LaunchedEffect(book.id) {
+    LaunchedEffect(activeUserId, editionKey) {
         while (true) {
             delay(60_000L)
             val activityDate = currentLocalStatsDate()
             if (activityDate != dailyStatsDate) {
-                val dailyKey = ReadingPageActivityPolicy.dailyStorageKey(book.id, activityDate)
+                val dailyKey = ReadingPageActivityPolicy.dailyStorageKey(activeUserId, editionKey, activityDate)
                 dailyStatsDate = activityDate
                 todayUniquePages = ReadingPageActivityPolicy.parsePageIndices(
                     readingPrefs.getString(dailyKey, null)
@@ -967,8 +1002,8 @@ fun PdfReaderScreen(
             }
         }
     }
-    // Persist reading state on dispose
-    DisposableEffect(book.id) {
+    // Persist reading state on dispose (scoped to activeUserId + editionKey)
+    DisposableEffect(activeUserId, editionKey) {
         onDispose {
             stopAudioPlayback()
             persistReadingState()
@@ -1119,7 +1154,7 @@ fun PdfReaderScreen(
                                     onClick = {
                                         coroutineScope.launch {
                                             pdfManager.downloadAndOpenBook(
-                                                bookId = book.id,
+                                                bookId = editionKey,
                                                 downloadUrl = book.fileUrl,
                                                 expectedSha256 = book.sha256,
                                                 expectedSizeBytes = book.sizeBytes
@@ -1276,13 +1311,17 @@ fun PdfReaderScreen(
                                 }
                                 Toast.makeText(context, context.getString(R.string.pdf_bookmark_removed_toast), Toast.LENGTH_SHORT).show()
                             } else {
+                                val targetUserId = activeUserId
+                                val targetEditionId = editionKey
+                                val pageToBookmark = currentPageIndex
+                                val titleToSave = context.getString(R.string.pdf_bookmark_title_format, pageToBookmark + 1, book.subjectName)
                                 coroutineScope.launch {
                                     repository.addBookmark(
-                                        bookId = book.id,
-                                        pageIndex = currentPageIndex,
-                                        title = context.getString(R.string.pdf_bookmark_title_format, currentPageIndex + 1, book.subjectName),
-                                        userId = activeUserId,
-                                        editionId = editionKey
+                                        bookId = targetEditionId,
+                                        pageIndex = pageToBookmark,
+                                        title = titleToSave,
+                                        userId = targetUserId,
+                                        editionId = targetEditionId
                                     )
                                 }
                                 Toast.makeText(context, context.getString(R.string.pdf_bookmark_added_toast), Toast.LENGTH_SHORT).show()
@@ -1498,11 +1537,14 @@ fun PdfReaderScreen(
                             }
                         },
                         onClearAll = {
+                            val targetUserId = activeUserId
+                            val targetEditionId = editionKey
+                            val targetMutex = drawingPersistenceMutex
                             val pageToClear = currentPageIndex
                             pageStrokesMap[pageToClear] = emptyList()
                             coroutineScope.launch {
-                                drawingPersistenceMutex.withLock {
-                                    repository.clearBookDrawing(book.id, pageToClear, userId = activeUserId)
+                                targetMutex.withLock {
+                                    repository.clearBookDrawing(targetEditionId, pageToClear, userId = targetUserId)
                                 }
                             }
                             Toast.makeText(context, context.getString(R.string.pdf_clear_drawings_toast), Toast.LENGTH_SHORT).show()
@@ -1708,14 +1750,16 @@ fun PdfReaderScreen(
                             currentPage = currentPageIndex,
                             notes = notesList,
                             onAddNote = { noteId, noteText ->
+                                val targetUserId = activeUserId
+                                val targetEditionId = editionKey
                                 val pageIndexToSave = currentPageIndex
                                 val savedNote = repository.addNote(
-                                    bookId = book.id,
+                                    bookId = targetEditionId,
                                     pageIndex = pageIndexToSave,
                                     noteText = noteText,
                                     noteId = noteId,
-                                    userId = activeUserId,
-                                    editionId = editionKey
+                                    userId = targetUserId,
+                                    editionId = targetEditionId
                                 )
                                 withTimeout(5_000L) {
                                     snapshotFlow { notesList.any { it.id == savedNote.id } }.first { it }
@@ -1739,14 +1783,17 @@ fun PdfReaderScreen(
                             currentPage = currentPageIndex,
                             vocabList = vocabList,
                             onAddVocab = { word, meaning ->
+                                val targetUserId = activeUserId
+                                val targetEditionId = editionKey
+                                val pageIndexToSave = currentPageIndex
                                 coroutineScope.launch {
                                     repository.addVocabulary(
-                                        bookId = book.id,
+                                        bookId = targetEditionId,
                                         word = word,
                                         meaning = meaning,
-                                        pageIndex = currentPageIndex,
-                                        userId = activeUserId,
-                                        editionId = editionKey
+                                        pageIndex = pageIndexToSave,
+                                        userId = targetUserId,
+                                        editionId = targetEditionId
                                     )
                                 }
                             },
@@ -1818,8 +1865,10 @@ fun PdfReaderScreen(
                                 )
                                 Button(
                                     onClick = {
+                                        val targetEditionId = editionKey
+                                        val querySnapshot = bookSearchQuery
                                         coroutineScope.launch {
-                                            bookSearchResults = repository.searchBookExtractedPages(editionKey, bookSearchQuery)
+                                            bookSearchResults = repository.searchBookExtractedPages(targetEditionId, querySnapshot)
                                             hasPerformedBookSearch = true
                                         }
                                     },

@@ -19,6 +19,8 @@ object TanBoardPathPolicy {
     const val OFFICIAL_SHARE_HOST = "spahboard-meeting.ninjascribe.workers.dev"
     const val OFFICIAL_SHARE_BASE_URL = "https://$OFFICIAL_SHARE_HOST/share.html"
     const val MAX_SNAPSHOT_BYTES = 512 * 1024
+    const val MAX_LOCAL_RAW_SNAPSHOT_BYTES = 4 * 1024 * 1024
+    const val MAX_LOCAL_STORED_SNAPSHOT_BYTES = 1024 * 1024
 
     val BLOCKED_EXTERNAL_HOSTS: Set<String> = setOf(
         "generativelanguage.googleapis.com",

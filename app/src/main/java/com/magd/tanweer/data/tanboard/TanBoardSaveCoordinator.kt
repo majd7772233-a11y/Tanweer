@@ -127,6 +127,7 @@ class TanBoardSaveCoordinator(
         ownerId: String,
         defaultTitle: String,
         allowCloudSync: Boolean,
+        allowCompressedLocal: Boolean = false,
         onComplete: (SaveAck) -> Unit = {}
     ): Boolean {
         val cleanId = requestId.trim()
@@ -142,11 +143,17 @@ class TanBoardSaveCoordinator(
         }
 
         val byteLength = snapshotJson.toByteArray(Charsets.UTF_8).size
-        if (snapshotJson.isBlank() || byteLength > TanBoardPathPolicy.MAX_SNAPSHOT_BYTES) {
+        val maxAllowed = if (allowCompressedLocal) {
+            TanBoardPathPolicy.MAX_LOCAL_RAW_SNAPSHOT_BYTES
+        } else {
+            TanBoardPathPolicy.MAX_SNAPSHOT_BYTES
+        }
+        if (snapshotJson.isBlank() || byteLength > maxAllowed) {
             val code = if (snapshotJson.isBlank()) "EMPTY_SNAPSHOT" else "PAYLOAD_TOO_LARGE"
             failRequest(cleanId, code, boardId, onComplete)
             return false
         }
+        val isOversizedForCloud = byteLength > TanBoardPathPolicy.MAX_SNAPSHOT_BYTES
 
         val candidate = PendingEntry(boardId = boardId)
         val entry = inFlight.putIfAbsent(cleanId, candidate) ?: candidate
@@ -169,13 +176,16 @@ class TanBoardSaveCoordinator(
                     boardId = boardId,
                     snapshotJson = snapshotJson,
                     ownerId = ownerId,
-                    defaultTitle = defaultTitle
+                    defaultTitle = defaultTitle,
+                    allowCompressedLocal = allowCompressedLocal
                 )
                 localSavedBoard = saved
                 _lastSavedBoard.value = saved
                 _lastError.value = null
+                _cloudSyncError.value = if (isOversizedForCloud) "LOCAL_ONLY_OVERSIZED" else null
                 _syncStatus.value = when {
                     saved.hasConflict -> TanBoardSyncStatus.CONFLICT
+                    isOversizedForCloud -> TanBoardSyncStatus.LOCAL_SAVED
                     allowCloudSync && isOnlineProvider() -> TanBoardSyncStatus.CLOUD_PENDING
                     else -> TanBoardSyncStatus.LOCAL_SAVED
                 }
@@ -184,7 +194,7 @@ class TanBoardSaveCoordinator(
                     boardId = saved.id,
                     board = saved,
                     cloudSynced = false,
-                    cloudSyncError = null
+                    cloudSyncError = if (isOversizedForCloud) "LOCAL_ONLY_OVERSIZED" else null
                 )
             } catch (e: Exception) {
                 val errCode = e.message?.substringBefore(':') ?: "SAVE_FAILED"
@@ -201,7 +211,7 @@ class TanBoardSaveCoordinator(
 
             // Run optional cloud sync independently AFTER acknowledging the local Room commit.
             val savedForCloud = localSavedBoard
-            if (savedForCloud != null && allowCloudSync && isOnlineProvider()) {
+            if (savedForCloud != null && allowCloudSync && !isOversizedForCloud && isOnlineProvider()) {
                 val seq = boardSyncSeq.compute(savedForCloud.id) { _, prev -> (prev ?: 0L) + 1L } ?: 1L
                 scope.launch {
                     repository.syncBoardToCloud(savedForCloud.id)

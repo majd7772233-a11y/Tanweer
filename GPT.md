@@ -32,9 +32,11 @@
 - Kotlin وJetpack Compose.
 - تطبيق واحد وApplication ID واحد؛ لا توجد Product Flavors لبيئات Production/Staging ولا source set باسم app/src/staging.
 - Debug وRelease نوعا بناء اعتياديان.
-- إصدار مخطط Room الحالي: 33. راجع TanweerDatabase.kt وترحيلاته قبل أي تعديل قاعدة محلية.
+- إصدار مخطط Room الحالي: 34. راجع TanweerDatabase.kt وترحيلاته قبل أي تعديل قاعدة محلية.
 - المسارات الأساسية:
   - app/src/main/java/com/magd/tanweer/data/ لتخزين Room والنماذج والاتصال البعيد وتشخيص الشبكة (`data/network/`) والمستودعات والمحاكاة والمزامنة.
+  - app/src/main/java/com/magd/tanweer/data/model/CatalogV2Models.kt و`app/src/main/assets/books/catalog.v2.json` لمكتبة الكتب المدرسية (362 كتاباً و203 عائلة كتاب ضمن المنهج اليمني الموحّد `yemen-national-curriculum`؛ «نسخة الغلاف 2017» و«نسخة الغلاف 2014» طبعتا غلاف للمنهج نفسه وليستا منهجين منفصلين؛ `books-v1` مخفي ولا يظهر كطبعة؛ دعم `part_number` و`volume_kind` مثل `combined_full_copy` و`unsegmented_complete`؛ تحقق صارم من `sha256` و`size_bytes > 0`؛ فصل تثبيت المستخدم عن حالة الملف العام؛ مزامنة مشروطة بـ`ETag`/`Last-Modified`/`contentHash` وجدولة `BookCatalogSyncWorker` عند الإقلاع).
+  - السبورة التفاعلية TanBoard (`externalSyncsLocalSnapshot: false`): لقطات Room المحلية مستقلة عن غرف Spahboard الخارجية، مع ضغط محلي غير فاقد للبيانات (`TanBoardSnapshotCodec`, GZIP+Base64) للقطات الأكبر من 512 KiB (حتى حد خام 4 MiB / مخزّن 1 MiB) وتصنيفها كـ`LOCAL_SAVED` (`LOCAL_ONLY_OVERSIZED`) دون فقدان البيانات أو فشل صامت.
   - app/src/main/java/com/magd/tanweer/ui/ للواجهات والتنقل والمكونات والشاشات (بما فيها `AuthUiState` ومركز «مساعدة الاتصال» `SubScreen.CONNECTION_HELP`).
   - app/src/main/java/com/magd/tanweer/util/ للمساعدات والمنطق المشترك.
   - app/src/test/ لاختبارات JVM وRobolectric والسياسات والواجهات.

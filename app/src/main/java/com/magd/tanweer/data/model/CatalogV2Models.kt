@@ -11,12 +11,37 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
+data class CatalogV2SourceAnomaly(
+    val sourcePath: String,
+    val grade: Int,
+    val subject: String,
+    val treatment: String,
+    val reason: String
+)
+
+data class CatalogV2EditionMetadata(
+    val curriculumId: String = "yemen-national-curriculum",
+    val curriculumName: String = "المنهج اليمني",
+    val volumeKind: String? = null,
+    val containsParts: List<Int> = emptyList(),
+    val ageRangeYears: String? = null,
+    val sourceNote: String? = null,
+    val partDetectionNote: String? = null,
+    val anomalyTreatment: String? = null,
+    val printYear: Int? = null
+)
+
 data class ParsedCatalogV2(
     val snapshot: BookCatalogSnapshotEntity,
     val families: List<BookFamilyEntity>,
     val editions: List<BookEditionEntity>,
     val legacyMappings: List<LegacyBookMappingEntity>,
-    val warnings: List<String>
+    val warnings: List<String>,
+    val editionMetadataById: Map<String, CatalogV2EditionMetadata> = emptyMap(),
+    val sourceAnomalies: List<CatalogV2SourceAnomaly> = emptyList(),
+    val curriculumId: String = "yemen-national-curriculum",
+    val curriculumName: String = "المنهج اليمني",
+    val editionLabelsByYear: Map<Int, String> = emptyMap()
 )
 
 sealed class CatalogV2ValidationResult {
@@ -83,9 +108,21 @@ object CatalogV2ParserAndValidator {
             return CatalogV2ValidationResult.Invalid(listOf("MISSING_OR_EMPTY_RECORDS_ARRAY"))
         }
 
+        val rootCurriculum = root.optJSONObject("curriculum")
+        val rootCurriculumId = rootCurriculum?.optNonBlank("id") ?: "yemen-national-curriculum"
+        val rootCurriculumName = rootCurriculum?.optNonBlank("name") ?: "المنهج اليمني"
+
+        val rootEditionsMeta = parseRootEditionLabels(root.optJSONArray("editions"))
+        val editionLabelsById = rootEditionsMeta.first
+        val editionLabelsByYear = rootEditionsMeta.second
+        val sourceAnomalies = parseSourceAnomalies(root.optJSONArray("source_anomalies"))
+        val anomalyBySourcePath = sourceAnomalies.associateBy { it.sourcePath.trim().lowercase() }
+
         val seenEditionIds = mutableSetOf<String>()
         val familyMap = LinkedHashMap<String, BookFamilyEntity>()
         val editions = mutableListOf<BookEditionEntity>()
+        val editionMetadataById = LinkedHashMap<String, CatalogV2EditionMetadata>()
+        val assetTokensByEditionId = LinkedHashMap<String, String>()
         val explicitFamiliesById = parseOptionalFamiliesArray(root.optJSONArray("families"), snapshotId)
 
         for (i in 0 until rawRecords.length()) {
@@ -121,15 +158,20 @@ object CatalogV2ParserAndValidator {
             }
 
             val rawSha = obj.optNonBlank("sha256", "sha_256", "checksum_sha256")
-            val normalizedSha = if (rawSha != null) {
-                val clean = PdfUrlSecurityPolicy.normalizeSha256(rawSha)
-                if (clean == null) {
-                    errors.add("INVALID_SHA256:$editionId")
-                    continue
-                }
-                clean
-            } else {
-                null
+            if (rawSha.isNullOrBlank()) {
+                errors.add("MISSING_SHA256:$editionId")
+                continue
+            }
+            val normalizedSha = PdfUrlSecurityPolicy.normalizeSha256(rawSha)
+            if (normalizedSha == null) {
+                errors.add("INVALID_SHA256:$editionId")
+                continue
+            }
+
+            val sizeBytes = obj.optLong("size_bytes", obj.optLong("sizeBytes", obj.optLong("size", 0L)))
+            if (sizeBytes <= 0L) {
+                errors.add("INVALID_SIZE_BYTES:$editionId:$sizeBytes")
+                continue
             }
 
             val gradeId = parseGradeId(obj)
@@ -146,11 +188,46 @@ object CatalogV2ParserAndValidator {
                 defaultSubjectAr = defaultSubjectAr
             )
             val track = SubjectNormalizer.normalizeTrack(obj.optNonBlank("track", "stream", "branch"))
-            val partNumber = parseNullablePositiveInt(obj, "part_number", "partNumber", "part")
-            val bookType = obj.optNonBlank("book_type", "bookType", "type")?.uppercase() ?: "STUDENT"
+            val volumeKind = obj.optNonBlank("volume_kind", "volumeKind")?.lowercase()
+            val containsParts = parseIntList(obj.optJSONArray("contains_parts"))
+            // Preserve explicit part_number verbatim; never invent a part number for combined_full_copy or unsegmented volumes.
+            val partNumber = if (volumeKind == "combined_full_copy" || volumeKind == "unsegmented_complete") {
+                null
+            } else {
+                parseNullablePositiveInt(obj, "part_number", "partNumber", "part")
+            }
+            val rawBookType = obj.optNonBlank("book_type", "bookType", "type")?.uppercase() ?: "STUDENT"
+            val bookType = when (volumeKind) {
+                "combined_full_copy" -> "COMBINED_FULL_COPY"
+                "unsegmented_complete" -> "UNSEGMENTED_COMPLETE"
+                else -> rawBookType
+            }
+            val sourcePath = obj.optNonBlank("source_path", "sourcePath")
+            val matchedAnomaly = sourcePath?.let { anomalyBySourcePath[it.trim().lowercase()] }
+                ?: sourceAnomalies.firstOrNull { anomaly ->
+                    anomaly.grade == gradeId &&
+                        SubjectNormalizer.normalizeKey(anomaly.subject) == normSubjectId &&
+                        when (anomaly.treatment) {
+                            "combined_full_copy" -> volumeKind == "combined_full_copy"
+                            "unsegmented_complete_with_part_1_only" -> volumeKind == "unsegmented_complete"
+                            "inferred_part_1" -> partNumber == 1 && !obj.optNonBlank("part_detection_note", "partDetectionNote").isNullOrBlank()
+                            else -> false
+                        }
+                }
             val language = obj.optNonBlank("language", "lang")?.lowercase() ?: "ar"
             val publicationYear = parsePublicationYear(obj)
+            val printYear = parseNullablePositiveInt(obj, "print_year", "printYear") ?: publicationYear
+            val curriculumId = obj.optNonBlank("curriculum_id", "curriculumId") ?: rootCurriculumId
+            val curriculumName = obj.optNonBlank("curriculum_name", "curriculumName") ?: rootCurriculumName
+            // Never copy printYear into curriculumYear: 2014 and 2017 are cover/print variants of the same curriculum.
             val curriculumYear = obj.optNonBlank("curriculum_year", "curriculumYear", "academic_year")
+            val ageRangeYears = obj.optNonBlank("age_range_years", "ageRangeYears")
+            val sourceNote = obj.optNonBlank("source_note", "sourceNote") ?: matchedAnomaly?.reason
+            val partDetectionNote = obj.optNonBlank("part_detection_note", "partDetectionNote")
+            val assetSubjectToken = obj.optNonBlank("asset_subject_token", "assetSubjectToken")
+            if (!assetSubjectToken.isNullOrBlank()) {
+                assetTokensByEditionId[editionId] = assetSubjectToken
+            }
             val sourceUrlHint = obj.optNonBlank("source_url", "sourceUrl")
             val originalFileName = obj.optNonBlank(
                 "original_filename",
@@ -162,7 +239,6 @@ object CatalogV2ParserAndValidator {
             )
             val sourceName = obj.optNonBlank("source_name", "sourceName", "source", "archive_source")
                 ?: inferSourceFromYearOrPath(publicationYear, sourceUrlHint ?: downloadUrl, originalFileName)
-            val sizeBytes = obj.optLong("size_bytes", obj.optLong("sizeBytes", obj.optLong("size", 0L))).coerceAtLeast(0L)
             val pageCount = obj.optInt("page_count", obj.optInt("pageCount", obj.optInt("pages", 0))).coerceAtLeast(0)
             val coverUrl = obj.optNonBlank("cover_url", "coverUrl", "thumbnail_url", "preview_url")
                 ?.takeIf { PdfUrlSecurityPolicy.isTrustedDownloadUrl(it) }
@@ -199,17 +275,20 @@ object CatalogV2ParserAndValidator {
                 else -> false
             }
 
+            val explicitEditionKey = obj.optNonBlank("edition_id", "editionId")
             val editionLabel = obj.optNonBlank("edition_label", "editionLabel", "edition")
+                ?: explicitEditionKey?.let { editionLabelsById[it] }
+                ?: publicationYear?.let { editionLabelsByYear[it] }
                 ?: when (publicationYear) {
-                    2017 -> "طبعة 2017 (الافتراضية)"
-                    2014 -> "طبعة 2014"
-                    null -> "إصدار رسمي"
-                    else -> "طبعة $publicationYear"
+                    2017 -> "نسخة الغلاف 2017"
+                    2014 -> "نسخة الغلاف 2014"
+                    null -> "نسخة رسمية"
+                    else -> "نسخة الغلاف $publicationYear"
                 }
 
             val familyEntity = explicitFamiliesById[familyId] ?: familyMap[familyId] ?: BookFamilyEntity(
                 bookFamilyId = familyId,
-                curriculum = obj.optNonBlank("curriculum", "country") ?: "YE",
+                curriculum = curriculumId,
                 gradeId = gradeId,
                 track = track,
                 subjectId = normSubjectId,
@@ -229,6 +308,18 @@ object CatalogV2ParserAndValidator {
             } else if (isDefault && !auditedTitle.needsReview) {
                 familyMap[familyId] = familyEntity.copy(titleAr = auditedTitle.displayTitle)
             }
+
+            editionMetadataById[editionId] = CatalogV2EditionMetadata(
+                curriculumId = curriculumId,
+                curriculumName = curriculumName,
+                volumeKind = volumeKind,
+                containsParts = containsParts,
+                ageRangeYears = ageRangeYears,
+                sourceNote = sourceNote,
+                partDetectionNote = partDetectionNote,
+                anomalyTreatment = matchedAnomaly?.treatment,
+                printYear = printYear
+            )
 
             editions.add(
                 BookEditionEntity(
@@ -278,11 +369,13 @@ object CatalogV2ParserAndValidator {
         if (errors.isNotEmpty() && validEditions.isEmpty()) {
             return CatalogV2ValidationResult.Invalid(errors)
         }
-        // Fail whole snapshot on structural/security errors (duplicate IDs, untrusted URLs, invalid hashes)
+        // Fail whole snapshot on structural/security/integrity errors (duplicate IDs, untrusted URLs, missing/invalid hashes, invalid size)
         val blockingErrors = errors.filter {
             it.startsWith("DUPLICATE_EDITION_ID") ||
                 it.startsWith("UNTRUSTED_OR_INVALID_URL") ||
+                it.startsWith("MISSING_SHA256") ||
                 it.startsWith("INVALID_SHA256") ||
+                it.startsWith("INVALID_SIZE_BYTES") ||
                 it.startsWith("INVALID_RELEASE_REF") ||
                 it.startsWith("NO_VALID_EDITIONS")
         }
@@ -293,8 +386,9 @@ object CatalogV2ParserAndValidator {
         // Ensure every family has at most one clear default (prefer 2017, then explicit isDefault, then newest year).
         val normalizedEditions = normalizeDefaultEditionPerFamily(validEditions)
 
-        // Build legacy `(grade, subject, part)` mapping table and flag colliding/ambiguous groups cleanly.
-        val legacyMappings = buildLegacyMappings(normalizedEditions)
+        // Build legacy `(grade, subject, part)` mapping table including real v1 subject aliases,
+        // flagging colliding/ambiguous groups cleanly without guessing.
+        val legacyMappings = buildLegacyMappings(normalizedEditions, assetTokensByEditionId)
 
         val snapshot = BookCatalogSnapshotEntity(
             snapshotId = snapshotId,
@@ -320,9 +414,57 @@ object CatalogV2ParserAndValidator {
                 families = familyMap.values.toList(),
                 editions = normalizedEditions,
                 legacyMappings = legacyMappings,
-                warnings = warnings
+                warnings = warnings,
+                editionMetadataById = editionMetadataById,
+                sourceAnomalies = sourceAnomalies,
+                curriculumId = rootCurriculumId,
+                curriculumName = rootCurriculumName,
+                editionLabelsByYear = editionLabelsByYear
             )
         )
+    }
+
+    private fun parseSourceAnomalies(arr: JSONArray?): List<CatalogV2SourceAnomaly> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<CatalogV2SourceAnomaly>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val treatment = obj.optNonBlank("treatment") ?: continue
+            out.add(
+                CatalogV2SourceAnomaly(
+                    sourcePath = obj.optNonBlank("source_path", "sourcePath").orEmpty(),
+                    grade = obj.optInt("grade", -1),
+                    subject = obj.optNonBlank("subject").orEmpty(),
+                    treatment = treatment,
+                    reason = obj.optNonBlank("reason").orEmpty()
+                )
+            )
+        }
+        return out
+    }
+
+    private fun parseRootEditionLabels(arr: JSONArray?): Pair<Map<String, String>, Map<Int, String>> {
+        if (arr == null) return emptyMap<String, String>() to emptyMap()
+        val byId = LinkedHashMap<String, String>()
+        val byYear = LinkedHashMap<Int, String>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val label = obj.optNonBlank("label", "edition_label", "name") ?: continue
+            obj.optNonBlank("id", "edition_id")?.let { byId[it] = label }
+            val yr = obj.optInt("year", 0)
+            if (yr in 1990..2100) byYear[yr] = label
+        }
+        return byId to byYear
+    }
+
+    private fun parseIntList(arr: JSONArray?): List<Int> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<Int>()
+        for (i in 0 until arr.length()) {
+            val v = arr.optInt(i, -1)
+            if (v > 0) out.add(v)
+        }
+        return out
     }
 
     private fun parseOptionalFamiliesArray(arr: JSONArray?, snapshotId: String): Map<String, BookFamilyEntity> {
@@ -367,15 +509,47 @@ object CatalogV2ParserAndValidator {
         }
     }
 
-    private fun buildLegacyMappings(editions: List<BookEditionEntity>): List<LegacyBookMappingEntity> {
+    private fun buildLegacyMappings(
+        editions: List<BookEditionEntity>,
+        assetTokensByEditionId: Map<String, String>
+    ): List<LegacyBookMappingEntity> {
         val now = System.currentTimeMillis()
-        val byLegacyKey = editions.groupBy { ed ->
-            ed.legacyBookId?.takeIf { it.isNotBlank() } ?: run {
-                val partSuffix = if (ed.partNumber != null && ed.partNumber > 0) "_${ed.partNumber}" else ""
-                "book_${ed.gradeId}_${ed.subjectId}$partSuffix"
+        val keyToEditions = LinkedHashMap<String, MutableList<BookEditionEntity>>()
+
+        fun register(legacyKey: String, ed: BookEditionEntity) {
+            if (legacyKey.isBlank()) return
+            val list = keyToEditions.getOrPut(legacyKey) { mutableListOf() }
+            if (list.none { it.editionId == ed.editionId }) {
+                list.add(ed)
             }
         }
-        return byLegacyKey.map { (legacyKey, group) ->
+
+        editions.forEach { ed ->
+            val partSuffix = if (ed.partNumber != null && ed.partNumber > 0) "_${ed.partNumber}" else ""
+            val explicitLegacy = ed.legacyBookId?.takeIf { it.isNotBlank() }
+            if (explicitLegacy != null) {
+                register(explicitLegacy, ed)
+            }
+            // Canonical v1 normalized key: book_<grade>_<subjectId>[_<part>]
+            register("book_${ed.gradeId}_${ed.subjectId}$partSuffix", ed)
+
+            // Raw v1 asset_subject_token key when present in catalog.v2.json
+            assetTokensByEditionId[ed.editionId]?.let { rawTok ->
+                val cleanTok = rawTok.trim().lowercase().replace("-", "_")
+                if (cleanTok.isNotEmpty() && cleanTok != ed.subjectId) {
+                    register("book_${ed.gradeId}_${cleanTok}$partSuffix", ed)
+                }
+            }
+
+            // Explicit known v1 subject renames (e.g. cartography <- principlescartography, biology <- neighborhoods)
+            SubjectNormalizer.legacyTokenAliasesForSubject(ed.subjectId).forEach { alias ->
+                if (alias != ed.subjectId) {
+                    register("book_${ed.gradeId}_${alias}$partSuffix", ed)
+                }
+            }
+        }
+
+        return keyToEditions.map { (legacyKey, group) ->
             if (group.size == 1) {
                 LegacyBookMappingEntity(
                     legacyBookId = legacyKey,

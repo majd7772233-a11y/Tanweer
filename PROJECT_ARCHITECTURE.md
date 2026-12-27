@@ -61,7 +61,7 @@
 - CI يستخدم JDK 21.
 - compileSdk 36، minSdk 23، targetSdk 36.
 - Java/Kotlin bytecode target 11.
-- Room schema version 33.
+- Room schema version 34.
 - dependency versions محفوظة في gradle/libs.versions.toml.
 - التطبيق يحمل التطبيق نفسه في Debug وRelease. لا يوجد source set لبيئة Staging.
 
@@ -75,7 +75,8 @@
 - app/src/main/java/com/magd/tanweer/data/repository/: عمليات المجال وربط البيانات المحلية والبعيدة.
 - app/src/main/java/com/magd/tanweer/data/sync/: تنسيق Outbox والمزامنة.
 - app/src/main/java/com/magd/tanweer/data/simulations/: كتالوج المحاكاة وتنزيلها والتحقق منها.
-- app/src/main/java/com/magd/tanweer/data/pdf/: إدارة الكتب والملفات وPDF.
+- app/src/main/java/com/magd/tanweer/data/pdf/: إدارة الكتب والملفات وPDF (مع تحقق `SHA-256` والحجم قبل قبول الملفات المخبّأة).
+- app/src/main/java/com/magd/tanweer/data/tanboard/: السبورة التفاعلية ومخزن اللقطات المحلية المضغوطة غير الفاقدة للبيانات (`TanBoardSnapshotCodec`).
 - app/src/main/java/com/magd/tanweer/util/: سياسات ومساعدات مشتركة.
 - app/src/test/: اختبارات JVM وRobolectric والسياسات والواجهات.
 - app/src/androidTest/: اختبارات Android instrumentation.
@@ -90,6 +91,15 @@
 - يجب التحقق من generation/version وسلامة لقطة الخادم قبل إرسال تغييرات قديمة أو استبدال snapshot محلي.
 - الحالات غير المكتملة أو Offline/Error لا يجوز عرضها كنجاح تحقق من الخادم.
 - يجب الحفاظ على Pending/Syncing/Failed وفق السياسات الحالية وعدم فقد عناصر Outbox عند refresh.
+
+### مكتبة الكتب المدرسية (Catalog v2) والسبورة المحلية
+
+- يستخدم التطبيق كتالوج `app/src/main/assets/books/catalog.v2.json` المحدّث (**362 كتاباً**، **203 عائلة كتاب**، الصفوف 0–12) ضمن المنهج الوطني اليمني الموحّد (`yemen-national-curriculum`).
+- يجمع `book_family_id` طبعات الكتاب نفسه؛ «نسخة الغلاف 2017» و«نسخة الغلاف 2014» هما نسختا غلاف للمنهج نفسه وليستا منهجين منفصلين، بينما يظل `books-v1` مخفياً ولا يُعرض كطبعة مستقلة.
+- يتم التمييز الصريح بين الكتاب المفرد، والكتب ذات الجزأين (`part_number = 1 / 2`)، والنسخة الكاملة المدمجة (`volume_kind = "combined_full_copy"`) أو غير المقسّمة (`unsegmented_complete`) دون اختراع رقم جزء ثالث أو دمج الأجزاء.
+- تبقى هوية كل قراءة وتنزيل وتقدّم وملاحظات ورسوم وإحصائيات قراءة (`tanweer_book_reading_stats`) معزولة حسب `userId` و`editionId`، مع فصل تفضيل التثبيت لكل مستخدم (`UserBookFlagEntity.isPinnedOffline`) عن حالة الملف المحلي العام (`DownloadedEditionFileEntity.isPinnedOffline`).
+- يفرض `CatalogV2ParserAndValidator` وجود `sha256` (64 محرف hex) و`size_bytes > 0` كشروط إلزامية، ويُنفَّذ التحديث من الشبكة بشكل مشروط (`ETag`/`Last-Modified`/`contentHash`) عند دخول المكتبة/مدير التخزين مع جدولة `BookCatalogSyncWorker.schedulePeriodicRefresh` في إقلاع التطبيق.
+- في TanBoard، تبقى اللقطات المحلية مستقلة عن غرف Spahboard الخارجية (`externalSyncsLocalSnapshot: false`)؛ اللقطات التي تتجاوز 512 KiB تُضغط محلياً دون فقدان عبر `TanBoardSnapshotCodec` (GZIP+Base64، حتى 4 MiB خام / 1 MiB مخزّن) وتُوسَم `LOCAL_SAVED` (`LOCAL_ONLY_OVERSIZED`) دون حذف أو فشل صامت.
 
 ### إعدادات البناء
 

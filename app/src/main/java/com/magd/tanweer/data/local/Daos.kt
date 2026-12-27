@@ -584,29 +584,350 @@ interface BookReadingDao {
     @Query("SELECT COUNT(*) FROM book_reading_state WHERE userId = '__legacy_unassigned__'")
     suspend fun countLegacyUnassignedReadingStates(): Int
 
-    @Query("UPDATE OR IGNORE book_reading_state SET userId = :targetUserId WHERE userId = '__legacy_unassigned__'")
-    suspend fun claimLegacyReadingStates(targetUserId: String)
+    @Query("SELECT COUNT(*) FROM book_bookmarks WHERE userId = '__legacy_unassigned__'")
+    suspend fun countLegacyUnassignedBookmarks(): Int
 
-    @Query("UPDATE book_bookmarks SET userId = :targetUserId WHERE userId = '__legacy_unassigned__'")
-    suspend fun claimLegacyBookmarks(targetUserId: String)
+    @Query("SELECT COUNT(*) FROM book_notes WHERE userId = '__legacy_unassigned__'")
+    suspend fun countLegacyUnassignedNotes(): Int
 
-    @Query("UPDATE book_notes SET userId = :targetUserId WHERE userId = '__legacy_unassigned__'")
-    suspend fun claimLegacyNotes(targetUserId: String)
+    @Query("SELECT COUNT(*) FROM book_vocabulary WHERE userId = '__legacy_unassigned__'")
+    suspend fun countLegacyUnassignedVocabulary(): Int
 
-    @Query("UPDATE book_vocabulary SET userId = :targetUserId WHERE userId = '__legacy_unassigned__'")
-    suspend fun claimLegacyVocabulary(targetUserId: String)
+    @Query("SELECT COUNT(*) FROM book_drawings WHERE userId = '__legacy_unassigned__'")
+    suspend fun countLegacyUnassignedDrawings(): Int
 
-    @Query("UPDATE book_drawings SET userId = :targetUserId WHERE userId = '__legacy_unassigned__'")
-    suspend fun claimLegacyDrawings(targetUserId: String)
+    @Query(
+        """
+        SELECT (
+            (SELECT COUNT(*) FROM book_reading_state WHERE userId = '__legacy_unassigned__') +
+            (SELECT COUNT(*) FROM book_bookmarks WHERE userId = '__legacy_unassigned__') +
+            (SELECT COUNT(*) FROM book_notes WHERE userId = '__legacy_unassigned__') +
+            (SELECT COUNT(*) FROM book_vocabulary WHERE userId = '__legacy_unassigned__') +
+            (SELECT COUNT(*) FROM book_drawings WHERE userId = '__legacy_unassigned__')
+        )
+        """
+    )
+    suspend fun countLegacyUnassignedAllRecords(): Int
 
+    @Query("SELECT editionId FROM book_editions WHERE snapshotId = (SELECT snapshotId FROM book_catalog_snapshots WHERE isActive = 1 LIMIT 1)")
+    suspend fun getActiveEditionIds(): List<String>
+
+    @Query("SELECT * FROM legacy_book_id_mappings WHERE mappingStatus = 'CONFIRMED' AND confirmedEditionId IS NOT NULL")
+    suspend fun getConfirmedLegacyMappings(): List<LegacyBookMappingEntity>
+
+    @Query("SELECT * FROM book_reading_state WHERE userId = '__legacy_unassigned__'")
+    suspend fun getLegacyReadingStates(): List<BookReadingStateEntity>
+
+    @Query("SELECT * FROM book_reading_state WHERE userId = '__legacy_unassigned__' AND bookId = :bookId LIMIT 1")
+    suspend fun getLegacyReadingStateForBook(bookId: String): BookReadingStateEntity?
+
+    @Query("DELETE FROM book_reading_state WHERE userId = '__legacy_unassigned__' AND bookId = :bookId")
+    suspend fun deleteLegacyReadingState(bookId: String)
+
+    @Query("SELECT * FROM book_reading_state WHERE userId = :userId")
+    suspend fun getAllReadingStatesForUserSync(userId: String): List<BookReadingStateEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertReadingStateIfAbsent(state: BookReadingStateEntity): Long
+
+    @Query("SELECT * FROM book_bookmarks WHERE userId = '__legacy_unassigned__'")
+    suspend fun getLegacyBookmarks(): List<BookBookmarkEntity>
+
+    @Query("SELECT * FROM book_bookmarks WHERE userId = '__legacy_unassigned__' AND bookId = :bookId")
+    suspend fun getLegacyBookmarksForBook(bookId: String): List<BookBookmarkEntity>
+
+    @Query("SELECT * FROM book_bookmarks WHERE userId = :userId")
+    suspend fun getAllBookmarksForUserSync(userId: String): List<BookBookmarkEntity>
+
+    @Query("SELECT * FROM book_bookmarks WHERE userId = :userId AND bookId = :bookId AND pageIndex = :pageIndex AND title = :title LIMIT 1")
+    suspend fun findBookmarkDuplicate(userId: String, bookId: String, pageIndex: Int, title: String): BookBookmarkEntity?
+
+    @Query("UPDATE book_bookmarks SET userId = :targetUserId, bookId = :targetBookId, editionId = :targetEditionId WHERE id = :id")
+    suspend fun migrateBookmark(id: String, targetUserId: String, targetBookId: String, targetEditionId: String)
+
+    @Query("SELECT * FROM book_notes WHERE userId = '__legacy_unassigned__'")
+    suspend fun getLegacyNotes(): List<BookNoteEntity>
+
+    @Query("SELECT * FROM book_notes WHERE userId = '__legacy_unassigned__' AND bookId = :bookId")
+    suspend fun getLegacyNotesForBook(bookId: String): List<BookNoteEntity>
+
+    @Query("SELECT * FROM book_notes WHERE userId = :userId")
+    suspend fun getAllNotesForUserSync(userId: String): List<BookNoteEntity>
+
+    @Query("SELECT * FROM book_notes WHERE userId = :userId AND bookId = :bookId AND pageIndex = :pageIndex AND noteText = :noteText LIMIT 1")
+    suspend fun findNoteDuplicate(userId: String, bookId: String, pageIndex: Int, noteText: String): BookNoteEntity?
+
+    @Query("UPDATE book_notes SET userId = :targetUserId, bookId = :targetBookId, editionId = :targetEditionId WHERE id = :id")
+    suspend fun migrateNote(id: String, targetUserId: String, targetBookId: String, targetEditionId: String)
+
+    @Query("SELECT * FROM book_vocabulary WHERE userId = '__legacy_unassigned__'")
+    suspend fun getLegacyVocabulary(): List<BookVocabularyEntity>
+
+    @Query("SELECT * FROM book_vocabulary WHERE userId = '__legacy_unassigned__' AND bookId = :bookId")
+    suspend fun getLegacyVocabularyForBook(bookId: String): List<BookVocabularyEntity>
+
+    @Query("SELECT * FROM book_vocabulary WHERE userId = :userId")
+    suspend fun getAllVocabularyForUserSync(userId: String): List<BookVocabularyEntity>
+
+    @Query("SELECT * FROM book_vocabulary WHERE userId = :userId AND bookId = :bookId AND pageIndex = :pageIndex AND word = :word AND meaning = :meaning LIMIT 1")
+    suspend fun findVocabularyDuplicate(userId: String, bookId: String, pageIndex: Int, word: String, meaning: String): BookVocabularyEntity?
+
+    @Query("UPDATE book_vocabulary SET userId = :targetUserId, bookId = :targetBookId, editionId = :targetEditionId WHERE id = :id")
+    suspend fun migrateVocabulary(id: String, targetUserId: String, targetBookId: String, targetEditionId: String)
+
+    @Query("SELECT * FROM book_drawings WHERE userId = '__legacy_unassigned__'")
+    suspend fun getLegacyDrawings(): List<BookDrawingEntity>
+
+    @Query("SELECT * FROM book_drawings WHERE userId = '__legacy_unassigned__' AND bookId = :bookId")
+    suspend fun getLegacyDrawingsForBook(bookId: String): List<BookDrawingEntity>
+
+    @Query("SELECT * FROM book_drawings WHERE userId = :userId")
+    suspend fun getAllDrawingsForUserSync(userId: String): List<BookDrawingEntity>
+
+    @Query("SELECT * FROM book_drawings WHERE userId = :userId AND bookId = :bookId AND pageIndex = :pageIndex LIMIT 1")
+    suspend fun findDrawingForUserPage(userId: String, bookId: String, pageIndex: Int): BookDrawingEntity?
+
+    @Query("UPDATE book_drawings SET userId = :targetUserId, bookId = :targetBookId, editionId = :targetEditionId WHERE id = :id")
+    suspend fun migrateDrawing(id: String, targetUserId: String, targetBookId: String, targetEditionId: String)
+
+    /**
+     * Merges a single legacy ReadingState into an existing user ReadingState:
+     * - Cumulative counters (`totalStudySeconds`, `uniquePagesCount`) ALWAYS take `maxOf` independently of timestamp.
+     * - Reading position & preferences (`lastPage`, `zoom`, `theme`, `lastReadAt`) come from the newest `lastReadAt`.
+     */
+    private fun mergeReadingStateEntities(
+        existing: BookReadingStateEntity,
+        legacy: BookReadingStateEntity,
+        targetEditionId: String
+    ): BookReadingStateEntity {
+        val mergedStudySeconds = maxOf(existing.totalStudySeconds, legacy.totalStudySeconds)
+        val mergedUniquePages = maxOf(existing.uniquePagesCount, legacy.uniquePagesCount)
+        val preferLegacyPosition = legacy.lastReadAt > existing.lastReadAt
+        return if (preferLegacyPosition) {
+            existing.copy(
+                lastPage = legacy.lastPage,
+                zoom = legacy.zoom,
+                theme = legacy.theme,
+                totalStudySeconds = mergedStudySeconds,
+                uniquePagesCount = mergedUniquePages,
+                lastReadAt = legacy.lastReadAt,
+                editionId = existing.editionId.ifBlank { legacy.editionId.ifBlank { targetEditionId } }
+            )
+        } else {
+            existing.copy(
+                totalStudySeconds = mergedStudySeconds,
+                uniquePagesCount = mergedUniquePages,
+                editionId = existing.editionId.ifBlank { legacy.editionId.ifBlank { targetEditionId } }
+            )
+        }
+    }
+
+    /**
+     * Claims all CONFIRMED legacy records (or records whose bookId already matches an active v2 editionId).
+     * AMBIGUOUS / unmapped legacy records remain safely under `__legacy_unassigned__` until the user
+     * explicitly selects an edition or archives them into their accessible legacy archive.
+     * Returns the number of legacy rows still awaiting manual review.
+     */
     @Transaction
-    suspend fun claimAllLegacyRecordsForUser(targetUserId: String) {
+    suspend fun claimAllLegacyRecordsForUser(targetUserId: String): Int {
         require(targetUserId.isNotBlank() && targetUserId != LEGACY_UNASSIGNED_USER_ID)
-        claimLegacyReadingStates(targetUserId)
-        claimLegacyBookmarks(targetUserId)
-        claimLegacyNotes(targetUserId)
-        claimLegacyVocabulary(targetUserId)
-        claimLegacyDrawings(targetUserId)
+        val confirmedMap = getConfirmedLegacyMappings()
+            .mapNotNull { mapping ->
+                mapping.confirmedEditionId?.takeIf { it.isNotBlank() }?.let { mapping.legacyBookId to it }
+            }
+            .toMap()
+        val activeEditionIds = getActiveEditionIds().toSet()
+
+        fun resolveConfirmedEdition(rawBookId: String): String? {
+            confirmedMap[rawBookId]?.let { return it }
+            if (rawBookId in activeEditionIds) return rawBookId
+            return null
+        }
+
+        // 1. Reading states
+        for (legacy in getLegacyReadingStates()) {
+            val targetEditionId = resolveConfirmedEdition(legacy.bookId) ?: continue
+            val existing = getReadingStateSyncForUser(targetEditionId, targetUserId)
+            if (existing == null) {
+                insertReadingStateIfAbsent(
+                    legacy.copy(
+                        userId = targetUserId,
+                        bookId = targetEditionId,
+                        editionId = targetEditionId
+                    )
+                )
+            } else {
+                saveReadingState(mergeReadingStateEntities(existing, legacy, targetEditionId))
+            }
+            deleteLegacyReadingState(legacy.bookId)
+        }
+
+        // 2. Bookmarks
+        for (bm in getLegacyBookmarks()) {
+            val targetEditionId = resolveConfirmedEdition(bm.bookId) ?: continue
+            val duplicate = findBookmarkDuplicate(targetUserId, targetEditionId, bm.pageIndex, bm.title)
+            if (duplicate != null) {
+                deleteBookmark(bm.id)
+            } else {
+                migrateBookmark(bm.id, targetUserId, targetEditionId, targetEditionId)
+            }
+        }
+
+        // 3. Notes
+        for (note in getLegacyNotes()) {
+            val targetEditionId = resolveConfirmedEdition(note.bookId) ?: continue
+            val duplicate = findNoteDuplicate(targetUserId, targetEditionId, note.pageIndex, note.noteText)
+            if (duplicate != null) {
+                deleteNote(note.id)
+            } else {
+                migrateNote(note.id, targetUserId, targetEditionId, targetEditionId)
+            }
+        }
+
+        // 4. Vocabulary
+        for (vocab in getLegacyVocabulary()) {
+            val targetEditionId = resolveConfirmedEdition(vocab.bookId) ?: continue
+            val duplicate = findVocabularyDuplicate(targetUserId, targetEditionId, vocab.pageIndex, vocab.word, vocab.meaning)
+            if (duplicate != null) {
+                deleteVocabulary(vocab.id)
+            } else {
+                migrateVocabulary(vocab.id, targetUserId, targetEditionId, targetEditionId)
+            }
+        }
+
+        // 5. Drawings
+        for (drawing in getLegacyDrawings()) {
+            val targetEditionId = resolveConfirmedEdition(drawing.bookId) ?: continue
+            val existing = findDrawingForUserPage(targetUserId, targetEditionId, drawing.pageIndex)
+            if (existing == null) {
+                migrateDrawing(drawing.id, targetUserId, targetEditionId, targetEditionId)
+            } else if (drawing.updatedAt > existing.updatedAt) {
+                saveDrawing(existing.copy(strokesJson = drawing.strokesJson, updatedAt = drawing.updatedAt))
+                clearDrawingForPageForUser(drawing.bookId, drawing.pageIndex, LEGACY_UNASSIGNED_USER_ID)
+            } else {
+                clearDrawingForPageForUser(drawing.bookId, drawing.pageIndex, LEGACY_UNASSIGNED_USER_ID)
+            }
+        }
+
+        return countLegacyUnassignedAllRecords()
+    }
+
+    /**
+     * Explicitly migrates all legacy records for [legacyBookId] (whether unassigned or previously
+     * kept in the user's legacy archive) into [chosenEditionId] using the same lossless merge rules.
+     */
+    @Transaction
+    suspend fun resolveLegacyBookToEdition(
+        legacyBookId: String,
+        targetUserId: String,
+        chosenEditionId: String
+    ) {
+        require(targetUserId.isNotBlank() && targetUserId != LEGACY_UNASSIGNED_USER_ID)
+        require(legacyBookId.isNotBlank() && chosenEditionId.isNotBlank())
+
+        val sourceUsers = listOf(LEGACY_UNASSIGNED_USER_ID, targetUserId)
+        for (srcUser in sourceUsers) {
+            if (srcUser == targetUserId && legacyBookId == chosenEditionId) continue
+
+            val legacyState = getReadingStateSyncForUser(legacyBookId, srcUser)
+            if (legacyState != null) {
+                val existing = getReadingStateSyncForUser(chosenEditionId, targetUserId)
+                if (existing == null) {
+                    insertReadingStateIfAbsent(
+                        legacyState.copy(
+                            userId = targetUserId,
+                            bookId = chosenEditionId,
+                            editionId = chosenEditionId
+                        )
+                    )
+                } else {
+                    saveReadingState(mergeReadingStateEntities(existing, legacyState, chosenEditionId))
+                }
+                if (srcUser == LEGACY_UNASSIGNED_USER_ID) {
+                    deleteLegacyReadingState(legacyBookId)
+                } else {
+                    deleteReadingStateForUser(legacyBookId, targetUserId)
+                }
+            }
+
+            val bms = if (srcUser == LEGACY_UNASSIGNED_USER_ID) {
+                getLegacyBookmarksForBook(legacyBookId)
+            } else {
+                getAllBookmarksForUserSync(targetUserId).filter { it.bookId == legacyBookId }
+            }
+            for (bm in bms) {
+                val dup = findBookmarkDuplicate(targetUserId, chosenEditionId, bm.pageIndex, bm.title)
+                if (dup != null && dup.id != bm.id) deleteBookmark(bm.id)
+                else migrateBookmark(bm.id, targetUserId, chosenEditionId, chosenEditionId)
+            }
+
+            val notes = if (srcUser == LEGACY_UNASSIGNED_USER_ID) {
+                getLegacyNotesForBook(legacyBookId)
+            } else {
+                getAllNotesForUserSync(targetUserId).filter { it.bookId == legacyBookId }
+            }
+            for (note in notes) {
+                val dup = findNoteDuplicate(targetUserId, chosenEditionId, note.pageIndex, note.noteText)
+                if (dup != null && dup.id != note.id) deleteNote(note.id)
+                else migrateNote(note.id, targetUserId, chosenEditionId, chosenEditionId)
+            }
+
+            val vocabs = if (srcUser == LEGACY_UNASSIGNED_USER_ID) {
+                getLegacyVocabularyForBook(legacyBookId)
+            } else {
+                getAllVocabularyForUserSync(targetUserId).filter { it.bookId == legacyBookId }
+            }
+            for (vocab in vocabs) {
+                val dup = findVocabularyDuplicate(targetUserId, chosenEditionId, vocab.pageIndex, vocab.word, vocab.meaning)
+                if (dup != null && dup.id != vocab.id) deleteVocabulary(vocab.id)
+                else migrateVocabulary(vocab.id, targetUserId, chosenEditionId, chosenEditionId)
+            }
+
+            val drawings = if (srcUser == LEGACY_UNASSIGNED_USER_ID) {
+                getLegacyDrawingsForBook(legacyBookId)
+            } else {
+                getAllDrawingsForUserSync(targetUserId).filter { it.bookId == legacyBookId }
+            }
+            for (drawing in drawings) {
+                val existing = findDrawingForUserPage(targetUserId, chosenEditionId, drawing.pageIndex)
+                if (existing == null || existing.id == drawing.id) {
+                    migrateDrawing(drawing.id, targetUserId, chosenEditionId, chosenEditionId)
+                } else if (drawing.updatedAt > existing.updatedAt) {
+                    saveDrawing(existing.copy(strokesJson = drawing.strokesJson, updatedAt = drawing.updatedAt))
+                    clearDrawingForPageForUser(legacyBookId, drawing.pageIndex, srcUser)
+                } else {
+                    clearDrawingForPageForUser(legacyBookId, drawing.pageIndex, srcUser)
+                }
+            }
+        }
+    }
+
+    @Query("DELETE FROM book_reading_state WHERE userId = :userId AND bookId = :bookId")
+    suspend fun deleteReadingStateForUser(bookId: String, userId: String)
+
+    /**
+     * Moves an unresolved legacy book's records under [targetUserId] keeping its original [legacyBookId]
+     * so it remains visible and re-linkable inside the user's Accessible Legacy Archive without losing data.
+     */
+    @Transaction
+    suspend fun keepLegacyBookAccessibleInArchive(legacyBookId: String, targetUserId: String) {
+        require(targetUserId.isNotBlank() && targetUserId != LEGACY_UNASSIGNED_USER_ID)
+        require(legacyBookId.isNotBlank())
+
+        val legacyState = getLegacyReadingStateForBook(legacyBookId)
+        if (legacyState != null) {
+            val existing = getReadingStateSyncForUser(legacyBookId, targetUserId)
+            if (existing == null) {
+                insertReadingStateIfAbsent(legacyState.copy(userId = targetUserId, bookId = legacyBookId, editionId = legacyBookId))
+            } else {
+                saveReadingState(mergeReadingStateEntities(existing, legacyState, legacyBookId))
+            }
+            deleteLegacyReadingState(legacyBookId)
+        }
+        getLegacyBookmarksForBook(legacyBookId).forEach { migrateBookmark(it.id, targetUserId, legacyBookId, legacyBookId) }
+        getLegacyNotesForBook(legacyBookId).forEach { migrateNote(it.id, targetUserId, legacyBookId, legacyBookId) }
+        getLegacyVocabularyForBook(legacyBookId).forEach { migrateVocabulary(it.id, targetUserId, legacyBookId, legacyBookId) }
+        getLegacyDrawingsForBook(legacyBookId).forEach { migrateDrawing(it.id, targetUserId, legacyBookId, legacyBookId) }
     }
 }
 

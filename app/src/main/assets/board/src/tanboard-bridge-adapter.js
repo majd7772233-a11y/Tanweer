@@ -862,39 +862,53 @@
     }
 
     var bytes = utf8ByteLength(json);
+    var useOversizedLocalPath = false;
     if (bytes > MAX_SNAPSHOT_BYTES) {
-      state.lastSaveError = 'PAYLOAD_TOO_LARGE';
-      if (typeof host.reportSaveSkipped === 'function') {
-        try { host.reportSaveSkipped(reqId, 'PAYLOAD_TOO_LARGE'); } catch (_) {}
-      }
-      var dispatchTooLarge = function (gzipBytes) {
-        var detail = {
-          requestId: reqId,
-          ok: false,
-          error: 'PAYLOAD_TOO_LARGE',
-          byteLength: bytes,
-          gzipBytes: gzipBytes,
-          maxBytes: MAX_SNAPSHOT_BYTES
+      if (typeof host.saveOversizedBoardStateAsync === 'function') {
+        useOversizedLocalPath = true;
+        document.dispatchEvent(new CustomEvent('tanboard:snapshot-too-large', {
+          detail: {
+            requestId: reqId,
+            ok: true,
+            mode: 'LOCAL_COMPRESSED',
+            byteLength: bytes,
+            maxBytes: MAX_SNAPSHOT_BYTES
+          }
+        }));
+      } else {
+        state.lastSaveError = 'PAYLOAD_TOO_LARGE';
+        if (typeof host.reportSaveSkipped === 'function') {
+          try { host.reportSaveSkipped(reqId, 'PAYLOAD_TOO_LARGE'); } catch (_) {}
+        }
+        var dispatchTooLarge = function (gzipBytes) {
+          var detail = {
+            requestId: reqId,
+            ok: false,
+            error: 'PAYLOAD_TOO_LARGE',
+            byteLength: bytes,
+            gzipBytes: gzipBytes,
+            maxBytes: MAX_SNAPSHOT_BYTES
+          };
+          document.dispatchEvent(new CustomEvent('tanboard:snapshot-too-large', { detail: detail }));
+          document.dispatchEvent(new CustomEvent('tanboard:save-ack', { detail: detail }));
         };
-        document.dispatchEvent(new CustomEvent('tanboard:snapshot-too-large', { detail: detail }));
-        document.dispatchEvent(new CustomEvent('tanboard:save-ack', { detail: detail }));
-      };
-      if (typeof CompressionStream === 'function' && typeof Blob === 'function' && typeof Response === 'function') {
-        try {
-          var cs = new CompressionStream('gzip');
-          var compressedStream = new Blob([json]).stream().pipeThrough(cs);
-          new Response(compressedStream).arrayBuffer().then(function (buf) {
-            dispatchTooLarge(buf.byteLength);
-          }).catch(function () {
+        if (typeof CompressionStream === 'function' && typeof Blob === 'function' && typeof Response === 'function') {
+          try {
+            var cs = new CompressionStream('gzip');
+            var compressedStream = new Blob([json]).stream().pipeThrough(cs);
+            new Response(compressedStream).arrayBuffer().then(function (buf) {
+              dispatchTooLarge(buf.byteLength);
+            }).catch(function () {
+              dispatchTooLarge(null);
+            });
+          } catch (_) {
             dispatchTooLarge(null);
-          });
-        } catch (_) {
+          }
+        } else {
           dispatchTooLarge(null);
         }
-      } else {
-        dispatchTooLarge(null);
+        return Promise.resolve({ ok: false, requestId: reqId, error: 'PAYLOAD_TOO_LARGE', byteLength: bytes });
       }
-      return Promise.resolve({ ok: false, requestId: reqId, error: 'PAYLOAD_TOO_LARGE', byteLength: bytes });
     }
 
     if (pendingSaves[reqId] && pendingSaves[reqId].promise) {
@@ -910,7 +924,12 @@
       pendingSaves[reqId] = { resolve: resolve, timer: timer, promise: null, boardId: targetBoardId };
 
       try {
-        if (typeof host.saveBoardStateAsync === 'function') {
+        if (useOversizedLocalPath && typeof host.saveOversizedBoardStateAsync === 'function') {
+          var acceptedOversized = host.saveOversizedBoardStateAsync(reqId, targetBoardId, json);
+          if (!acceptedOversized) {
+            resolvePendingSave(reqId, false, 'PAYLOAD_TOO_LARGE');
+          }
+        } else if (typeof host.saveBoardStateAsync === 'function') {
           var accepted = host.saveBoardStateAsync(reqId, targetBoardId, json);
           if (!accepted) {
             resolvePendingSave(reqId, false, 'REJECTED_BY_HOST');
