@@ -93,6 +93,7 @@
     online: true,
     dirty: false,
     saving: false,
+    saveBlocked: false,
     lastSaveError: ''
   };
 
@@ -104,9 +105,14 @@
   var originalTextNodes = typeof WeakMap === 'function' ? new WeakMap() : null;
   var pendingSnapshotToRestore = null;
   var restoreRetryTimer = null;
+  var activeRestoreTimeoutIds = [];
   var activeLoadRequestId = '';
+  var loadEpoch = 0;
+  var activeLoadSession = null;
   var fontScaleObserver = null;
   var fontScaleDebounceTimer = null;
+  var MAX_SAFE_INDEX = 2147483647;
+  var MAX_SAFE_JSON_INTEGER = 9007199254740991;
   var BOARD_LOCAL_STORAGE_KEYS = ['tanboard_pages', 'sapah_board_pages', 'boardState'];
   var SNAPSHOT_ARRAY_KEYS = ['pages', 'objects', 'pdfSlides', 'strokes', 'shapes'];
   var SNAPSHOT_INT_KEYS = ['currentPageIndex', 'currentSlideIndex'];
@@ -718,11 +724,11 @@
         };
       }
       if (data === null || data === undefined) {
-        var lsKeys = ['tanboard_pages', 'sapah_board_pages', 'boardState'];
-        for (var i = 0; i < lsKeys.length; i++) {
-          var raw = localStorage.getItem(lsKeys[i]);
-          if (raw) {
-            data = { storageKey: lsKeys[i], raw: raw };
+        for (var i = 0; i < BOARD_LOCAL_STORAGE_KEYS.length; i++) {
+          var lsKey = BOARD_LOCAL_STORAGE_KEYS[i];
+          var raw = localStorage.getItem(lsKey);
+          if (raw && validateStorageWrapperRaw(raw).ok) {
+            data = { storageKey: lsKey, raw: raw };
             break;
           }
         }
@@ -737,21 +743,80 @@
   }
 
   function clearRestoreTimers() {
-    if (restoreRetryTimer) {
+    if (restoreRetryTimer !== null && restoreRetryTimer !== undefined) {
       clearInterval(restoreRetryTimer);
       restoreRetryTimer = null;
     }
+    for (var ti = 0; ti < activeRestoreTimeoutIds.length; ti++) {
+      clearTimeout(activeRestoreTimeoutIds[ti]);
+    }
+    activeRestoreTimeoutIds = [];
     pendingSnapshotToRestore = null;
+  }
+
+  function getPendingTimerCount() {
+    return activeRestoreTimeoutIds.length +
+      (restoreRetryTimer !== null && restoreRetryTimer !== undefined ? 1 : 0);
+  }
+
+  function removeTrackedTimeout(timerId) {
+    var idx = activeRestoreTimeoutIds.indexOf(timerId);
+    if (idx !== -1) {
+      activeRestoreTimeoutIds.splice(idx, 1);
+    }
   }
 
   function isPlainObject(val) {
     return val !== null && typeof val === 'object' && !Array.isArray(val);
   }
 
-  function validateSnapshotObject(parsed) {
+  function isNonNegativeInteger(val, maxInclusive) {
+    if (typeof val !== 'number' || !Number.isFinite(val)) return false;
+    if (val < 0 || val > maxInclusive) return false;
+    return Math.floor(val) === val;
+  }
+
+  function isFiniteSafeNumber(val) {
+    return typeof val === 'number' && Number.isFinite(val) && Math.abs(val) <= MAX_SAFE_JSON_INTEGER;
+  }
+
+  function validateStorageWrapperRaw(raw) {
+    if (typeof raw !== 'string') {
+      return { ok: false, error: 'INVALID_STORAGE_WRAPPER', inner: null };
+    }
+    var trimmed = raw.trim();
+    if (!trimmed || trimmed === 'null') {
+      return { ok: false, error: 'INVALID_STORAGE_WRAPPER', inner: null };
+    }
+    var inner = null;
+    try {
+      inner = JSON.parse(trimmed);
+    } catch (_) {
+      return { ok: false, error: 'INVALID_STORAGE_WRAPPER', inner: null };
+    }
+    if (isPlainObject(inner)) {
+      var innerCheck = validateSnapshotObject(inner, { allowStorageWrapper: false });
+      if (!innerCheck.ok) {
+        return { ok: false, error: 'INVALID_STORAGE_WRAPPER', inner: null };
+      }
+      return { ok: true, error: '', inner: inner };
+    }
+    if (Array.isArray(inner)) {
+      for (var i = 0; i < inner.length; i++) {
+        if (!isPlainObject(inner[i])) {
+          return { ok: false, error: 'INVALID_STORAGE_WRAPPER', inner: null };
+        }
+      }
+      return { ok: true, error: '', inner: inner };
+    }
+    return { ok: false, error: 'INVALID_STORAGE_WRAPPER', inner: null };
+  }
+
+  function validateSnapshotObject(parsed, options) {
     if (!isPlainObject(parsed)) {
       return { ok: false, error: 'INVALID_STRUCTURE' };
     }
+    var allowStorageWrapper = !options || options.allowStorageWrapper !== false;
     var keys = Object.keys(parsed);
     if (keys.length === 0) {
       return { ok: true, error: '' };
@@ -776,16 +841,16 @@
         return { ok: false, error: 'INVALID_FIELD_TYPE' };
       }
       if (SNAPSHOT_INT_KEYS.indexOf(k) !== -1) {
-        if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) {
+        if (!isNonNegativeInteger(v, MAX_SAFE_INDEX)) {
           return { ok: false, error: 'INVALID_FIELD_TYPE' };
         }
       }
       if (k === 'version') {
-        if (typeof v !== 'string' && (typeof v !== 'number' || !Number.isFinite(v))) {
+        if (typeof v !== 'string' && !isFiniteSafeNumber(v)) {
           return { ok: false, error: 'INVALID_FIELD_TYPE' };
         }
       } else if (k === 'updatedAt') {
-        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
+        if (!isNonNegativeInteger(v, MAX_SAFE_JSON_INTEGER)) {
           return { ok: false, error: 'INVALID_FIELD_TYPE' };
         }
       } else if (k === 'viewport') {
@@ -810,13 +875,15 @@
     var hasStorageKey = Object.prototype.hasOwnProperty.call(parsed, 'storageKey');
     var hasRaw = Object.prototype.hasOwnProperty.call(parsed, 'raw');
     if (hasStorageKey || hasRaw) {
-      if (!hasStorageKey || !hasRaw) {
+      if (!allowStorageWrapper || !hasStorageKey || !hasRaw) {
         return { ok: false, error: 'INVALID_STORAGE_WRAPPER' };
       }
-      if (typeof parsed.storageKey !== 'string' || !parsed.storageKey.trim()) {
+      if (typeof parsed.storageKey !== 'string' ||
+          BOARD_LOCAL_STORAGE_KEYS.indexOf(parsed.storageKey) === -1) {
         return { ok: false, error: 'INVALID_STORAGE_WRAPPER' };
       }
-      if (typeof parsed.raw !== 'string') {
+      var rawValidation = validateStorageWrapperRaw(parsed.raw);
+      if (!rawValidation.ok) {
         return { ok: false, error: 'INVALID_STORAGE_WRAPPER' };
       }
       return { ok: true, error: '' };
@@ -870,22 +937,53 @@
     }
   }
 
+  function verifyEmptyArrayProp(obj, prop, notEmptyCode, invalidTypeCode, remaining) {
+    if (typeof obj[prop] !== 'undefined') {
+      if (!Array.isArray(obj[prop])) {
+        remaining.push(invalidTypeCode);
+      } else if (obj[prop].length > 0) {
+        remaining.push(notEmptyCode);
+      }
+    }
+  }
+
   function verifyBoardStateEmpty(errors) {
     var remaining = [];
-    if (pendingSnapshotToRestore !== null || restoreRetryTimer !== null) {
+    if (pendingSnapshotToRestore !== null || restoreRetryTimer !== null || activeRestoreTimeoutIds.length > 0) {
       remaining.push('PENDING_RESTORE_ACTIVE');
     }
     if (state.dirty !== false) {
       remaining.push('STATE_STILL_DIRTY');
     }
+    if (state.saving !== false || Object.keys(pendingSaves).length > 0) {
+      remaining.push('PENDING_SAVES_NOT_EMPTY');
+    }
     try {
       var sm = window.stateManager;
       if (sm && typeof sm === 'object') {
-        if (Array.isArray(sm.objects) && sm.objects.length > 0) remaining.push('STATE_MANAGER_OBJECTS_NOT_EMPTY');
-        if (Array.isArray(sm.pdfSlides) && sm.pdfSlides.length > 0) remaining.push('STATE_MANAGER_SLIDES_NOT_EMPTY');
-        if (typeof sm.currentSlideIndex === 'number' && sm.currentSlideIndex !== 0) remaining.push('STATE_MANAGER_SLIDE_INDEX_NOT_ZERO');
-        if (sm.sm && typeof sm.sm === 'object' && Array.isArray(sm.sm.objects) && sm.sm.objects.length > 0) {
-          remaining.push('SHAPES_MANAGER_OBJECTS_NOT_EMPTY');
+        verifyEmptyArrayProp(sm, 'objects', 'STATE_MANAGER_OBJECTS_NOT_EMPTY', 'STATE_MANAGER_OBJECTS_INVALID_TYPE', remaining);
+        verifyEmptyArrayProp(sm, 'pdfSlides', 'STATE_MANAGER_SLIDES_NOT_EMPTY', 'STATE_MANAGER_SLIDES_INVALID_TYPE', remaining);
+        verifyEmptyArrayProp(sm, 'undoStack', 'STATE_MANAGER_UNDO_NOT_EMPTY', 'STATE_MANAGER_UNDO_INVALID_TYPE', remaining);
+        verifyEmptyArrayProp(sm, 'redoStack', 'STATE_MANAGER_REDO_NOT_EMPTY', 'STATE_MANAGER_REDO_INVALID_TYPE', remaining);
+        verifyEmptyArrayProp(sm, 'history', 'STATE_MANAGER_HISTORY_NOT_EMPTY', 'STATE_MANAGER_HISTORY_INVALID_TYPE', remaining);
+        if (typeof sm.currentSlideIndex !== 'undefined' && sm.currentSlideIndex !== 0) {
+          remaining.push('STATE_MANAGER_SLIDE_INDEX_NOT_ZERO');
+        }
+        if (typeof sm.selectedObject !== 'undefined' && sm.selectedObject !== null) {
+          remaining.push('STATE_MANAGER_SELECTED_OBJECT_NOT_NULL');
+        }
+        if (typeof sm.backgroundPdfData !== 'undefined' && sm.backgroundPdfData !== null && sm.backgroundPdfData !== '') {
+          remaining.push('STATE_MANAGER_BG_PDF_NOT_EMPTY');
+        }
+        if (typeof sm.sm !== 'undefined' && sm.sm !== null) {
+          if (!isPlainObject(sm.sm)) {
+            remaining.push('SHAPES_MANAGER_INVALID_TYPE');
+          } else {
+            verifyEmptyArrayProp(sm.sm, 'objects', 'SHAPES_MANAGER_OBJECTS_NOT_EMPTY', 'SHAPES_MANAGER_OBJECTS_INVALID_TYPE', remaining);
+            if (typeof sm.sm.selectedObject !== 'undefined' && sm.sm.selectedObject !== null) {
+              remaining.push('SHAPES_MANAGER_SELECTED_OBJECT_NOT_NULL');
+            }
+          }
         }
       }
     } catch (e) {
@@ -893,8 +991,10 @@
       remaining.push('VERIFY_STATE_MANAGER_FAILED');
     }
     try {
-      if (Array.isArray(window.pages) && window.pages.length > 0) remaining.push('WINDOW_PAGES_NOT_EMPTY');
-      if (typeof window.currentPageIndex === 'number' && window.currentPageIndex !== 0) remaining.push('WINDOW_PAGE_INDEX_NOT_ZERO');
+      verifyEmptyArrayProp(window, 'pages', 'WINDOW_PAGES_NOT_EMPTY', 'WINDOW_PAGES_INVALID_TYPE', remaining);
+      if (typeof window.currentPageIndex !== 'undefined' && window.currentPageIndex !== 0) {
+        remaining.push('WINDOW_PAGE_INDEX_NOT_ZERO');
+      }
     } catch (e) {
       recordResetError(errors, 'VERIFY_PAGES_FAILED', e);
       remaining.push('VERIFY_PAGES_FAILED');
@@ -919,6 +1019,10 @@
   function resetBoardState(options) {
     var opts = options || {};
     var errors = [];
+    if (!opts.preserveLoadEpoch) {
+      loadEpoch++;
+      activeLoadSession = null;
+    }
     clearRestoreTimers();
     if (!opts.keepPendingSaves) {
       cancelStalePendingSaves('BOARD_SWITCHED');
@@ -948,15 +1052,45 @@
           }
         }
         try {
-          if (Array.isArray(sm.objects)) sm.objects = [];
-          if (Array.isArray(sm.pdfSlides)) sm.pdfSlides = [];
-          if (typeof sm.currentSlideIndex === 'number') sm.currentSlideIndex = 0;
-          if (Array.isArray(sm.undoStack)) sm.undoStack = [];
-          if (Array.isArray(sm.redoStack)) sm.redoStack = [];
-          if (Array.isArray(sm.history)) sm.history = [];
+          if (typeof sm.objects !== 'undefined') {
+            if (Array.isArray(sm.objects)) sm.objects = [];
+            else recordResetError(errors, 'STATE_MANAGER_OBJECTS_INVALID_TYPE');
+          }
+          if (typeof sm.pdfSlides !== 'undefined') {
+            if (Array.isArray(sm.pdfSlides)) sm.pdfSlides = [];
+            else recordResetError(errors, 'STATE_MANAGER_SLIDES_INVALID_TYPE');
+          }
+          if (typeof sm.currentSlideIndex !== 'undefined') {
+            if (typeof sm.currentSlideIndex === 'number') sm.currentSlideIndex = 0;
+            else recordResetError(errors, 'STATE_MANAGER_SLIDE_INDEX_INVALID_TYPE');
+          }
+          if (typeof sm.undoStack !== 'undefined') {
+            if (Array.isArray(sm.undoStack)) sm.undoStack = [];
+            else recordResetError(errors, 'STATE_MANAGER_UNDO_INVALID_TYPE');
+          }
+          if (typeof sm.redoStack !== 'undefined') {
+            if (Array.isArray(sm.redoStack)) sm.redoStack = [];
+            else recordResetError(errors, 'STATE_MANAGER_REDO_INVALID_TYPE');
+          }
+          if (typeof sm.history !== 'undefined') {
+            if (Array.isArray(sm.history)) sm.history = [];
+            else recordResetError(errors, 'STATE_MANAGER_HISTORY_INVALID_TYPE');
+          }
           if (typeof sm.selectedObject !== 'undefined') sm.selectedObject = null;
-          if (sm.sm && typeof sm.sm === 'object' && Array.isArray(sm.sm.objects)) {
-            sm.sm.objects = [];
+          if (typeof sm.backgroundPdfData !== 'undefined') sm.backgroundPdfData = null;
+          if (typeof sm.pdfDoc !== 'undefined') sm.pdfDoc = null;
+          if (typeof sm.sm !== 'undefined' && sm.sm !== null) {
+            if (!isPlainObject(sm.sm)) {
+              recordResetError(errors, 'SHAPES_MANAGER_INVALID_TYPE');
+            } else {
+              if (typeof sm.sm.objects !== 'undefined') {
+                if (Array.isArray(sm.sm.objects)) sm.sm.objects = [];
+                else recordResetError(errors, 'SHAPES_MANAGER_OBJECTS_INVALID_TYPE');
+              }
+              if (typeof sm.sm.selectedObject !== 'undefined') {
+                sm.sm.selectedObject = null;
+              }
+            }
           }
         } catch (propErr) {
           recordResetError(errors, 'STATE_MANAGER_PROPS_CLEAR_FAILED', propErr);
@@ -975,11 +1109,13 @@
 
     // Clear pages array if exposed
     try {
-      if (Array.isArray(window.pages)) {
-        window.pages = [];
+      if (typeof window.pages !== 'undefined') {
+        if (Array.isArray(window.pages)) window.pages = [];
+        else recordResetError(errors, 'WINDOW_PAGES_INVALID_TYPE');
       }
-      if (typeof window.currentPageIndex === 'number') {
-        window.currentPageIndex = 0;
+      if (typeof window.currentPageIndex !== 'undefined') {
+        if (typeof window.currentPageIndex === 'number') window.currentPageIndex = 0;
+        else recordResetError(errors, 'WINDOW_PAGE_INDEX_INVALID_TYPE');
       }
     } catch (pagesErr) {
       recordResetError(errors, 'WINDOW_PAGES_CLEAR_FAILED', pagesErr);
@@ -1036,6 +1172,7 @@
     if (!ok) {
       state.lastSaveError = primaryError;
     }
+    state.saveBlocked = !ok;
 
     if (typeof document !== 'undefined' && typeof CustomEvent === 'function') {
       try {
@@ -1061,122 +1198,542 @@
     };
   }
 
-  function scheduleRestoreRetry(parsed, rawJson, attempts, requestId, targetBoardId) {
-    var nextAttempt = (attempts || 0) + 1;
-    if (requestId && activeLoadRequestId && requestId !== activeLoadRequestId) {
-      return;
+  function captureRollbackContext() {
+    var lsBackup = {};
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage) {
+        for (var i = 0; i < BOARD_LOCAL_STORAGE_KEYS.length; i++) {
+          var k = BOARD_LOCAL_STORAGE_KEYS[i];
+          var v = localStorage.getItem(k);
+          if (v !== null && v !== undefined) {
+            lsBackup[k] = v;
+          }
+        }
+      }
+    } catch (_) {}
+
+    var sm = window.stateManager;
+    var smSnapshot = null;
+    var smProps = null;
+    if (sm && typeof sm === 'object') {
+      if (typeof sm.saveProjectState === 'function') {
+        try {
+          var saved = sm.saveProjectState();
+          if (saved !== null && saved !== undefined) {
+            smSnapshot = typeof saved === 'string' ? saved : JSON.stringify(saved);
+          }
+        } catch (_) {}
+      } else if (typeof sm.serialize === 'function') {
+        try {
+          var ser = sm.serialize();
+          if (ser !== null && ser !== undefined) {
+            smSnapshot = ser;
+          }
+        } catch (_) {}
+      }
+      smProps = {
+        objects: Array.isArray(sm.objects) ? sm.objects.slice() : undefined,
+        pdfSlides: Array.isArray(sm.pdfSlides) ? sm.pdfSlides.slice() : undefined,
+        currentSlideIndex: typeof sm.currentSlideIndex === 'number' ? sm.currentSlideIndex : undefined,
+        undoStack: Array.isArray(sm.undoStack) ? sm.undoStack.slice() : undefined,
+        redoStack: Array.isArray(sm.redoStack) ? sm.redoStack.slice() : undefined,
+        history: Array.isArray(sm.history) ? sm.history.slice() : undefined,
+        selectedObject: typeof sm.selectedObject !== 'undefined' ? sm.selectedObject : undefined,
+        backgroundPdfData: typeof sm.backgroundPdfData !== 'undefined' ? sm.backgroundPdfData : undefined,
+        smObjects: (sm.sm && isPlainObject(sm.sm) && Array.isArray(sm.sm.objects)) ? sm.sm.objects.slice() : undefined,
+        smSelectedObject: (sm.sm && isPlainObject(sm.sm) && typeof sm.sm.selectedObject !== 'undefined')
+          ? sm.sm.selectedObject
+          : undefined
+      };
     }
-    if (nextAttempt > 5) {
-      clearRestoreTimers();
-      notifyHostLoadAck(requestId, targetBoardId, false, 'LOAD_FAILED');
-      return;
-    }
-    pendingSnapshotToRestore = {
-      parsed: parsed,
-      rawStr: rawJson,
-      attempts: nextAttempt,
-      requestId: requestId || '',
-      boardId: targetBoardId != null ? String(targetBoardId) : state.boardId
+
+    return {
+      boardId: state.boardId,
+      dirty: state.dirty,
+      pages: Array.isArray(window.pages) ? window.pages.slice() : undefined,
+      currentPageIndex: typeof window.currentPageIndex === 'number' ? window.currentPageIndex : undefined,
+      localStorage: lsBackup,
+      smSnapshot: smSnapshot,
+      smProps: smProps
     };
-    setTimeout(function () {
-      if (!pendingSnapshotToRestore) return;
-      if (pendingSnapshotToRestore.requestId && activeLoadRequestId &&
-          pendingSnapshotToRestore.requestId !== activeLoadRequestId) {
-        return;
-      }
-      try {
-        var cur = pendingSnapshotToRestore;
-        applyRestoreNow(cur.parsed, cur.rawStr, cur.attempts, cur.requestId, cur.boardId);
-      } catch (_) {
-        notifyHostLoadAck(requestId, targetBoardId, false, 'LOAD_EXCEPTION');
-      }
-    }, 350 * nextAttempt);
   }
 
-  function applyRestoreNow(parsed, rawJson, attempts, requestId, targetBoardId) {
-    if (requestId && activeLoadRequestId && requestId !== activeLoadRequestId) {
+  function restoreSmPropsFromRollback(sm, p) {
+    if (!sm || !p) return;
+    try {
+      if (typeof p.objects !== 'undefined') sm.objects = p.objects.slice();
+      if (typeof p.pdfSlides !== 'undefined') sm.pdfSlides = p.pdfSlides.slice();
+      if (typeof p.currentSlideIndex === 'number') sm.currentSlideIndex = p.currentSlideIndex;
+      if (typeof p.undoStack !== 'undefined') sm.undoStack = p.undoStack.slice();
+      if (typeof p.redoStack !== 'undefined') sm.redoStack = p.redoStack.slice();
+      if (typeof p.history !== 'undefined') sm.history = p.history.slice();
+      if (typeof p.selectedObject !== 'undefined') sm.selectedObject = p.selectedObject;
+      if (typeof p.backgroundPdfData !== 'undefined') sm.backgroundPdfData = p.backgroundPdfData;
+      if (sm.sm && isPlainObject(sm.sm)) {
+        if (typeof p.smObjects !== 'undefined') sm.sm.objects = p.smObjects.slice();
+        if (typeof p.smSelectedObject !== 'undefined') sm.sm.selectedObject = p.smSelectedObject;
+      }
+      if (typeof sm.notify === 'function') sm.notify();
+    } catch (_) {}
+  }
+
+  function rollbackBoardState(rollback, skipSmLoadMethod) {
+    if (!rollback) return;
+    state.boardId = rollback.boardId;
+    state.dirty = rollback.dirty;
+    state.saveBlocked = true;
+
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage) {
+        for (var i = 0; i < BOARD_LOCAL_STORAGE_KEYS.length; i++) {
+          var k = BOARD_LOCAL_STORAGE_KEYS[i];
+          if (Object.prototype.hasOwnProperty.call(rollback.localStorage, k)) {
+            localStorage.setItem(k, rollback.localStorage[k]);
+          } else {
+            localStorage.removeItem(k);
+          }
+        }
+      }
+    } catch (_) {}
+
+    try {
+      if (typeof rollback.pages !== 'undefined') window.pages = rollback.pages.slice();
+      if (typeof rollback.currentPageIndex === 'number') window.currentPageIndex = rollback.currentPageIndex;
+    } catch (_) {}
+
+    try {
+      var sm = window.stateManager;
+      if (sm && typeof sm === 'object') {
+        var usedSmMethod = false;
+        if (!skipSmLoadMethod && rollback.smSnapshot !== null && rollback.smSnapshot !== undefined) {
+          if (typeof sm.loadProjectState === 'function') {
+            usedSmMethod = true;
+            try {
+              var res = sm.loadProjectState(rollback.smSnapshot);
+              if (res && typeof res.then === 'function') {
+                res.then(function (val) {
+                  if (val === false) restoreSmPropsFromRollback(sm, rollback.smProps);
+                }, function () {
+                  restoreSmPropsFromRollback(sm, rollback.smProps);
+                });
+              } else if (res === false) {
+                restoreSmPropsFromRollback(sm, rollback.smProps);
+              }
+            } catch (_) {
+              restoreSmPropsFromRollback(sm, rollback.smProps);
+            }
+          } else if (typeof sm.deserialize === 'function') {
+            usedSmMethod = true;
+            try {
+              var dArg = typeof rollback.smSnapshot === 'string'
+                ? safeJsonParse(rollback.smSnapshot, rollback.smSnapshot)
+                : rollback.smSnapshot;
+              var dRes = sm.deserialize(dArg);
+              if (dRes === false) restoreSmPropsFromRollback(sm, rollback.smProps);
+            } catch (_) {
+              restoreSmPropsFromRollback(sm, rollback.smProps);
+            }
+          }
+        }
+        if (!usedSmMethod) {
+          restoreSmPropsFromRollback(sm, rollback.smProps);
+        }
+      }
+      if (window.canvasManager && typeof window.canvasManager.render === 'function') {
+        window.canvasManager.render();
+      }
+    } catch (_) {}
+  }
+
+  function unwrapSnapshot(parsed, rawStr) {
+    if (isPlainObject(parsed) && typeof parsed.storageKey === 'string' && typeof parsed.raw === 'string') {
+      var innerCheck = validateStorageWrapperRaw(parsed.raw);
+      return {
+        isStorageWrapper: true,
+        storageKey: parsed.storageKey,
+        storageRaw: parsed.raw,
+        effectiveRaw: parsed.raw,
+        effectiveParsed: innerCheck.ok ? innerCheck.inner : null
+      };
+    }
+    return {
+      isStorageWrapper: false,
+      storageKey: '',
+      storageRaw: '',
+      effectiveRaw: typeof rawStr === 'string' ? rawStr : JSON.stringify(parsed),
+      effectiveParsed: parsed
+    };
+  }
+
+  function getStateManagerObjectsArray(sm) {
+    if (!sm || typeof sm !== 'object') return null;
+    if (Array.isArray(sm.objects)) return sm.objects;
+    if (sm.sm && isPlainObject(sm.sm) && Array.isArray(sm.sm.objects)) return sm.sm.objects;
+    return null;
+  }
+
+  function filterNonBlankBoardObjects(arr) {
+    var out = [];
+    for (var i = 0; i < arr.length; i++) {
+      var item = arr[i];
+      if (!item || (!item.isBlank && !item.isPDFBackground)) {
+        out.push(item);
+      }
+    }
+    return out;
+  }
+
+  function verifyRestoredState(target, mode) {
+    if (!target || target.effectiveParsed === null || target.effectiveParsed === undefined) {
+      return { ok: false, error: 'INVALID_STRUCTURE' };
+    }
+    var eff = target.effectiveParsed;
+
+    if (mode === 'localStorage') {
+      try {
+        if (typeof localStorage === 'undefined' || !localStorage) {
+          return { ok: false, error: 'STORAGE_VERIFICATION_FAILED' };
+        }
+        var storedVal = localStorage.getItem(target.storageKey);
+        if (storedVal !== target.storageRaw) {
+          return { ok: false, error: 'STORAGE_VERIFICATION_FAILED' };
+        }
+        if (Array.isArray(eff) && Array.isArray(window.pages) && window.pages.length !== eff.length) {
+          return { ok: false, error: 'PARTIAL_RESTORE_PAGES_MISMATCH' };
+        }
+        return { ok: true, error: '' };
+      } catch (_) {
+        return { ok: false, error: 'STORAGE_VERIFICATION_FAILED' };
+      }
+    }
+
+    if (mode === 'windowPages') {
+      if (!isPlainObject(eff) || !Array.isArray(eff.pages) || !Array.isArray(window.pages)) {
+        return { ok: false, error: 'PARTIAL_RESTORE_PAGES_MISMATCH' };
+      }
+      if (window.pages.length !== eff.pages.length) {
+        return { ok: false, error: 'PARTIAL_RESTORE_PAGES_MISMATCH' };
+      }
+      if (typeof eff.currentPageIndex === 'number' && window.currentPageIndex !== eff.currentPageIndex) {
+        return { ok: false, error: 'PARTIAL_RESTORE_PAGE_INDEX_MISMATCH' };
+      }
+      return { ok: true, error: '' };
+    }
+
+    var sm = window.stateManager;
+    if (!sm || typeof sm !== 'object') {
+      return { ok: false, error: 'STATE_MANAGER_UNAVAILABLE' };
+    }
+
+    if (Array.isArray(eff)) {
+      var arrObjs = getStateManagerObjectsArray(sm);
+      var nonBlankArr = arrObjs ? filterNonBlankBoardObjects(arrObjs) : null;
+      var matchedCount = (nonBlankArr && nonBlankArr.length === eff.length) ||
+        (Array.isArray(sm.pdfSlides) && sm.pdfSlides.length === eff.length) ||
+        (Array.isArray(window.pages) && window.pages.length === eff.length);
+      if (!matchedCount) {
+        return { ok: false, error: 'PARTIAL_RESTORE_ARRAY_MISMATCH' };
+      }
+      return { ok: true, error: '' };
+    }
+
+    if (!isPlainObject(eff)) {
+      return { ok: false, error: 'INVALID_STRUCTURE' };
+    }
+
+    if (Array.isArray(eff.objects)) {
+      var smObjs = getStateManagerObjectsArray(sm);
+      if (!smObjs) {
+        return { ok: false, error: 'PARTIAL_RESTORE_OBJECTS_MISMATCH' };
+      }
+      var expectedObjs = filterNonBlankBoardObjects(eff.objects);
+      var actualObjs = filterNonBlankBoardObjects(smObjs);
+      if (actualObjs.length !== expectedObjs.length) {
+        return { ok: false, error: 'PARTIAL_RESTORE_OBJECTS_MISMATCH' };
+      }
+      for (var oi = 0; oi < expectedObjs.length; oi++) {
+        var expObj = expectedObjs[oi];
+        if (expObj && expObj.id != null) {
+          var foundId = false;
+          for (var ai = 0; ai < actualObjs.length; ai++) {
+            if (actualObjs[ai] && actualObjs[ai].id === expObj.id) {
+              foundId = true;
+              break;
+            }
+          }
+          if (!foundId) {
+            return { ok: false, error: 'PARTIAL_RESTORE_OBJECTS_MISMATCH' };
+          }
+        }
+      }
+    }
+
+    if (Array.isArray(eff.pdfSlides)) {
+      if (!Array.isArray(sm.pdfSlides)) {
+        return { ok: false, error: 'PARTIAL_RESTORE_SLIDES_MISMATCH' };
+      }
+      if (eff.pdfSlides.length > 0) {
+        if (sm.pdfSlides.length !== eff.pdfSlides.length) {
+          return { ok: false, error: 'PARTIAL_RESTORE_SLIDES_MISMATCH' };
+        }
+      } else {
+        for (var si = 0; si < sm.pdfSlides.length; si++) {
+          var slide = sm.pdfSlides[si];
+          if (!slide || (!slide.isBlank && slide.type !== 'blank')) {
+            return { ok: false, error: 'PARTIAL_RESTORE_SLIDES_MISMATCH' };
+          }
+        }
+      }
+    }
+
+    if (typeof eff.currentSlideIndex === 'number' && sm.currentSlideIndex !== eff.currentSlideIndex) {
+      return { ok: false, error: 'PARTIAL_RESTORE_SLIDE_INDEX_MISMATCH' };
+    }
+
+    if (Array.isArray(eff.pages) && eff.pages.length > 0) {
+      var pagesLoadedInWindow = Array.isArray(window.pages) && window.pages.length === eff.pages.length;
+      var loadedObjs = getStateManagerObjectsArray(sm);
+      var pagesLoadedInSm = (loadedObjs && filterNonBlankBoardObjects(loadedObjs).length === eff.pages.length) ||
+        (Array.isArray(sm.pdfSlides) && sm.pdfSlides.length === eff.pages.length);
+      if (!pagesLoadedInWindow && !pagesLoadedInSm) {
+        return { ok: false, error: 'PARTIAL_RESTORE_PAGES_MISMATCH' };
+      }
+    }
+
+    return { ok: true, error: '' };
+  }
+
+  function isSessionStillCurrent(session, scheduledEpoch) {
+    if (!session || session.finished) return false;
+    if (typeof scheduledEpoch === 'number' && scheduledEpoch !== loadEpoch) return false;
+    if (session.epoch !== loadEpoch) return false;
+    if (activeLoadSession && activeLoadSession !== session) return false;
+    if (session.requestId && activeLoadRequestId && session.requestId !== activeLoadRequestId) return false;
+    return true;
+  }
+
+  function completeLoadSessionSuccess(session) {
+    if (!isSessionStillCurrent(session, session.epoch)) return;
+    session.finished = true;
+    activeLoadSession = null;
+    state.dirty = false;
+    state.saveBlocked = false;
+    state.lastSaveError = '';
+    clearRestoreTimers();
+    notifyHostLoadAck(session.requestId, session.boardId, true, '');
+    if (typeof document !== 'undefined' && typeof CustomEvent === 'function') {
+      try {
+        document.dispatchEvent(new CustomEvent('tanboard:snapshot-loaded', {
+          detail: { ok: true, requestId: session.requestId || '', boardId: session.boardId || state.boardId }
+        }));
+      } catch (_) {}
+    }
+  }
+
+  function failLoadSession(session, errorCode, skipSmLoadRollback) {
+    if (!session || session.finished || session.epoch !== loadEpoch) return;
+    session.finished = true;
+    activeLoadSession = null;
+    clearRestoreTimers();
+    state.saveBlocked = true;
+    state.lastSaveError = errorCode || 'LOAD_FAILED';
+    rollbackBoardState(session.rollback, Boolean(skipSmLoadRollback));
+    notifyHostLoadAck(session.requestId, session.boardId, false, errorCode || 'LOAD_FAILED');
+  }
+
+  function scheduleRestoreRetry(session, attempts) {
+    if (!isSessionStillCurrent(session, session.epoch)) return;
+    var nextAttempt = (attempts || 0) + 1;
+    if (nextAttempt > 5) {
+      failLoadSession(session, 'LOAD_FAILED', false);
+      return;
+    }
+    session.attempts = nextAttempt;
+    var scheduledEpoch = session.epoch;
+    pendingSnapshotToRestore = {
+      session: session,
+      parsed: session.parsed,
+      rawStr: session.rawStr,
+      attempts: nextAttempt,
+      requestId: session.requestId || '',
+      boardId: session.boardId
+    };
+    var timerId = setTimeout(function () {
+      removeTrackedTimeout(timerId);
+      if (!isSessionStillCurrent(session, scheduledEpoch)) {
+        return;
+      }
+      if (session.dispatchedAttempt >= nextAttempt) {
+        return;
+      }
+      session.dispatchedAttempt = nextAttempt;
+      try {
+        var applied = applyRestoreNow(session, nextAttempt);
+        if (!applied && isSessionStillCurrent(session, scheduledEpoch)) {
+          scheduleRestoreRetry(session, nextAttempt);
+        }
+      } catch (_) {
+        failLoadSession(session, 'LOAD_EXCEPTION', false);
+      }
+    }, 350 * nextAttempt);
+    activeRestoreTimeoutIds.push(timerId);
+  }
+
+  function applyRestoreNow(session, attempts) {
+    if (!isSessionStillCurrent(session, session.epoch)) {
       return false;
     }
+    var target = unwrapSnapshot(session.parsed, session.rawStr);
+    if (target.isStorageWrapper && target.effectiveParsed === null) {
+      failLoadSession(session, 'INVALID_STORAGE_WRAPPER', true);
+      return false;
+    }
+    var scheduledEpoch = session.epoch;
+
     if (window.stateManager && typeof window.stateManager.loadProjectState === 'function') {
-      var result = window.stateManager.loadProjectState(typeof rawJson === 'string' ? rawJson : parsed);
+      var result;
+      try {
+        result = window.stateManager.loadProjectState(target.effectiveRaw);
+      } catch (syncErr) {
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('TanBoard loadProjectState threw:', syncErr);
+        }
+        failLoadSession(session, 'LOAD_PROJECT_STATE_ERROR', true);
+        return false;
+      }
+      if (result === false) {
+        failLoadSession(session, 'LOAD_PROJECT_STATE_RETURNED_FALSE', true);
+        return false;
+      }
       if (result && typeof result.then === 'function') {
-        result.then(function () {
-          if (requestId && activeLoadRequestId && requestId !== activeLoadRequestId) return;
-          state.dirty = false;
-          clearRestoreTimers();
-          notifyHostLoadAck(requestId, targetBoardId, true, '');
-          document.dispatchEvent(new CustomEvent('tanboard:snapshot-loaded', {
-            detail: { ok: true, requestId: requestId || '', boardId: targetBoardId || state.boardId }
-          }));
+        result.then(function (resolvedVal) {
+          if (!isSessionStillCurrent(session, scheduledEpoch)) return;
+          if (resolvedVal === false) {
+            failLoadSession(session, 'LOAD_PROJECT_STATE_RETURNED_FALSE', true);
+            return;
+          }
+          var asyncVerification = verifyRestoredState(target, 'stateManager');
+          if (!asyncVerification.ok) {
+            failLoadSession(session, asyncVerification.error || 'LOAD_VERIFICATION_FAILED', true);
+            return;
+          }
+          completeLoadSessionSuccess(session);
         }).catch(function (err) {
-          if (requestId && activeLoadRequestId && requestId !== activeLoadRequestId) return;
-          state.dirty = true;
+          if (!isSessionStillCurrent(session, scheduledEpoch)) return;
           if (typeof console !== 'undefined' && console.warn) {
             console.warn('TanBoard loadProjectState failed:', err);
           }
-          scheduleRestoreRetry(parsed, rawJson, attempts || 0, requestId, targetBoardId);
+          failLoadSession(session, 'LOAD_PROJECT_STATE_FAILED', true);
         });
         return true;
       }
-      state.dirty = false;
-      clearRestoreTimers();
-      notifyHostLoadAck(requestId, targetBoardId, true, '');
-      document.dispatchEvent(new CustomEvent('tanboard:snapshot-loaded', {
-        detail: { ok: true, requestId: requestId || '', boardId: targetBoardId || state.boardId }
-      }));
+      var syncVerification = verifyRestoredState(target, 'stateManager');
+      if (!syncVerification.ok) {
+        failLoadSession(session, syncVerification.error || 'LOAD_VERIFICATION_FAILED', true);
+        return false;
+      }
+      completeLoadSessionSuccess(session);
       return true;
     }
+
     if (window.stateManager && typeof window.stateManager.deserialize === 'function') {
-      window.stateManager.deserialize(parsed);
-      state.dirty = false;
-      clearRestoreTimers();
-      notifyHostLoadAck(requestId, targetBoardId, true, '');
-      document.dispatchEvent(new CustomEvent('tanboard:snapshot-loaded', {
-        detail: { ok: true, requestId: requestId || '', boardId: targetBoardId || state.boardId }
-      }));
+      var dResult;
+      try {
+        dResult = window.stateManager.deserialize(target.effectiveParsed);
+      } catch (dErr) {
+        failLoadSession(session, 'DESERIALIZE_ERROR', true);
+        return false;
+      }
+      if (dResult === false) {
+        failLoadSession(session, 'DESERIALIZE_RETURNED_FALSE', true);
+        return false;
+      }
+      if (dResult && typeof dResult.then === 'function') {
+        dResult.then(function (resolvedVal) {
+          if (!isSessionStillCurrent(session, scheduledEpoch)) return;
+          if (resolvedVal === false) {
+            failLoadSession(session, 'DESERIALIZE_RETURNED_FALSE', true);
+            return;
+          }
+          var dAsyncVerification = verifyRestoredState(target, 'stateManager');
+          if (!dAsyncVerification.ok) {
+            failLoadSession(session, dAsyncVerification.error || 'LOAD_VERIFICATION_FAILED', true);
+            return;
+          }
+          completeLoadSessionSuccess(session);
+        }).catch(function () {
+          if (!isSessionStillCurrent(session, scheduledEpoch)) return;
+          failLoadSession(session, 'DESERIALIZE_FAILED', true);
+        });
+        return true;
+      }
+      var dSyncVerification = verifyRestoredState(target, 'stateManager');
+      if (!dSyncVerification.ok) {
+        failLoadSession(session, dSyncVerification.error || 'LOAD_VERIFICATION_FAILED', true);
+        return false;
+      }
+      completeLoadSessionSuccess(session);
       return true;
     }
-    if (window.stateManager && (Array.isArray(parsed.objects) || Array.isArray(parsed.pdfSlides))) {
-      if (Array.isArray(parsed.objects)) window.stateManager.objects = parsed.objects.slice();
-      if (Array.isArray(parsed.pdfSlides)) window.stateManager.pdfSlides = parsed.pdfSlides.slice();
-      if (typeof parsed.currentSlideIndex === 'number') window.stateManager.currentSlideIndex = parsed.currentSlideIndex;
+
+    if (window.stateManager && isPlainObject(target.effectiveParsed) &&
+        (Array.isArray(target.effectiveParsed.objects) || Array.isArray(target.effectiveParsed.pdfSlides))) {
+      var effObj = target.effectiveParsed;
+      if (Array.isArray(effObj.objects)) window.stateManager.objects = effObj.objects.slice();
+      if (Array.isArray(effObj.pdfSlides)) window.stateManager.pdfSlides = effObj.pdfSlides.slice();
+      if (typeof effObj.currentSlideIndex === 'number') window.stateManager.currentSlideIndex = effObj.currentSlideIndex;
       try {
         if (window.canvasManager && typeof window.canvasManager.render === 'function') {
           window.canvasManager.render();
         }
       } catch (_) {}
-      state.dirty = false;
-      clearRestoreTimers();
-      notifyHostLoadAck(requestId, targetBoardId, true, '');
-      document.dispatchEvent(new CustomEvent('tanboard:snapshot-loaded', {
-        detail: { ok: true, requestId: requestId || '', boardId: targetBoardId || state.boardId }
-      }));
+      var propsVerification = verifyRestoredState(target, 'stateManagerProps');
+      if (!propsVerification.ok) {
+        failLoadSession(session, propsVerification.error || 'LOAD_VERIFICATION_FAILED', false);
+        return false;
+      }
+      completeLoadSessionSuccess(session);
       return true;
     }
-    if (Array.isArray(parsed.pages) && Array.isArray(window.pages)) {
-      window.pages = parsed.pages.slice();
-      if (typeof parsed.currentPageIndex === 'number') window.currentPageIndex = parsed.currentPageIndex;
+
+    if (isPlainObject(target.effectiveParsed) && Array.isArray(target.effectiveParsed.pages) && Array.isArray(window.pages)) {
+      window.pages = target.effectiveParsed.pages.slice();
+      if (typeof target.effectiveParsed.currentPageIndex === 'number') {
+        window.currentPageIndex = target.effectiveParsed.currentPageIndex;
+      }
       try {
         if (window.canvasManager && typeof window.canvasManager.render === 'function') {
           window.canvasManager.render();
         }
       } catch (_) {}
-      state.dirty = false;
-      clearRestoreTimers();
-      notifyHostLoadAck(requestId, targetBoardId, true, '');
-      document.dispatchEvent(new CustomEvent('tanboard:snapshot-loaded', {
-        detail: { ok: true, requestId: requestId || '', boardId: targetBoardId || state.boardId }
-      }));
+      var pagesVerification = verifyRestoredState(target, 'windowPages');
+      if (!pagesVerification.ok) {
+        failLoadSession(session, pagesVerification.error || 'LOAD_VERIFICATION_FAILED', false);
+        return false;
+      }
+      completeLoadSessionSuccess(session);
       return true;
     }
-    if (parsed.storageKey && typeof parsed.raw === 'string') {
-      localStorage.setItem(parsed.storageKey, parsed.raw);
-      state.dirty = false;
-      clearRestoreTimers();
-      notifyHostLoadAck(requestId, targetBoardId, true, '');
-      document.dispatchEvent(new CustomEvent('tanboard:snapshot-loaded', { detail: parsed }));
+
+    if (target.isStorageWrapper) {
+      try {
+        localStorage.setItem(target.storageKey, target.storageRaw);
+        if (Array.isArray(target.effectiveParsed) && Array.isArray(window.pages)) {
+          window.pages = target.effectiveParsed.slice();
+        }
+      } catch (_) {
+        failLoadSession(session, 'STORAGE_WRITE_FAILED', false);
+        return false;
+      }
+      var lsVerification = verifyRestoredState(target, 'localStorage');
+      if (!lsVerification.ok) {
+        failLoadSession(session, lsVerification.error || 'STORAGE_VERIFICATION_FAILED', false);
+        return false;
+      }
+      completeLoadSessionSuccess(session);
       return true;
     }
+
     return false;
   }
 
@@ -1186,9 +1743,12 @@
     if (reqId) {
       activeLoadRequestId = reqId;
     }
+    loadEpoch++;
+    clearRestoreTimers();
+    activeLoadSession = null;
 
     if (snapshotJson === undefined || snapshotJson === null) {
-      clearRestoreTimers();
+      state.saveBlocked = true;
       notifyHostLoadAck(reqId, bId, false, 'EMPTY_SNAPSHOT');
       return false;
     }
@@ -1198,12 +1758,12 @@
     if (typeof snapshotJson === 'string') {
       var trimmed = snapshotJson.trim();
       if (!trimmed) {
-        clearRestoreTimers();
+        state.saveBlocked = true;
         notifyHostLoadAck(reqId, bId, false, 'EMPTY_SNAPSHOT');
         return false;
       }
       if (trimmed === 'null') {
-        clearRestoreTimers();
+        state.saveBlocked = true;
         notifyHostLoadAck(reqId, bId, false, 'NULL_SNAPSHOT');
         return false;
       }
@@ -1211,7 +1771,7 @@
       try {
         parsed = JSON.parse(trimmed);
       } catch (_) {
-        clearRestoreTimers();
+        state.saveBlocked = true;
         notifyHostLoadAck(reqId, bId, false, 'INVALID_JSON');
         return false;
       }
@@ -1220,73 +1780,120 @@
       try {
         rawStr = JSON.stringify(parsed);
       } catch (_) {
-        clearRestoreTimers();
+        state.saveBlocked = true;
         notifyHostLoadAck(reqId, bId, false, 'INVALID_JSON');
         return false;
       }
     }
 
-    var validation = validateSnapshotObject(parsed);
+    var validation = validateSnapshotObject(parsed, { allowStorageWrapper: true });
     if (!validation.ok) {
-      clearRestoreTimers();
+      state.saveBlocked = true;
       notifyHostLoadAck(reqId, bId, false, validation.error || 'INVALID_STRUCTURE');
       return false;
     }
 
+    var rollbackCtx = captureRollbackContext();
+
     // Explicit empty snapshot `{}` MUST perform a real verified board reset (never a no-op).
     if (Object.keys(parsed).length === 0) {
-      var emptyResetRes = resetBoardState({ requestId: reqId });
+      var emptyResetRes = resetBoardState({ requestId: reqId, preserveLoadEpoch: true });
       if (!emptyResetRes.ok) {
+        state.saveBlocked = true;
+        state.boardId = rollbackCtx.boardId;
         notifyHostLoadAck(reqId, bId, false, emptyResetRes.error || 'RESET_FAILED');
         return false;
       }
+      if (targetBoardId != null) state.boardId = bId;
+      state.saveBlocked = false;
       notifyHostLoadAck(reqId, bId, true, '');
       return true;
     }
 
+    // Lock saves while wiping and loading the new board so no partial/wrong content can persist.
+    state.saveBlocked = true;
+
     // Always wipe previous board state BEFORE loading the new board so no objects leak across boards.
-    var preLoadResetRes = resetBoardState({ requestId: reqId });
+    var preLoadResetRes = resetBoardState({ requestId: reqId, preserveLoadEpoch: true });
     if (!preLoadResetRes.ok) {
+      rollbackBoardState(rollbackCtx, false);
+      state.saveBlocked = true;
       notifyHostLoadAck(reqId, bId, false, preLoadResetRes.error || 'RESET_FAILED');
       return false;
     }
 
+    if (targetBoardId != null) {
+      state.boardId = bId;
+    }
+
+    var session = {
+      epoch: loadEpoch,
+      requestId: reqId,
+      boardId: bId,
+      parsed: parsed,
+      rawStr: rawStr,
+      attempts: 0,
+      dispatchedAttempt: 0,
+      finished: false,
+      rollback: rollbackCtx
+    };
+    activeLoadSession = session;
+    // Restore puts saveBlocked=true until applyRestoreNow verifies completion.
+    state.saveBlocked = true;
+
     try {
-      if (applyRestoreNow(parsed, rawStr, 0, reqId, bId)) {
+      var immediateResult = applyRestoreNow(session, 0);
+      if (session.finished) {
+        return !state.saveBlocked;
+      }
+      if (immediateResult) {
         return true;
       }
-      // StateManager may not be constructed yet while main.js finishes boot: retry briefly.
-      pendingSnapshotToRestore = { parsed: parsed, rawStr: rawStr, attempts: 0, requestId: reqId, boardId: bId };
+      // Runtime (e.g. StateManager) may still be booting: poll briefly under the session epoch guard.
+      var scheduledEpoch = session.epoch;
+      pendingSnapshotToRestore = {
+        session: session,
+        parsed: parsed,
+        rawStr: rawStr,
+        attempts: 0,
+        requestId: reqId,
+        boardId: bId
+      };
       if (!restoreRetryTimer) {
         restoreRetryTimer = setInterval(function () {
-          if (!pendingSnapshotToRestore) {
-            clearRestoreTimers();
+          if (!isSessionStillCurrent(session, scheduledEpoch)) {
+            if (restoreRetryTimer !== null && restoreRetryTimer !== undefined) {
+              clearInterval(restoreRetryTimer);
+              restoreRetryTimer = null;
+            }
             return;
           }
-          var cur = pendingSnapshotToRestore;
-          if (cur.requestId && activeLoadRequestId && cur.requestId !== activeLoadRequestId) {
-            clearRestoreTimers();
-            return;
-          }
-          cur.attempts++;
+          session.attempts++;
           try {
-            if (applyRestoreNow(cur.parsed, cur.rawStr, cur.attempts, cur.requestId, cur.boardId)) {
+            var retryRes = applyRestoreNow(session, session.attempts);
+            if (session.finished) {
               clearRestoreTimers();
               return;
             }
-          } catch (_) {}
-          if (cur.attempts >= 25) {
-            var failedReqId = cur.requestId;
-            var failedBoardId = cur.boardId;
-            clearRestoreTimers();
-            notifyHostLoadAck(failedReqId, failedBoardId, false, 'LOAD_TIMEOUT');
+            if (retryRes) {
+              if (restoreRetryTimer !== null && restoreRetryTimer !== undefined) {
+                clearInterval(restoreRetryTimer);
+                restoreRetryTimer = null;
+              }
+              return;
+            }
+          } catch (_) {
+            failLoadSession(session, 'LOAD_EXCEPTION', false);
+            return;
+          }
+          if (session.attempts >= 25) {
+            failLoadSession(session, 'LOAD_TIMEOUT', false);
           }
         }, 200);
       }
       return true;
     } catch (_) {
-      clearRestoreTimers();
-      notifyHostLoadAck(reqId, bId, false, 'LOAD_EXCEPTION');
+      failLoadSession(session, 'LOAD_EXCEPTION', false);
       return false;
     }
   }
@@ -1321,6 +1928,10 @@
     var reqId = explicitRequestId || ('save-' + Date.now() + '-' + (++saveSeq));
     if (!host) {
       return Promise.resolve({ ok: false, requestId: reqId, error: 'NO_HOST' });
+    }
+    if (state.saveBlocked) {
+      state.lastSaveError = state.lastSaveError || 'BOARD_SAVE_LOCKED';
+      return Promise.resolve({ ok: false, requestId: reqId, error: 'BOARD_SAVE_LOCKED' });
     }
     var payload = explicitSnapshot !== undefined ? explicitSnapshot : captureBoardSnapshot();
     if (payload === null) {
@@ -1536,6 +2147,7 @@
     captureSnapshot: captureBoardSnapshot,
     restoreSnapshot: restoreBoardSnapshot,
     resetBoard: resetBoardState,
+    getPendingTimerCount: getPendingTimerCount,
     rescanResources: retryMissingImages
   };
 
@@ -1572,20 +2184,36 @@
     var detail = e.detail || {};
     var reqId = detail.requestId ? String(detail.requestId) : '';
     var bId = detail.boardId != null ? String(detail.boardId) : '';
-    if (detail.boardId != null) state.boardId = bId;
     if (reqId) activeLoadRequestId = reqId;
+    var rollback = captureRollbackContext();
     var resetRes = resetBoardState({ requestId: reqId });
-    notifyHostLoadAck(reqId, bId, resetRes.ok, resetRes.ok ? '' : (resetRes.error || 'RESET_FAILED'));
+    if (!resetRes.ok) {
+      state.saveBlocked = true;
+      state.boardId = rollback.boardId;
+      notifyHostLoadAck(reqId, bId, false, resetRes.error || 'RESET_FAILED');
+      return;
+    }
+    if (detail.boardId != null) state.boardId = bId;
+    state.saveBlocked = false;
+    notifyHostLoadAck(reqId, bId, true, '');
   });
   document.addEventListener('tanboard:load-board', function (e) {
     var detail = e.detail || {};
     var reqId = detail.requestId ? String(detail.requestId) : '';
     var bId = detail.boardId != null ? String(detail.boardId) : state.boardId;
-    if (detail.boardId != null) state.boardId = bId;
     if (detail.reset === true) {
       if (reqId) activeLoadRequestId = reqId;
+      var rollback = captureRollbackContext();
       var resetRes = resetBoardState({ requestId: reqId });
-      notifyHostLoadAck(reqId, bId, resetRes.ok, resetRes.ok ? '' : (resetRes.error || 'RESET_FAILED'));
+      if (!resetRes.ok) {
+        state.saveBlocked = true;
+        state.boardId = rollback.boardId;
+        notifyHostLoadAck(reqId, bId, false, resetRes.error || 'RESET_FAILED');
+        return;
+      }
+      if (detail.boardId != null) state.boardId = bId;
+      state.saveBlocked = false;
+      notifyHostLoadAck(reqId, bId, true, '');
       return;
     }
     restoreBoardSnapshot(detail.snapshotJson, reqId, bId);

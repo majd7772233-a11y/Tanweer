@@ -25,11 +25,15 @@ class TanBoardSnapshotCorruptionException(
 object TanBoardSnapshotCodec {
     const val GZIP_PREFIX = "__tanweer_gz_v1__:"
 
+    const val MAX_SAFE_INDEX = Int.MAX_VALUE.toLong()
+    const val MAX_SAFE_JSON_INTEGER = 9_007_199_254_740_991L
+
     private val ARRAY_KEYS = setOf("pages", "objects", "pdfSlides", "strokes", "shapes")
     private val INT_KEYS = setOf("currentPageIndex", "currentSlideIndex")
     private val STRING_KEYS = setOf("storageKey", "raw", "title")
     private val NULLABLE_KEYS = setOf("backgroundPdfData", "todoList", "honorBoard", "encouragementGames")
     private val STRUCTURAL_KEYS = setOf("pages", "objects", "pdfSlides", "strokes", "shapes")
+    val ALLOWED_STORAGE_KEYS: Set<String> = setOf("tanboard_pages", "sapah_board_pages", "boardState")
     val ALLOWED_TOP_LEVEL_KEYS: Set<String> = setOf(
         "pages", "currentPageIndex",
         "objects", "pdfSlides", "currentSlideIndex",
@@ -62,22 +66,8 @@ object TanBoardSnapshotCodec {
         return encoded
     }
 
-    /**
-     * Validates that [rawJson] is a single well-formed JSON object matching the strict
-     * shared TanBoard snapshot schema (`{}` is valid and signals a real empty board reset;
-     * blank strings, `"null"`, malformed JSON, arrays/primitives, trailing tokens, unknown
-     * top-level keys, non-nullable `null` fields, incomplete storage wrappers, missing
-     * structural keys, or wrong field types fail with [TanBoardSnapshotCorruptionException]).
-     */
-    fun validateSnapshotJson(rawJson: String): String {
-        val trimmed = rawJson.trim()
-        if (trimmed.isEmpty()) {
-            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:EMPTY_JSON")
-        }
-        if (trimmed == "null") {
-            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:NULL_SNAPSHOT")
-        }
-        val root = try {
+    private fun parseSingleJsonValue(trimmed: String): Any? {
+        return try {
             val tokener = JSONTokener(trimmed)
             val parsed = tokener.nextValue()
             if (tokener.more()) {
@@ -92,15 +82,32 @@ object TanBoardSnapshotCodec {
         } catch (e: Exception) {
             throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_JSON", e)
         }
+    }
 
+    /**
+     * Validates that [rawJson] is a single well-formed JSON object matching the strict
+     * shared TanBoard snapshot schema (`{}` is valid and signals a real empty board reset;
+     * blank strings, `"null"`, malformed JSON, arrays/primitives, trailing tokens, unknown
+     * top-level keys, non-nullable `null` fields, invalid/corrupt storage wrappers, missing
+     * structural keys, or out-of-range/wrong field types fail with [TanBoardSnapshotCorruptionException]).
+     */
+    fun validateSnapshotJson(rawJson: String): String {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) {
+            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:EMPTY_JSON")
+        }
+        if (trimmed == "null") {
+            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:NULL_SNAPSHOT")
+        }
+        val root = parseSingleJsonValue(trimmed)
         if (root !is JSONObject) {
             throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_STRUCTURE")
         }
-        validateSchema(root)
+        validateSchema(root, allowStorageWrapper = true)
         return rawJson
     }
 
-    private fun validateSchema(root: JSONObject) {
+    private fun validateSchema(root: JSONObject, allowStorageWrapper: Boolean) {
         if (root.length() == 0) return
 
         val keys = root.keys()
@@ -123,13 +130,13 @@ object TanBoardSnapshotCodec {
                 in STRING_KEYS -> if (value !is String) {
                     throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
                 }
-                in INT_KEYS -> if (!isNonNegativeInteger(value)) {
+                in INT_KEYS -> if (!isNonNegativeInteger(value, MAX_SAFE_INDEX)) {
                     throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
                 }
-                "version" -> if (value !is String && !isFiniteNumber(value)) {
+                "version" -> if (value !is String && !isFiniteSafeNumber(value)) {
                     throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
                 }
-                "updatedAt" -> if (!isFiniteNumber(value) || (value as Number).toDouble() < 0.0) {
+                "updatedAt" -> if (!isNonNegativeInteger(value, MAX_SAFE_JSON_INTEGER)) {
                     throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_FIELD_$key")
                 }
                 "viewport", "todoList", "honorBoard", "encouragementGames" -> if (value !is JSONObject) {
@@ -147,14 +154,15 @@ object TanBoardSnapshotCodec {
         val hasStorageKey = root.has("storageKey")
         val hasRaw = root.has("raw")
         if (hasStorageKey || hasRaw) {
-            if (!hasStorageKey || !hasRaw) {
+            if (!allowStorageWrapper || !hasStorageKey || !hasRaw) {
                 throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_STORAGE_WRAPPER")
             }
             val storageKey = root.opt("storageKey")
             val raw = root.opt("raw")
-            if (storageKey !is String || storageKey.isBlank() || raw !is String) {
+            if (storageKey !is String || storageKey !in ALLOWED_STORAGE_KEYS || raw !is String) {
                 throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_STORAGE_WRAPPER")
             }
+            validateStorageWrapperRaw(raw)
             return
         }
 
@@ -164,17 +172,84 @@ object TanBoardSnapshotCodec {
         }
     }
 
-    private fun isFiniteNumber(value: Any?): Boolean {
-        if (value !is Number) return false
-        val d = value.toDouble()
-        return d.isFinite()
+    private fun validateStorageWrapperRaw(raw: String) {
+        val trimmedRaw = raw.trim()
+        if (trimmedRaw.isEmpty() || trimmedRaw == "null") {
+            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_STORAGE_WRAPPER")
+        }
+        val inner = try {
+            parseSingleJsonValue(trimmedRaw)
+        } catch (e: TanBoardSnapshotCorruptionException) {
+            throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_STORAGE_WRAPPER", e)
+        }
+        when (inner) {
+            is JSONObject -> {
+                try {
+                    validateSchema(inner, allowStorageWrapper = false)
+                } catch (e: TanBoardSnapshotCorruptionException) {
+                    throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_STORAGE_WRAPPER", e)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until inner.length()) {
+                    if (inner.opt(i) !is JSONObject) {
+                        throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_STORAGE_WRAPPER")
+                    }
+                }
+            }
+            else -> throw TanBoardSnapshotCorruptionException("SNAPSHOT_CORRUPT:INVALID_STORAGE_WRAPPER")
+        }
     }
 
-    private fun isNonNegativeInteger(value: Any?): Boolean = when (value) {
-        is Int -> value >= 0
-        is Long -> value >= 0L
-        is Short -> value >= 0
-        is Byte -> value >= 0
+    private fun isFiniteSafeNumber(value: Any?): Boolean {
+        if (value !is Number) return false
+        return when (value) {
+            is Int, is Short, is Byte -> true
+            is Long -> value in -MAX_SAFE_JSON_INTEGER..MAX_SAFE_JSON_INTEGER
+            is java.math.BigInteger -> {
+                val limit = java.math.BigInteger.valueOf(MAX_SAFE_JSON_INTEGER)
+                value >= limit.negate() && value <= limit
+            }
+            is java.math.BigDecimal -> {
+                val d = value.toDouble()
+                val limit = java.math.BigDecimal.valueOf(MAX_SAFE_JSON_INTEGER)
+                d.isFinite() && value >= limit.negate() && value <= limit
+            }
+            else -> {
+                val d = value.toDouble()
+                d.isFinite() && kotlin.math.abs(d) <= MAX_SAFE_JSON_INTEGER.toDouble()
+            }
+        }
+    }
+
+    private fun isNonNegativeInteger(value: Any?, maxInclusive: Long = MAX_SAFE_INDEX): Boolean = when (value) {
+        is Int -> value.toLong() in 0L..maxInclusive
+        is Long -> value in 0L..maxInclusive
+        is Short -> value.toLong() in 0L..maxInclusive
+        is Byte -> value.toLong() in 0L..maxInclusive
+        is Double -> {
+            value.isFinite() &&
+                value >= 0.0 &&
+                value <= maxInclusive.toDouble() &&
+                kotlin.math.floor(value) == value
+        }
+        is Float -> {
+            val d = value.toDouble()
+            d.isFinite() &&
+                d >= 0.0 &&
+                d <= maxInclusive.toDouble() &&
+                kotlin.math.floor(d) == d
+        }
+        is java.math.BigInteger -> {
+            value >= java.math.BigInteger.ZERO && value <= java.math.BigInteger.valueOf(maxInclusive)
+        }
+        is java.math.BigDecimal -> {
+            val d = value.toDouble()
+            d.isFinite() &&
+                value >= java.math.BigDecimal.ZERO &&
+                value <= java.math.BigDecimal.valueOf(maxInclusive) &&
+                runCatching { value.toBigIntegerExact(); true }.getOrDefault(false)
+        }
         else -> false
     }
 

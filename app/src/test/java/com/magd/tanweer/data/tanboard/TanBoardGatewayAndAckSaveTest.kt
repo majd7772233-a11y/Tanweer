@@ -868,6 +868,11 @@ class TanBoardGatewayAndAckSaveTest {
         val jsSrc = File("src/main/assets/board/src/tanboard-bridge-adapter.js")
             .readText(Charsets.UTF_8)
         assertTrue(jsSrc.contains("function resetBoardState("))
+        assertTrue(jsSrc.contains("function validateStorageWrapperRaw("))
+        assertTrue(jsSrc.contains("function verifyRestoredState("))
+        assertTrue(jsSrc.contains("function rollbackBoardState("))
+        assertTrue(jsSrc.contains("saveBlocked"))
+        assertTrue(jsSrc.contains("getPendingTimerCount"))
         assertTrue(jsSrc.contains("host.onBoardLoadAck("))
         assertTrue(jsSrc.contains("tanboard:reset-board"))
         assertTrue(jsSrc.contains("INVALID_JSON"))
@@ -886,6 +891,12 @@ class TanBoardGatewayAndAckSaveTest {
         assertEquals(validObjects, TanBoardSnapshotCodec.decode(validObjects))
         val validStorage = "{\"storageKey\":\"tanboard_pages\",\"raw\":\"[]\"}"
         assertEquals(validStorage, TanBoardSnapshotCodec.decode(validStorage))
+        val validStorageObj = "{\"storageKey\":\"boardState\",\"raw\":\"{\\\"objects\\\":[{\\\"id\\\":\\\"o1\\\"}],\\\"pdfSlides\\\":[]}\"}"
+        assertEquals(validStorageObj, TanBoardSnapshotCodec.decode(validStorageObj))
+        val validFloatZero = "{\"pages\":[],\"currentPageIndex\":0.0}"
+        assertEquals(validFloatZero, TanBoardSnapshotCodec.decode(validFloatZero))
+        val validFloatOne = "{\"objects\":[],\"currentSlideIndex\":1.0,\"updatedAt\":9007199254740991}"
+        assertEquals(validFloatOne, TanBoardSnapshotCodec.decode(validFloatOne))
         val validStateManager = "{" +
             "\"version\":\"1.0.0\"," +
             "\"viewport\":{\"zoom\":1,\"panX\":0,\"panY\":0}," +
@@ -907,7 +918,8 @@ class TanBoardGatewayAndAckSaveTest {
         assertEquals(largeJson, TanBoardSnapshotCodec.decode(compressed))
 
         // Invalid raw JSON, primitives, arrays, null, blank, trailing tokens, unknown keys,
-        // non-nullable null fields, incomplete storage wrappers, missing structural keys, and bad field types MUST fail.
+        // non-nullable null fields, invalid/corrupt storage wrappers, missing structural keys,
+        // out-of-range numbers, and bad field types MUST fail.
         val invalidRawCases = listOf(
             "empty" to "",
             "whitespace" to "   \n\t ",
@@ -929,19 +941,34 @@ class TanBoardGatewayAndAckSaveTest {
             "storageKey_without_raw" to "{\"storageKey\":\"tanboard_pages\"}",
             "raw_without_storageKey" to "{\"raw\":\"[]\"}",
             "blank_storageKey" to "{\"storageKey\":\"   \",\"raw\":\"[]\"}",
+            "unknown_storageKey" to "{\"storageKey\":\"other_key\",\"raw\":\"[]\"}",
+            "wrapper_raw_malformed_json" to "{\"storageKey\":\"tanboard_pages\",\"raw\":\"{invalid-json\"}",
+            "wrapper_raw_blank" to "{\"storageKey\":\"tanboard_pages\",\"raw\":\"   \"}",
+            "wrapper_raw_null_literal" to "{\"storageKey\":\"tanboard_pages\",\"raw\":\"null\"}",
+            "wrapper_raw_primitive" to "{\"storageKey\":\"tanboard_pages\",\"raw\":\"123\"}",
+            "wrapper_raw_array_of_primitives" to "{\"storageKey\":\"tanboard_pages\",\"raw\":\"[1,2]\"}",
+            "wrapper_raw_unknown_object" to "{\"storageKey\":\"boardState\",\"raw\":\"{\\\"unexpected\\\":true}\"}",
+            "wrapper_raw_nested_wrapper" to "{\"storageKey\":\"boardState\",\"raw\":\"{\\\"storageKey\\\":\\\"tanboard_pages\\\",\\\"raw\\\":\\\"[]\\\"}\"}",
+            "wrapper_raw_trailing_data" to "{\"storageKey\":\"boardState\",\"raw\":\"{} extra\"}",
             "missing_structural_key" to "{\"version\":\"1.0.0\"}",
             "pages_not_array" to "{\"pages\":\"bad\"}",
             "objects_not_array" to "{\"objects\":42}",
             "pdfSlides_not_array" to "{\"pdfSlides\":{}}",
             "storageKey_not_string" to "{\"storageKey\":99,\"raw\":\"[]\"}",
             "currentPageIndex_negative" to "{\"pages\":[],\"currentPageIndex\":-1}",
+            "currentPageIndex_negative_float" to "{\"pages\":[],\"currentPageIndex\":-1.0}",
             "currentPageIndex_string" to "{\"pages\":[],\"currentPageIndex\":\"0\"}",
             "currentPageIndex_fraction" to "{\"pages\":[],\"currentPageIndex\":1.5}",
+            "currentPageIndex_over_int_max" to "{\"pages\":[],\"currentPageIndex\":2147483648}",
+            "currentSlideIndex_over_safe_int" to "{\"objects\":[],\"currentSlideIndex\":9007199254740992}",
             "currentSlideIndex_boolean" to "{\"objects\":[],\"currentSlideIndex\":true}",
             "title_not_string" to "{\"pages\":[],\"title\":123}",
             "background_not_obj_or_str" to "{\"objects\":[],\"background\":123}",
             "viewport_array" to "{\"objects\":[],\"viewport\":[]}",
-            "updatedAt_negative" to "{\"pages\":[],\"updatedAt\":-5}"
+            "updatedAt_negative" to "{\"pages\":[],\"updatedAt\":-5}",
+            "updatedAt_fraction" to "{\"pages\":[],\"updatedAt\":1.5}",
+            "updatedAt_over_safe_int" to "{\"pages\":[],\"updatedAt\":9007199254740992}",
+            "version_huge_float" to "{\"pages\":[],\"version\":1e30}"
         )
         for ((label, payload) in invalidRawCases) {
             val result = TanBoardSnapshotCodec.tryDecode(payload)
