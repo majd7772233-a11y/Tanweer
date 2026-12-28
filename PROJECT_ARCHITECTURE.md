@@ -210,8 +210,8 @@
 
 .github/workflows/build-android.yml:
 
-- PRs وpush إلى main تشغل Android Unit Tests وتجمع Debug APK وتتحقق منه ثم ترفع artifact.
-- تستخدم JDK 21.
+- PRs وpush إلى main تشغل فحص واختبارات جسر TanBoard عبر Node 24 (`tanboard-bridge-adapter.test.cjs`) ثم Android Unit Tests وتجمع Debug APK وتتحقق منه ثم ترفع artifact.
+- تستخدم JDK 21 وNode 24.
 - خطوات signed Release مشروطة بحدث workflow_dispatch وبقيمة build_release=true.
 - حارس مبكر يرفض أي ref غير refs/heads/main قبل قراءة أسرار التوقيع.
 - لا يوجد نشر تلقائي إلى Google Play.

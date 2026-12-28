@@ -12,6 +12,7 @@
 | [ROADMAP.md](../ROADMAP.md)                                                       | غرض خارطة الطريق وتعليماتها؛ لا توجد مراحل تفصيلية حالياً عمداً |
 | [Server README](../server/README.md)                                              | تشغيل واختبار الخادم، تخزين الوسائط، وضوابط النشر               |
 | [Simulations Integration](SIMULATIONS_INTEGRATION.md)                             | خدمة المحاكاة المستقلة وتكامل Android                           |
+| [TanBoard Snapshot Contract](TANBOARD_SNAPSHOT_RESTORE_CONTRACT.md)               | عقد التحقق واستعادة وتفريغ لقطات TanBoard والقفل والتراجع       |
 | [Homework System v2](HOMEWORK_SYSTEM_V2.md)                                       | نظام الواجبات الذكية والتصحيح والتقارير (v2)                     |
 | [Picomatch security patch](../server/vendor/picomatch/UPSTREAM_SECURITY_PATCH.md) | نطاق التصحيح الأمني المحلي وحدوده                               |
 | [Change Log 1.2.2](../Change%20Log/1.2.2.md)                                      | سجل تغييرات الإصدار 1.2.2 (السبورة التفاعلية TanBoard)          |

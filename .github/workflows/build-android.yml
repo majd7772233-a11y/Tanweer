@@ -87,6 +87,17 @@ jobs:
           print("Verified google-services.json for tanweer-b2e3d / com.magd.tanweer")
           PY
 
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Run TanBoard JS bridge regression tests
+        run: |
+          set -euo pipefail
+          node --check app/src/main/assets/board/src/tanboard-bridge-adapter.js
+          node app/src/test/js/tanboard-bridge-adapter.test.cjs
+
       - name: Run Android unit tests
         run: ./gradlew testDebugUnitTest --stacktrace --no-daemon
 
