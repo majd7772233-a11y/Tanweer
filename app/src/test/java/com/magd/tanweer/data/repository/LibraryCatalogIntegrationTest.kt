@@ -1492,5 +1492,401 @@ class LibraryCatalogIntegrationTest {
             PdfBookManager.unmarkDownloadActive("ed-active-old", listOf(activePart.absolutePath, activeMeta.absolutePath))
         }
     }
+
+    @Test
+    fun `observeEditionsForFamily excludes inactive snapshot editions and setUserPreferredEdition validates active snapshot`() = runBlocking {
+        val catalogDao = db.libraryCatalogDao()
+        val repo = TanweerRepository(db, dummyApi, fakeGitHubApi { _, _ -> throw IOException("offline") })
+
+        val familyId = "fam-snapshot-filter"
+        val otherFamilyId = "fam-other"
+        val oldSnap = com.magd.tanweer.data.local.BookCatalogSnapshotEntity(
+            snapshotId = "snap-old",
+            schemaVersion = 2,
+            catalogVersion = "2",
+            generatedAt = "2026-01-01T00:00:00Z",
+            contentHash = "hash-old",
+            totalFamilies = 1,
+            totalEditions = 1,
+            isActive = true
+        )
+        val famOld = com.magd.tanweer.data.local.BookFamilyEntity(
+            bookFamilyId = familyId,
+            gradeId = 5,
+            subjectId = "math",
+            subjectNameAr = "الرياضيات",
+            titleAr = "الرياضيات",
+            snapshotId = "snap-old"
+        )
+        val edOld2014 = com.magd.tanweer.data.local.BookEditionEntity(
+            editionId = "ed-deprecated-2014",
+            bookFamilyId = familyId,
+            editionLabel = "طبعة قديمة 2014",
+            gradeId = 5,
+            subjectId = "math",
+            subjectName = "الرياضيات",
+            title = "الرياضيات 2014",
+            downloadUrl = "https://github.com/example/old.pdf",
+            sha256 = "1".repeat(64),
+            sizeBytes = 1024L,
+            publicationYear = 2014,
+            isDefault = true,
+            snapshotId = "snap-old"
+        )
+        catalogDao.swapCatalogSnapshotAtomically(
+            snapshot = oldSnap,
+            families = listOf(famOld),
+            editions = listOf(edOld2014),
+            legacyMappings = emptyList(),
+            projectedLegacyBooks = emptyList()
+        )
+
+        // New active snapshot keeps ONLY ed-active-2017 for familyId and adds a second family for mismatch test.
+        // Old snapshot MUST stay retained in book_editions for rollback.
+        val newSnap = oldSnap.copy(
+            snapshotId = "snap-new",
+            generatedAt = "2026-12-28T00:00:00Z",
+            contentHash = "hash-new",
+            totalFamilies = 2,
+            totalEditions = 2
+        )
+        val edNew2017 = edOld2014.copy(
+            editionId = "ed-active-2017",
+            editionLabel = "طبعة 2017",
+            title = "الرياضيات 2017",
+            publicationYear = 2017,
+            isDefault = true,
+            snapshotId = "snap-new"
+        )
+        val edOther = edOld2014.copy(
+            editionId = "ed-other-2017",
+            bookFamilyId = otherFamilyId,
+            editionLabel = "طبعة أخرى",
+            title = "علوم 2017",
+            publicationYear = 2017,
+            isDefault = true,
+            snapshotId = "snap-new"
+        )
+        catalogDao.swapCatalogSnapshotAtomically(
+            snapshot = newSnap,
+            families = listOf(
+                famOld.copy(snapshotId = "snap-new"),
+                famOld.copy(bookFamilyId = otherFamilyId, subjectId = "science", subjectNameAr = "العلوم", titleAr = "العلوم", snapshotId = "snap-new")
+            ),
+            editions = listOf(edNew2017, edOther),
+            legacyMappings = emptyList(),
+            projectedLegacyBooks = emptyList()
+        )
+
+        // 1. Previous snapshot edition is retained in DB for rollback, but excluded from observeEditionsForFamily().
+        assertNotNull(catalogDao.getEditionById("ed-deprecated-2014"))
+        val visibleEditions = repo.observeEditionsForFamily(familyId).first()
+        assertEquals(listOf("ed-active-2017"), visibleEditions.map { it.editionId })
+
+        // 2. Saving preference for inactive edition or mismatched family MUST be rejected without mutating DB.
+        assertFalse(repo.setUserPreferredEdition("user-a", familyId, "ed-deprecated-2014"))
+        assertNull(catalogDao.getUserEditionPreference("user-a", familyId))
+        assertFalse(repo.setUserPreferredEdition("user-a", familyId, "ed-other-2017"))
+        assertNull(catalogDao.getUserEditionPreference("user-a", familyId))
+
+        // 3. Valid active edition/family pair succeeds.
+        assertTrue(repo.setUserPreferredEdition("user-a", familyId, "ed-active-2017"))
+        assertEquals("ed-active-2017", catalogDao.getUserEditionPreference("user-a", familyId)?.selectedEditionId)
+
+        // 4. When BOTH 2014 and 2017 exist in the ACTIVE snapshot, BOTH appear together and can be selected.
+        val bothSnap = newSnap.copy(
+            snapshotId = "snap-both",
+            generatedAt = "2026-12-29T00:00:00Z",
+            contentHash = "hash-both",
+            totalFamilies = 1,
+            totalEditions = 2
+        )
+        val edBoth2014 = edOld2014.copy(editionId = "ed-both-2014", isDefault = false, snapshotId = "snap-both")
+        val edBoth2017 = edNew2017.copy(editionId = "ed-both-2017", isDefault = true, snapshotId = "snap-both")
+        catalogDao.swapCatalogSnapshotAtomically(
+            snapshot = bothSnap,
+            families = listOf(famOld.copy(snapshotId = "snap-both")),
+            editions = listOf(edBoth2014, edBoth2017),
+            legacyMappings = emptyList(),
+            projectedLegacyBooks = emptyList()
+        )
+        val bothVisible = repo.observeEditionsForFamily(familyId).first()
+        assertEquals(listOf("ed-both-2017", "ed-both-2014"), bothVisible.map { it.editionId })
+        assertTrue(repo.setUserPreferredEdition("user-a", familyId, "ed-both-2014"))
+        assertEquals("ed-both-2014", catalogDao.getUserEditionPreference("user-a", familyId)?.selectedEditionId)
+    }
+
+    @Test
+    fun `composite primary keys isolate reused IDs across snapshots and rollback restores compatibility tables atomically`() = runBlocking {
+        val catalogDao = db.libraryCatalogDao()
+        val bookDao = db.bookDao()
+        val repo = TanweerRepository(db, dummyApi, fakeGitHubApi { _, _ -> throw IOException("offline") })
+
+        val sharedFamilyId = "fam-shared"
+        val sharedEditionId = "ed-shared"
+        val famRenamedId = "fam-renamed-in-b"
+
+        val snapA = com.magd.tanweer.data.local.BookCatalogSnapshotEntity(
+            snapshotId = "snap-a",
+            schemaVersion = 2,
+            catalogVersion = "2.0-a",
+            generatedAt = "2026-01-01T00:00:00Z",
+            contentHash = "hash-a",
+            totalFamilies = 1,
+            totalEditions = 1
+        )
+        val famA = com.magd.tanweer.data.local.BookFamilyEntity(
+            bookFamilyId = sharedFamilyId,
+            gradeId = 5,
+            subjectId = "math",
+            subjectNameAr = "الرياضيات",
+            titleAr = "الرياضيات A",
+            snapshotId = "snap-a"
+        )
+        val edA = com.magd.tanweer.data.local.BookEditionEntity(
+            editionId = sharedEditionId,
+            bookFamilyId = sharedFamilyId,
+            editionLabel = "طبعة A 2014",
+            gradeId = 5,
+            subjectId = "math",
+            subjectName = "الرياضيات",
+            title = "الرياضيات نسخة A",
+            downloadUrl = "https://github.com/example/a.pdf",
+            sha256 = "a".repeat(64),
+            sizeBytes = 1000L,
+            publicationYear = 2014,
+            isDefault = true,
+            snapshotId = "snap-a"
+        )
+        val mappingA = com.magd.tanweer.data.local.LegacyBookMappingEntity(
+            legacyBookId = "legacy_only_a",
+            confirmedEditionId = sharedEditionId,
+            mappingStatus = "CONFIRMED",
+            reason = "snap-a-mapping"
+        )
+        val famMovedA = famA.copy(
+            bookFamilyId = "fam-moved-a",
+            subjectId = "history",
+            subjectNameAr = "التاريخ",
+            titleAr = "التاريخ A",
+            snapshotId = "snap-a"
+        )
+        val edMovedA = edA.copy(
+            editionId = "ed-moved",
+            bookFamilyId = "fam-moved-a",
+            subjectId = "history",
+            subjectName = "التاريخ",
+            title = "التاريخ نسخة A",
+            sha256 = "f".repeat(64),
+            snapshotId = "snap-a"
+        )
+        val projectedA = listOf(
+            com.magd.tanweer.util.BookCatalogResolver.projectEditionToBookEntity(edA),
+            com.magd.tanweer.util.BookCatalogResolver.projectEditionToBookEntity(edMovedA)
+        )
+
+        catalogDao.swapCatalogSnapshotAtomically(
+            snapshot = snapA,
+            families = listOf(famA, famMovedA),
+            editions = listOf(edA, edMovedA),
+            legacyMappings = listOf(mappingA),
+            projectedLegacyBooks = projectedA
+        )
+
+        // Save user preferences under Snapshot A's families.
+        assertTrue(repo.setUserPreferredEdition("user-1", sharedFamilyId, sharedEditionId))
+        assertEquals(sharedEditionId, catalogDao.getUserEditionPreference("user-1", sharedFamilyId)?.selectedEditionId)
+        assertTrue(repo.setUserPreferredEdition("user-3", "fam-moved-a", "ed-moved"))
+
+        // Snapshot B reuses BOTH sharedFamilyId and sharedEditionId with updated metadata,
+        // renames fam-moved-a -> fam-moved-b for ed-moved, AND adds a B-only family/edition.
+        val snapB = snapA.copy(
+            snapshotId = "snap-b",
+            catalogVersion = "2.0-b",
+            generatedAt = "2026-06-01T00:00:00Z",
+            contentHash = "hash-b",
+            totalFamilies = 3,
+            totalEditions = 3
+        )
+        val famBShared = famA.copy(titleAr = "الرياضيات B", snapshotId = "snap-b")
+        val edBShared = edA.copy(
+            editionLabel = "طبعة B 2017",
+            title = "الرياضيات نسخة B",
+            publicationYear = 2017,
+            sha256 = "b".repeat(64),
+            snapshotId = "snap-b"
+        )
+        val famMovedB = famMovedA.copy(
+            bookFamilyId = "fam-moved-b",
+            titleAr = "التاريخ B",
+            snapshotId = "snap-b"
+        )
+        val edMovedB = edMovedA.copy(
+            bookFamilyId = "fam-moved-b",
+            title = "التاريخ نسخة B",
+            snapshotId = "snap-b"
+        )
+        val famBExtra = famA.copy(
+            bookFamilyId = famRenamedId,
+            subjectId = "physics",
+            subjectNameAr = "الفيزياء",
+            titleAr = "الفيزياء B",
+            snapshotId = "snap-b"
+        )
+        val edBExtra = edBShared.copy(
+            editionId = "ed-only-b",
+            bookFamilyId = famRenamedId,
+            subjectId = "physics",
+            subjectName = "الفيزياء",
+            title = "الفيزياء نسخة B",
+            sha256 = "c".repeat(64),
+            snapshotId = "snap-b"
+        )
+        val mappingB = com.magd.tanweer.data.local.LegacyBookMappingEntity(
+            legacyBookId = "legacy_only_b",
+            confirmedEditionId = "ed-only-b",
+            mappingStatus = "CONFIRMED",
+            reason = "snap-b-mapping"
+        )
+        val projectedB = listOf(
+            com.magd.tanweer.util.BookCatalogResolver.projectEditionToBookEntity(edBShared),
+            com.magd.tanweer.util.BookCatalogResolver.projectEditionToBookEntity(edMovedB),
+            com.magd.tanweer.util.BookCatalogResolver.projectEditionToBookEntity(edBExtra)
+        )
+
+        catalogDao.swapCatalogSnapshotAtomically(
+            snapshot = snapB,
+            families = listOf(famBShared, famMovedB, famBExtra),
+            editions = listOf(edBShared, edMovedB, edBExtra),
+            legacyMappings = listOf(mappingB),
+            projectedLegacyBooks = projectedB
+        )
+
+        // 1. Both snapshots MUST coexist independently even with identical familyId and editionId.
+        val snapAFam = catalogDao.getFamiliesForSnapshot("snap-a")
+        val snapBFam = catalogDao.getFamiliesForSnapshot("snap-b")
+        assertEquals(setOf("الرياضيات A", "التاريخ A"), snapAFam.map { it.titleAr }.toSet())
+        assertEquals(setOf("الرياضيات B", "التاريخ B", "الفيزياء B"), snapBFam.map { it.titleAr }.toSet())
+
+        assertEquals("الرياضيات نسخة A", catalogDao.getEditionInSnapshot(sharedEditionId, "snap-a")?.title)
+        assertEquals("الرياضيات نسخة B", catalogDao.getEditionInSnapshot(sharedEditionId, "snap-b")?.title)
+        assertEquals("الرياضيات نسخة B", catalogDao.getEditionById(sharedEditionId)?.title)
+        assertEquals(
+            listOf("الرياضيات نسخة B"),
+            repo.observeEditionsForFamily(sharedFamilyId).first().map { it.title }
+        )
+
+        // user-3 migrated forward from fam-moved-a -> fam-moved-b on swap.
+        assertEquals("ed-moved", catalogDao.getUserEditionPreference("user-3", "fam-moved-b")?.selectedEditionId)
+        assertNull(catalogDao.getUserEditionPreference("user-3", "fam-moved-a"))
+
+        // Also confirm Snapshot B compatibility tables reflect B.
+        assertEquals(listOf("legacy_only_b"), catalogDao.getAllLegacyMappings().map { it.legacyBookId })
+        assertEquals(setOf("ed-shared", "ed-moved", "ed-only-b"), bookDao.getAllBooks().first().map { it.id }.toSet())
+        assertEquals("الرياضيات نسخة B", bookDao.getBookById(sharedEditionId)?.title)
+
+        // Save user-2 preference on B-only family/edition (does not exist in Snapshot A).
+        assertTrue(repo.setUserPreferredEdition("user-2", famRenamedId, "ed-only-b"))
+        assertTrue(repo.setUserPreferredEdition("user-1", sharedFamilyId, sharedEditionId))
+
+        // 2. Rollback from B -> A MUST atomically restore snapshot flags AND all compatibility tables.
+        assertTrue(catalogDao.rollbackToPreviousSnapshot())
+        assertEquals("snap-a", catalogDao.getActiveSnapshot()?.snapshotId)
+        assertNull(catalogDao.getPreviousValidSnapshot())
+
+        assertEquals(listOf("الرياضيات نسخة A"), repo.observeEditionsForFamily(sharedFamilyId).first().map { it.title })
+        assertEquals("الرياضيات نسخة A", catalogDao.getEditionById(sharedEditionId)?.title)
+
+        // cached_books rebuilt strictly from Snapshot A's default editions.
+        val booksAfterRollback = bookDao.getAllBooks().first()
+        assertEquals(setOf(sharedEditionId, "ed-moved"), booksAfterRollback.map { it.id }.toSet())
+        assertEquals("الرياضيات نسخة A", booksAfterRollback.first { it.id == sharedEditionId }.title)
+
+        // legacy_book_id_mappings restored strictly to Snapshot A's mappings.
+        assertEquals(listOf("legacy_only_a"), catalogDao.getAllLegacyMappings().map { it.legacyBookId })
+
+        // user-1 stays mapped to sharedFamilyId, user-3 migrates BACK to fam-moved-a (stale fam-moved-b removed),
+        // and unmapped user-2 preference is preserved safely (never silently deleted).
+        assertEquals(sharedEditionId, catalogDao.getUserEditionPreference("user-1", sharedFamilyId)?.selectedEditionId)
+        assertEquals("ed-moved", catalogDao.getUserEditionPreference("user-3", "fam-moved-a")?.selectedEditionId)
+        assertNull(catalogDao.getUserEditionPreference("user-3", "fam-moved-b"))
+        assertEquals("ed-only-b", catalogDao.getUserEditionPreference("user-2", famRenamedId)?.selectedEditionId)
+    }
+
+    @Test
+    fun `rollback refuses empty previous snapshot and setUserPreferredEdition rejects orphaned active edition`() = runBlocking {
+        val catalogDao = db.libraryCatalogDao()
+        val repo = TanweerRepository(db, dummyApi, fakeGitHubApi { _, _ -> throw IOException("offline") })
+
+        val activeSnap = com.magd.tanweer.data.local.BookCatalogSnapshotEntity(
+            snapshotId = "snap-active",
+            schemaVersion = 2,
+            catalogVersion = "2.1",
+            generatedAt = "2026-07-01T00:00:00Z",
+            contentHash = "hash-active",
+            totalFamilies = 1,
+            totalEditions = 1,
+            isActive = true
+        )
+        val validFam = com.magd.tanweer.data.local.BookFamilyEntity(
+            bookFamilyId = "fam-valid",
+            gradeId = 6,
+            subjectId = "arabic",
+            subjectNameAr = "العربية",
+            titleAr = "العربية",
+            snapshotId = "snap-active"
+        )
+        val validEd = com.magd.tanweer.data.local.BookEditionEntity(
+            editionId = "ed-valid",
+            bookFamilyId = "fam-valid",
+            editionLabel = "2017",
+            gradeId = 6,
+            subjectId = "arabic",
+            subjectName = "العربية",
+            title = "العربية 2017",
+            downloadUrl = "https://github.com/example/ar.pdf",
+            sha256 = "d".repeat(64),
+            sizeBytes = 500L,
+            publicationYear = 2017,
+            isDefault = true,
+            snapshotId = "snap-active"
+        )
+        // Orphaned edition inside active snapshot whose parent bookFamilyId does NOT exist in book_families.
+        val orphanEd = validEd.copy(
+            editionId = "ed-orphan",
+            bookFamilyId = "fam-missing-parent",
+            title = "كتاب بلا عائلة",
+            isDefault = false,
+            sha256 = "e".repeat(64)
+        )
+        // Insert an empty previous snapshot record (no families, no editions).
+        val emptyPrevSnap = activeSnap.copy(
+            snapshotId = "snap-prev-empty",
+            contentHash = "hash-empty",
+            totalFamilies = 0,
+            totalEditions = 0,
+            isActive = false,
+            isPreviousValid = true
+        )
+
+        catalogDao.insertSnapshot(emptyPrevSnap)
+        catalogDao.insertSnapshot(activeSnap)
+        catalogDao.insertFamilies(listOf(validFam))
+        catalogDao.insertEditions(listOf(validEd, orphanEd))
+
+        // 1. Orphaned active edition MUST be rejected because parent family is missing from active snapshot.
+        assertNull(catalogDao.getActiveEditionForFamily("fam-missing-parent", "ed-orphan"))
+        assertFalse(repo.setUserPreferredEdition("user-orphan", "fam-missing-parent", "ed-orphan"))
+        assertNull(catalogDao.getUserEditionPreference("user-orphan", "fam-missing-parent"))
+
+        // Valid edition with present parent family succeeds.
+        assertTrue(repo.setUserPreferredEdition("user-valid", "fam-valid", "ed-valid"))
+
+        // 2. Rollback to empty/incomplete previous snapshot MUST return false and keep active snapshot untouched.
+        assertFalse(catalogDao.rollbackToPreviousSnapshot())
+        assertEquals("snap-active", catalogDao.getActiveSnapshot()?.snapshotId)
+        assertEquals("ed-valid", catalogDao.getUserEditionPreference("user-valid", "fam-valid")?.selectedEditionId)
+    }
 }
+
 

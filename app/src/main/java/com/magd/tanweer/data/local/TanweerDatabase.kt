@@ -48,11 +48,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BookFamilyEntity::class,
         BookEditionEntity::class,
         LegacyBookMappingEntity::class,
+        SnapshotLegacyBookMappingEntity::class,
         UserBookEditionPreferenceEntity::class,
         UserBookFlagEntity::class,
         DownloadedEditionFileEntity::class
     ],
-    version = 34,
+    version = 35,
     exportSchema = false
 )
 abstract class TanweerDatabase : RoomDatabase() {
@@ -701,6 +702,98 @@ abstract class TanweerDatabase : RoomDatabase() {
                 } catch (_: Exception) {}
             }
         }
+        val MIGRATION_34_35 = object : Migration(34, 35) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. Rebuild book_families with composite PRIMARY KEY(bookFamilyId, snapshotId), preserving all rows.
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `book_families_v35` (" +
+                        "`bookFamilyId` TEXT NOT NULL, `curriculum` TEXT NOT NULL, `gradeId` INTEGER NOT NULL, " +
+                        "`track` TEXT NOT NULL, `subjectId` TEXT NOT NULL, `subjectNameAr` TEXT NOT NULL, " +
+                        "`subjectNameEn` TEXT NOT NULL, `subjectIcon` TEXT NOT NULL, `titleAr` TEXT NOT NULL, " +
+                        "`titleEn` TEXT NOT NULL, `partNumber` INTEGER, `bookType` TEXT NOT NULL, " +
+                        "`language` TEXT NOT NULL, `status` TEXT NOT NULL, `snapshotId` TEXT NOT NULL, " +
+                        "PRIMARY KEY(`bookFamilyId`, `snapshotId`))"
+                )
+                db.execSQL(
+                    "INSERT OR REPLACE INTO `book_families_v35` (" +
+                        "`bookFamilyId`, `curriculum`, `gradeId`, `track`, `subjectId`, `subjectNameAr`, " +
+                        "`subjectNameEn`, `subjectIcon`, `titleAr`, `titleEn`, `partNumber`, `bookType`, " +
+                        "`language`, `status`, `snapshotId`) " +
+                        "SELECT `bookFamilyId`, `curriculum`, `gradeId`, `track`, `subjectId`, `subjectNameAr`, " +
+                        "`subjectNameEn`, `subjectIcon`, `titleAr`, `titleEn`, `partNumber`, `bookType`, " +
+                        "`language`, `status`, `snapshotId` FROM `book_families`"
+                )
+                db.execSQL("DROP TABLE `book_families`")
+                db.execSQL("ALTER TABLE `book_families_v35` RENAME TO `book_families`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_families_snapshotId` ON `book_families` (`snapshotId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_families_gradeId_subjectId` ON `book_families` (`gradeId`, `subjectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_families_track` ON `book_families` (`track`)")
+
+                // 2. Rebuild book_editions with composite PRIMARY KEY(editionId, snapshotId), preserving all rows.
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `book_editions_v35` (" +
+                        "`editionId` TEXT NOT NULL, `bookFamilyId` TEXT NOT NULL, `legacyBookId` TEXT, " +
+                        "`editionLabel` TEXT NOT NULL, `title` TEXT NOT NULL, `originalTitle` TEXT NOT NULL, " +
+                        "`titleEn` TEXT, `publicationYear` INTEGER, `curriculumYear` TEXT, `track` TEXT NOT NULL, " +
+                        "`gradeId` INTEGER NOT NULL, `subjectId` TEXT NOT NULL, `subjectName` TEXT NOT NULL, " +
+                        "`subjectIcon` TEXT NOT NULL, `partNumber` INTEGER, `bookType` TEXT NOT NULL, " +
+                        "`originalFileName` TEXT, `sourceName` TEXT, `downloadUrl` TEXT NOT NULL, " +
+                        "`sizeBytes` INTEGER NOT NULL, `sha256` TEXT, `pageCount` INTEGER NOT NULL, " +
+                        "`language` TEXT NOT NULL, `coverUrl` TEXT, `reviewStatus` TEXT NOT NULL, " +
+                        "`reviewReason` TEXT, `needsReview` INTEGER NOT NULL, `releaseTag` TEXT, " +
+                        "`isDefault` INTEGER NOT NULL, `previousEditionId` TEXT, `supersededByEditionId` TEXT, " +
+                        "`updatedAt` TEXT, `snapshotId` TEXT NOT NULL, PRIMARY KEY(`editionId`, `snapshotId`))"
+                )
+                db.execSQL(
+                    "INSERT OR REPLACE INTO `book_editions_v35` (" +
+                        "`editionId`, `bookFamilyId`, `legacyBookId`, `editionLabel`, `title`, `originalTitle`, " +
+                        "`titleEn`, `publicationYear`, `curriculumYear`, `track`, `gradeId`, `subjectId`, `subjectName`, " +
+                        "`subjectIcon`, `partNumber`, `bookType`, `originalFileName`, `sourceName`, `downloadUrl`, " +
+                        "`sizeBytes`, `sha256`, `pageCount`, `language`, `coverUrl`, `reviewStatus`, `reviewReason`, " +
+                        "`needsReview`, `releaseTag`, `isDefault`, `previousEditionId`, `supersededByEditionId`, " +
+                        "`updatedAt`, `snapshotId`) " +
+                        "SELECT `editionId`, `bookFamilyId`, `legacyBookId`, `editionLabel`, `title`, `originalTitle`, " +
+                        "`titleEn`, `publicationYear`, `curriculumYear`, `track`, `gradeId`, `subjectId`, `subjectName`, " +
+                        "`subjectIcon`, `partNumber`, `bookType`, `originalFileName`, `sourceName`, `downloadUrl`, " +
+                        "`sizeBytes`, `sha256`, `pageCount`, `language`, `coverUrl`, `reviewStatus`, `reviewReason`, " +
+                        "`needsReview`, `releaseTag`, `isDefault`, `previousEditionId`, `supersededByEditionId`, " +
+                        "`updatedAt`, `snapshotId` FROM `book_editions`"
+                )
+                db.execSQL("DROP TABLE `book_editions`")
+                db.execSQL("ALTER TABLE `book_editions_v35` RENAME TO `book_editions`")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_editions_bookFamilyId` ON `book_editions` (`bookFamilyId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_editions_snapshotId` ON `book_editions` (`snapshotId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_editions_gradeId_subjectId` ON `book_editions` (`gradeId`, `subjectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_editions_publicationYear` ON `book_editions` (`publicationYear`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_editions_sha256` ON `book_editions` (`sha256`)")
+
+                // 3. Create per-snapshot legacy mappings history table and seed from active snapshot if present.
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `snapshot_legacy_book_mappings` (" +
+                        "`snapshotId` TEXT NOT NULL, `legacyBookId` TEXT NOT NULL, `confirmedEditionId` TEXT, " +
+                        "`mappingStatus` TEXT NOT NULL, `reason` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`snapshotId`, `legacyBookId`))"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_snapshot_legacy_book_mappings_snapshotId` ON `snapshot_legacy_book_mappings` (`snapshotId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_snapshot_legacy_book_mappings_confirmedEditionId` ON `snapshot_legacy_book_mappings` (`confirmedEditionId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_snapshot_legacy_book_mappings_mappingStatus` ON `snapshot_legacy_book_mappings` (`mappingStatus`)")
+
+                var activeSnapshotId: String? = null
+                db.query("SELECT `snapshotId` FROM `book_catalog_snapshots` WHERE `isActive` = 1 LIMIT 1").use { c ->
+                    if (c.moveToFirst()) activeSnapshotId = c.getString(0)
+                }
+                if (!activeSnapshotId.isNullOrBlank()) {
+                    db.execSQL(
+                        "INSERT OR IGNORE INTO `snapshot_legacy_book_mappings` " +
+                            "(`snapshotId`, `legacyBookId`, `confirmedEditionId`, `mappingStatus`, `reason`, `createdAt`) " +
+                            "SELECT ?, `legacyBookId`, `confirmedEditionId`, `mappingStatus`, `reason`, `createdAt` " +
+                            "FROM `legacy_book_id_mappings`",
+                        arrayOf(activeSnapshotId)
+                    )
+                }
+            }
+        }
+
         fun getInstance(context: Context): TanweerDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -736,6 +829,7 @@ abstract class TanweerDatabase : RoomDatabase() {
                         MIGRATION_31_32,
                         MIGRATION_32_33,
                         MIGRATION_33_34,
+                        MIGRATION_34_35,
                     )
                     // Never silently erase a user's academic cache on an app downgrade.
                     // Unsupported schema transitions must fail visibly until a preserving

@@ -107,7 +107,8 @@ class DatabaseMigrationTest {
                 TanweerDatabase.MIGRATION_30_31,
                 TanweerDatabase.MIGRATION_31_32,
                 TanweerDatabase.MIGRATION_32_33,
-                TanweerDatabase.MIGRATION_33_34
+                TanweerDatabase.MIGRATION_33_34,
+                TanweerDatabase.MIGRATION_34_35
             )
             .build()
 
@@ -402,8 +403,8 @@ class DatabaseMigrationTest {
         assertEquals("COMPLETED", progress?.progressStage)
         assertEquals("page_2", progress?.lastVerifiedPageId)
 
-        // 7. Verify MIGRATION_32_33 TanBoard & MIGRATION_33_34 Library Catalog v2 tables exist without altering legacy data
-        assertEquals(34, roomDb.openHelper.readableDatabase.version)
+        // 7. Verify MIGRATION_32_33 TanBoard, MIGRATION_33_34 Library Catalog v2 & MIGRATION_34_35 snapshot isolation
+        assertEquals(35, roomDb.openHelper.readableDatabase.version)
 
         val tanBoardColumns = mutableSetOf<String>()
         val tbPragma = roomDb.openHelper.readableDatabase.query("PRAGMA table_info(tanboard_boards)")
@@ -470,21 +471,39 @@ class DatabaseMigrationTest {
         assertEquals(1, outboxDao.getPendingItemsSync().size)
         assertEquals(1, dailyPlanDao.getPlanForDateSync("user_1", "2026-10-19").size)
 
-        // 8. Verify MIGRATION_33_34 catalog v2 tables exist
-        val expectedV34Tables = listOf(
+        // 8. Verify MIGRATION_33_34 and MIGRATION_34_35 catalog v2 tables exist
+        val expectedV35Tables = listOf(
             "book_catalog_snapshots",
             "book_families",
             "book_editions",
             "legacy_book_id_mappings",
+            "snapshot_legacy_book_mappings",
             "user_book_edition_preferences",
             "user_book_flags",
             "downloaded_edition_files"
         )
-        expectedV34Tables.forEach { table ->
+        expectedV35Tables.forEach { table ->
             val cursor = roomDb.openHelper.readableDatabase.query("PRAGMA table_info($table)")
-            assertTrue("Expected v34 table $table to exist after migration", cursor.moveToFirst())
+            assertTrue("Expected v35 table $table to exist after migration", cursor.moveToFirst())
             cursor.close()
         }
+
+        // Verify composite primary keys introduced in MIGRATION_34_35
+        fun primaryKeyColumnsOf(table: String): List<String> {
+            val cols = mutableListOf<Pair<Int, String>>()
+            val cursor = roomDb.openHelper.readableDatabase.query("PRAGMA table_info($table)")
+            val nameIdx = cursor.getColumnIndexOrThrow("name")
+            val pkIdx = cursor.getColumnIndexOrThrow("pk")
+            while (cursor.moveToNext()) {
+                val pkOrder = cursor.getInt(pkIdx)
+                if (pkOrder > 0) cols.add(pkOrder to cursor.getString(nameIdx))
+            }
+            cursor.close()
+            return cols.sortedBy { it.first }.map { it.second }
+        }
+        assertEquals(listOf("bookFamilyId", "snapshotId"), primaryKeyColumnsOf("book_families"))
+        assertEquals(listOf("editionId", "snapshotId"), primaryKeyColumnsOf("book_editions"))
+        assertEquals(listOf("snapshotId", "legacyBookId"), primaryKeyColumnsOf("snapshot_legacy_book_mappings"))
 
         roomDb.close()
         context.deleteDatabase(dbName)

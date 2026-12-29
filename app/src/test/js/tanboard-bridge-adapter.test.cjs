@@ -16,11 +16,13 @@ function createHarness(options = {}) {
   const acks = [];
   const resetEvents = [];
   const loadedEvents = [];
+  const rollbackFailedEvents = [];
   const storageMap = new Map(Object.entries(options.localStorage || {}));
   const listeners = new Map();
   const warnings = [];
   const clearedCanvases = [];
   let nextTimerId = 1;
+  let removeCallCount = 0;
   const activeTimers = new Map();
   const capturedTimers = [];
 
@@ -34,7 +36,12 @@ function createHarness(options = {}) {
       storageMap.set(k, String(v));
     },
     removeItem(k) {
+      removeCallCount++;
       if (options.localStorageRemoveThrows) throw new Error('ls remove failed');
+      if (typeof options.localStorageRemoveThrowsAfter === 'number' &&
+          removeCallCount > options.localStorageRemoveThrowsAfter) {
+        throw new Error('ls partial remove failed');
+      }
       storageMap.delete(k);
     },
     _dump() {
@@ -104,6 +111,8 @@ function createHarness(options = {}) {
         resetEvents.push(evt.detail);
       } else if (evt.type === 'tanboard:snapshot-loaded') {
         loadedEvents.push(evt.detail);
+      } else if (evt.type === 'tanboard:rollback-failed') {
+        rollbackFailedEvents.push(evt.detail);
       }
       const list = listeners.get(evt.type) || [];
       for (const fn of list) fn(evt);
@@ -189,6 +198,7 @@ function createHarness(options = {}) {
     acks,
     resetEvents,
     loadedEvents,
+    rollbackFailedEvents,
     warnings,
     clearedCanvases,
     activeTimers,
@@ -744,7 +754,591 @@ function populatedStateManager(overrides = {}) {
     assert.strictEqual(h.window.stateManager.objects[0].id, 'obj-a1');
   }
 
-  console.log('TANBOARD_JS_REGRESSION_TESTS_OK: 10/10 scenario groups passed');
+  // Helper for rich Board A state with extra StateManager fields, cm, and pdfDoc
+  function richBoardAStateManager(overrides = {}) {
+    const fakePdfDoc = { numPages: 5, id: 'pdf-doc-a' };
+    return Object.assign({
+      objects: [{ id: 'obj-a1', type: 'text', text: 'Alpha', x: 10, y: 20 }],
+      pdfSlides: [{ id: 'slide-a1', pageIndex: 0, title: 'Cover A' }],
+      currentSlideIndex: 2,
+      undoStack: [{ id: 'u1' }],
+      redoStack: [{ id: 'r1' }],
+      history: [{ id: 'h1' }],
+      selectedObject: { id: 'obj-a1' },
+      backgroundPdfData: 'base64-pdf-a',
+      viewport: { zoom: 1.5, panX: 40, panY: -25 },
+      background: { type: 'grid', customBgColor: '#102030', layoutLines: 'grid', gridSize: 32 },
+      todoList: { items: [{ id: 't1', done: false, label: 'Homework' }] },
+      honorBoard: { students: ['Sara', 'Ali'] },
+      encouragementGames: { score: 77, activeGame: 'stars' },
+      customField: { nested: { flag: true, values: [1, 2, 3] } },
+      pdfDoc: fakePdfDoc,
+      sm: { objects: [{ id: 'shape-a1', x: 5 }], selectedObject: { id: 'shape-a1' } },
+      cm: { zoom: 1.5, panX: 40, panY: -25, bgType: 'grid', customBgColor: '#102030', layoutLines: 'grid', gridSize: 32 },
+      saveProjectState() {
+        return JSON.stringify({
+          objects: this.objects,
+          pdfSlides: this.pdfSlides,
+          currentSlideIndex: this.currentSlideIndex
+        });
+      },
+      loadProjectState(raw) {
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (Array.isArray(parsed)) {
+          this.objects = parsed.slice();
+          this.pdfSlides = [];
+          this.currentSlideIndex = 0;
+          return true;
+        }
+        this.objects = Array.isArray(parsed.objects) ? parsed.objects.slice() : [];
+        this.pdfSlides = Array.isArray(parsed.pdfSlides) ? parsed.pdfSlides.slice() : [];
+        this.currentSlideIndex = typeof parsed.currentSlideIndex === 'number' ? parsed.currentSlideIndex : 0;
+        if (parsed.viewport) this.viewport = JSON.parse(JSON.stringify(parsed.viewport));
+        if (parsed.background !== undefined) this.background = JSON.parse(JSON.stringify(parsed.background));
+        if (parsed.todoList !== undefined) this.todoList = JSON.parse(JSON.stringify(parsed.todoList));
+        if (parsed.honorBoard !== undefined) this.honorBoard = JSON.parse(JSON.stringify(parsed.honorBoard));
+        if (parsed.encouragementGames !== undefined) this.encouragementGames = JSON.parse(JSON.stringify(parsed.encouragementGames));
+        return true;
+      },
+      clear() {
+        this.objects = [];
+        this.pdfSlides = [];
+        this.currentSlideIndex = 0;
+        this.viewport = { zoom: 1, panX: 0, panY: 0 };
+        this.background = { type: 'white' };
+        this.todoList = null;
+        this.honorBoard = null;
+        this.encouragementGames = null;
+        this.customField = null;
+        this.pdfDoc = null;
+      },
+      reset() {
+        this.clear();
+      },
+      notify() {}
+    }, overrides);
+  }
+
+  function assertRichBoardARestored(sm, origPdfRef, contextLabel) {
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(sm.objects)), [{ id: 'obj-a1', type: 'text', text: 'Alpha', x: 10, y: 20 }], `${contextLabel}: objects`);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(sm.pdfSlides)), [{ id: 'slide-a1', pageIndex: 0, title: 'Cover A' }], `${contextLabel}: pdfSlides`);
+    assert.strictEqual(sm.currentSlideIndex, 2, `${contextLabel}: currentSlideIndex`);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(sm.viewport)), { zoom: 1.5, panX: 40, panY: -25 }, `${contextLabel}: viewport`);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(sm.background)), { type: 'grid', customBgColor: '#102030', layoutLines: 'grid', gridSize: 32 }, `${contextLabel}: background`);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(sm.todoList)), { items: [{ id: 't1', done: false, label: 'Homework' }] }, `${contextLabel}: todoList`);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(sm.honorBoard)), { students: ['Sara', 'Ali'] }, `${contextLabel}: honorBoard`);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(sm.encouragementGames)), { score: 77, activeGame: 'stars' }, `${contextLabel}: encouragementGames`);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(sm.customField)), { nested: { flag: true, values: [1, 2, 3] } }, `${contextLabel}: customField`);
+    assert.strictEqual(sm.backgroundPdfData, 'base64-pdf-a', `${contextLabel}: backgroundPdfData`);
+    assert.strictEqual(sm.pdfDoc, origPdfRef, `${contextLabel}: pdfDoc ref`);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(sm.sm.objects)), [{ id: 'shape-a1', x: 5 }], `${contextLabel}: sm.objects`);
+    assert.strictEqual(sm.cm.zoom, 1.5, `${contextLabel}: cm.zoom`);
+    assert.strictEqual(sm.cm.bgType, 'grid', `${contextLabel}: cm.bgType`);
+  }
+
+  // TEST 11 (P1.1): Reset failure rolls back FULL Board A content across ALL 3 entry paths
+  {
+    // 11A: clear() wipes data then throws on empty `{}` snapshot
+    {
+      const sm = richBoardAStateManager({
+        clear() {
+          this.objects = [];
+          this.pdfSlides = [];
+          this.todoList = null;
+          throw new Error('partial clear boom');
+        },
+        reset() {
+          throw new Error('reset boom too');
+        }
+      });
+      const origPdf = sm.pdfDoc;
+      const h = createHarness({
+        boardId: 'board-a',
+        pages: [{ id: 'page-a', text: 'Keep A' }],
+        localStorage: { tanboard_pages: '[{"id":"a"}]', boardState: '{"objects":[{"id":"a"}]}' },
+        stateManager: sm
+      });
+      const ok = h.window.TanBoardBridge.restoreSnapshot('{}', 'r11a', 'board-b');
+      assert.strictEqual(ok, false);
+      assert.strictEqual(h.acks.length, 1);
+      assert.strictEqual(h.acks[0].ok, false);
+      assert.strictEqual(h.acks[0].errorCode, 'STATE_MANAGER_CLEAR_FAILED');
+      assert.strictEqual(h.window.TanBoardBridge.getState().boardId, 'board-a');
+      assert.strictEqual(h.window.TanBoardBridge.getState().saveBlocked, true);
+      assertRichBoardARestored(sm, origPdf, '11A');
+      assert.strictEqual(h.localStorage.getItem('tanboard_pages'), '[{"id":"a"}]');
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(h.window.pages)), [{ id: 'page-a', text: 'Keep A' }]);
+    }
+
+    // 11B: reset() fails after partial clear on tanboard:reset-board event
+    {
+      const sm = richBoardAStateManager({
+        clear: undefined,
+        reset() {
+          this.objects = [];
+          this.honorBoard = null;
+          this.customField = null;
+          throw new Error('partial reset boom');
+        }
+      });
+      const origPdf = sm.pdfDoc;
+      const h = createHarness({
+        boardId: 'board-a',
+        localStorage: { tanboard_pages: '[{"id":"a"}]' },
+        stateManager: sm
+      });
+      h.emit('tanboard:reset-board', { requestId: 'r11b', boardId: 'board-b' });
+      assert.strictEqual(h.acks.length, 1);
+      assert.strictEqual(h.acks[0].ok, false);
+      assert.strictEqual(h.acks[0].errorCode, 'STATE_MANAGER_RESET_FAILED');
+      assert.strictEqual(h.window.TanBoardBridge.getState().boardId, 'board-a');
+      assert.strictEqual(h.window.TanBoardBridge.getState().saveBlocked, true);
+      assertRichBoardARestored(sm, origPdf, '11B');
+      assert.strictEqual(h.localStorage.getItem('tanboard_pages'), '[{"id":"a"}]');
+    }
+
+    // 11C: localStorage.removeItem() throws after deleting earlier keys on tanboard:load-board(reset:true)
+    {
+      const sm = richBoardAStateManager();
+      const origPdf = sm.pdfDoc;
+      const h = createHarness({
+        boardId: 'board-a',
+        localStorage: {
+          tanboard_pages: '[{"id":"a"}]',
+          sapah_board_pages: '[{"id":"a-leg"}]',
+          boardState: '{"objects":[{"id":"a"}]}'
+        },
+        localStorageRemoveThrowsAfter: 1,
+        stateManager: sm
+      });
+      h.emit('tanboard:load-board', { requestId: 'r11c', boardId: 'board-b', reset: true });
+      assert.strictEqual(h.acks.length, 1);
+      assert.strictEqual(h.acks[0].ok, false);
+      assert.strictEqual(h.acks[0].errorCode, 'LOCAL_STORAGE_CLEAR_FAILED');
+      assert.strictEqual(h.window.TanBoardBridge.getState().boardId, 'board-a');
+      assert.strictEqual(h.window.TanBoardBridge.getState().saveBlocked, true);
+      assertRichBoardARestored(sm, origPdf, '11C');
+      assert.strictEqual(h.localStorage.getItem('tanboard_pages'), '[{"id":"a"}]');
+      assert.strictEqual(h.localStorage.getItem('sapah_board_pages'), '[{"id":"a-leg"}]');
+      assert.strictEqual(h.localStorage.getItem('boardState'), '{"objects":[{"id":"a"}]}');
+    }
+
+    // 11D: Verification fails after partial wipe -> all wiped properties are restored
+    {
+      let stuckObjs = [{ id: 'stuck-a', type: 'stroke' }];
+      const sm = richBoardAStateManager({
+        clear() {
+          this.pdfSlides = [];
+          this.todoList = null;
+          this.customField = null;
+        }
+      });
+      Object.defineProperty(sm, 'objects', {
+        get() { return stuckObjs; },
+        set(_) { /* stubborn setter ignores clear */ },
+        enumerable: true,
+        configurable: true
+      });
+      const origPdf = sm.pdfDoc;
+      const h = createHarness({
+        boardId: 'board-a',
+        localStorage: { tanboard_pages: '[{"id":"a"}]' },
+        stateManager: sm
+      });
+      const ok = h.window.TanBoardBridge.restoreSnapshot('{}', 'r11d', 'board-b');
+      assert.strictEqual(ok, false);
+      assert.strictEqual(h.acks.length, 1);
+      assert.strictEqual(h.acks[0].ok, false);
+      assert.strictEqual(h.acks[0].errorCode, 'STATE_MANAGER_OBJECTS_NOT_EMPTY');
+      assert.strictEqual(h.window.TanBoardBridge.getState().saveBlocked, true);
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(sm.pdfSlides)), [{ id: 'slide-a1', pageIndex: 0, title: 'Cover A' }]);
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(sm.todoList)), { items: [{ id: 't1', done: false, label: 'Homework' }] });
+      assert.strictEqual(sm.pdfDoc, origPdf);
+      assert.strictEqual(h.localStorage.getItem('tanboard_pages'), '[{"id":"a"}]');
+    }
+
+    // 11E: Rollback itself fails -> emits explicit ROLLBACK_FAILED ACK & tanboard:rollback-failed event, keeps saveBlocked=true
+    {
+      let wipedOnce = false;
+      let lockedVal = [{ id: 'slide-a1', pageIndex: 0 }];
+      const sm = richBoardAStateManager({
+        clear() {
+          wipedOnce = true;
+          throw new Error('clear wiped then failed');
+        },
+        reset() {
+          throw new Error('reset failed');
+        }
+      });
+      Object.defineProperty(sm, 'pdfSlides', {
+        get() { return wipedOnce ? [] : lockedVal; },
+        set(_) { /* silently refuses restore after wipe */ },
+        enumerable: true,
+        configurable: true
+      });
+      const h = createHarness({
+        boardId: 'board-a',
+        stateManager: sm
+      });
+      const ok = h.window.TanBoardBridge.restoreSnapshot('{}', 'r11e', 'board-b');
+      assert.strictEqual(ok, false);
+      assert.strictEqual(h.acks.length, 1);
+      assert.strictEqual(h.acks[0].ok, false);
+      assert.ok(h.acks[0].errorCode.startsWith('ROLLBACK_FAILED:'), `Expected ROLLBACK_FAILED prefix, got ${h.acks[0].errorCode}`);
+      assert.strictEqual(h.rollbackFailedEvents.length, 1);
+      assert.strictEqual(h.window.TanBoardBridge.getState().saveBlocked, true);
+    }
+  }
+
+  // TEST 12 (P1.2): Concurrent async Restore/Reset race & validation-first + single ACK guarantee
+  {
+    const boardBPayload = JSON.stringify({ objects: [{ id: 'obj-b1', type: 'pen', text: 'B' }], pdfSlides: [] });
+    const boardCPayload = JSON.stringify({ objects: [{ id: 'obj-c1', type: 'pen', text: 'C' }], pdfSlides: [] });
+
+    // 12A: A -> B pending -> C invalid -> reject B -> A fully preserved, C gets fail ACK without breaking B
+    {
+      let rejectB;
+      const sm = richBoardAStateManager({
+        loadProjectState() {
+          return new Promise((_, reject) => { rejectB = reject; });
+        }
+      });
+      const origPdf = sm.pdfDoc;
+      const h = createHarness({
+        boardId: 'board-a',
+        localStorage: { tanboard_pages: '[{"id":"a"}]' },
+        stateManager: sm
+      });
+      h.window.TanBoardBridge.restoreSnapshot(boardBPayload, 'req-b-12a', 'board-b');
+      assert.strictEqual(h.acks.length, 0);
+
+      // Invalid C arrives while B is pending
+      const cRes = h.window.TanBoardBridge.restoreSnapshot('{broken-c', 'req-c-bad-12a', 'board-c');
+      assert.strictEqual(cRes, false);
+      assert.strictEqual(h.acks.length, 1);
+      assert.strictEqual(h.acks[0].requestId, 'req-c-bad-12a');
+      assert.strictEqual(h.acks[0].ok, false);
+      assert.strictEqual(h.acks[0].errorCode, 'INVALID_JSON');
+
+      // Now B fails -> MUST still roll back original Board A cleanly!
+      rejectB(new Error('B failed'));
+      await flushMicrotasks();
+      assert.strictEqual(h.acks.length, 2);
+      assert.strictEqual(h.acks[1].requestId, 'req-b-12a');
+      assert.strictEqual(h.acks[1].ok, false);
+      assert.strictEqual(h.acks[1].errorCode, 'LOAD_PROJECT_STATE_FAILED');
+      assert.strictEqual(h.window.TanBoardBridge.getState().boardId, 'board-a');
+      assert.strictEqual(h.window.TanBoardBridge.getState().saveBlocked, true);
+      assertRichBoardARestored(sm, origPdf, '12A');
+      assert.strictEqual(h.localStorage.getItem('tanboard_pages'), '[{"id":"a"}]');
+    }
+
+    // 12B: A -> B pending -> C valid -> resolve B late -> B superseded, C runs after B settles & wins cleanly
+    {
+      let resolveB;
+      const cancelCalls = [];
+      let callCount = 0;
+      const sm = richBoardAStateManager({
+        cancelLoad(reqId) { cancelCalls.push(reqId); },
+        loadProjectState(raw) {
+          callCount++;
+          const parsed = JSON.parse(raw);
+          if (callCount === 1) {
+            return new Promise((resolve) => {
+              resolveB = () => {
+                // Simulate B mutating state right before resolving!
+                this.objects = [{ id: 'stale-b', type: 'pen', text: 'B-mutated' }];
+                this.pdfSlides = [];
+                resolve(true);
+              };
+            });
+          }
+          this.objects = parsed.objects.slice();
+          this.pdfSlides = parsed.pdfSlides.slice();
+          return true;
+        }
+      });
+      const h = createHarness({ boardId: 'board-a', stateManager: sm });
+      h.window.TanBoardBridge.restoreSnapshot(boardBPayload, 'req-b-12b', 'board-b');
+      h.window.TanBoardBridge.restoreSnapshot(boardCPayload, 'req-c-12b', 'board-c');
+
+      assert.deepStrictEqual(cancelCalls, ['req-b-12b']);
+      assert.strictEqual(h.acks.length, 1);
+      assert.strictEqual(h.acks[0].requestId, 'req-b-12b');
+      assert.strictEqual(h.acks[0].ok, false);
+      assert.strictEqual(h.acks[0].errorCode, 'LOAD_SUPERSEDED');
+
+      resolveB();
+      await flushMicrotasks();
+      assert.strictEqual(h.acks.length, 2);
+      assert.strictEqual(h.acks[1].requestId, 'req-c-12b');
+      assert.strictEqual(h.acks[1].ok, true);
+      assert.strictEqual(h.window.TanBoardBridge.getState().boardId, 'board-c');
+      assert.strictEqual(h.window.TanBoardBridge.getState().saveBlocked, false);
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(sm.objects)), [{ id: 'obj-c1', type: 'pen', text: 'C' }]);
+    }
+
+    // 12C: A -> B pending -> tanboard:reset-board (succeeds after B settles)
+    {
+      let resolveB;
+      const sm = richBoardAStateManager({
+        loadProjectState() {
+          return new Promise((resolve) => {
+            resolveB = () => {
+              this.objects = [{ id: 'b-late' }];
+              resolve(true);
+            };
+          });
+        }
+      });
+      const h = createHarness({ boardId: 'board-a', stateManager: sm });
+      h.window.TanBoardBridge.restoreSnapshot(boardBPayload, 'req-b-12c', 'board-b');
+      h.emit('tanboard:reset-board', { requestId: 'req-reset-12c', boardId: 'board-empty' });
+      assert.strictEqual(h.acks.length, 1);
+      assert.strictEqual(h.acks[0].errorCode, 'LOAD_SUPERSEDED');
+
+      resolveB();
+      await flushMicrotasks();
+      assert.strictEqual(h.acks.length, 2);
+      assert.strictEqual(h.acks[1].requestId, 'req-reset-12c');
+      assert.strictEqual(h.acks[1].ok, true);
+      assert.strictEqual(sm.objects.length, 0);
+      assert.strictEqual(h.window.TanBoardBridge.getState().boardId, 'board-empty');
+      assert.strictEqual(h.window.TanBoardBridge.getState().saveBlocked, false);
+    }
+
+    // 12D: A -> B pending -> tanboard:load-board(reset:true) where reset fails -> rolls back ORIGINAL Board A!
+    {
+      let resolveB;
+      let clearCalls = 0;
+      const sm = richBoardAStateManager({
+        clear() {
+          clearCalls++;
+          this.objects = [];
+          this.pdfSlides = [];
+          this.todoList = null;
+          if (clearCalls >= 2) {
+            throw new Error('queued reset failed');
+          }
+        },
+        reset() {
+          throw new Error('reset fallback failed');
+        },
+        loadProjectState() {
+          return new Promise((resolve) => {
+            resolveB = () => resolve(true);
+          });
+        }
+      });
+      const origPdf = sm.pdfDoc;
+      const h = createHarness({ boardId: 'board-a', stateManager: sm });
+      h.window.TanBoardBridge.restoreSnapshot(boardBPayload, 'req-b-12d', 'board-b');
+      h.emit('tanboard:load-board', { requestId: 'req-reset-12d', boardId: 'board-empty', reset: true });
+      resolveB();
+      await flushMicrotasks();
+      assert.strictEqual(h.acks.length, 2);
+      assert.strictEqual(h.acks[0].requestId, 'req-b-12d');
+      assert.strictEqual(h.acks[0].errorCode, 'LOAD_SUPERSEDED');
+      assert.strictEqual(h.acks[1].requestId, 'req-reset-12d');
+      assert.strictEqual(h.acks[1].ok, false);
+      assert.strictEqual(h.acks[1].errorCode, 'STATE_MANAGER_CLEAR_FAILED');
+      assert.strictEqual(h.window.TanBoardBridge.getState().boardId, 'board-a');
+      assert.strictEqual(h.window.TanBoardBridge.getState().saveBlocked, true);
+      assertRichBoardARestored(sm, origPdf, '12D');
+    }
+
+    // 12E: A -> B pending -> C valid fails -> original Board A restored & single ACK per request
+    {
+      let resolveB;
+      let call = 0;
+      const sm = richBoardAStateManager({
+        loadProjectState() {
+          call++;
+          if (call === 1) {
+            return new Promise((resolve) => { resolveB = () => resolve(true); });
+          }
+          return false;
+        }
+      });
+      const origPdf = sm.pdfDoc;
+      const h = createHarness({ boardId: 'board-a', stateManager: sm });
+      h.window.TanBoardBridge.restoreSnapshot(boardBPayload, 'req-b-12e', 'board-b');
+      h.window.TanBoardBridge.restoreSnapshot(boardCPayload, 'req-c-12e', 'board-c');
+      resolveB();
+      await flushMicrotasks();
+      assert.strictEqual(h.acks.length, 2);
+      assert.strictEqual(h.acks[0].requestId, 'req-b-12e');
+      assert.strictEqual(h.acks[0].errorCode, 'LOAD_SUPERSEDED');
+      assert.strictEqual(h.acks[1].requestId, 'req-c-12e');
+      assert.strictEqual(h.acks[1].ok, false);
+      assert.strictEqual(h.acks[1].errorCode, 'LOAD_PROJECT_STATE_RETURNED_FALSE');
+      assertRichBoardARestored(sm, origPdf, '12E');
+    }
+  }
+
+  // TEST 13 (P1.3): Independent full rollback restores ALL extra StateManager properties on every loader failure
+  {
+    const newPayload = JSON.stringify({ objects: [{ id: 'obj-new', type: 'pen', text: 'New' }], pdfSlides: [] });
+    const modes = [
+      ['load_throws', (sm) => { sm.loadProjectState = function () { this.todoList = { bad: true }; throw new Error('boom'); }; }, 'LOAD_PROJECT_STATE_ERROR'],
+      ['load_promise_false', (sm) => { sm.loadProjectState = function () { this.honorBoard = { bad: true }; return Promise.resolve(false); }; }, 'LOAD_PROJECT_STATE_RETURNED_FALSE'],
+      ['load_promise_reject', (sm) => { sm.loadProjectState = function () { this.encouragementGames = { bad: true }; return Promise.reject(new Error('reject')); }; }, 'LOAD_PROJECT_STATE_FAILED'],
+      ['deserialize_throws', (sm) => { delete sm.loadProjectState; sm.deserialize = function () { this.customField = { bad: true }; throw new Error('deser'); }; }, 'DESERIALIZE_ERROR'],
+      ['deserialize_promise_reject', (sm) => { delete sm.loadProjectState; sm.deserialize = function () { return Promise.reject(new Error('deser reject')); }; }, 'DESERIALIZE_FAILED'],
+      ['verify_fails_after_partial', (sm) => { sm.loadProjectState = function () { this.objects = [{ id: 'obj-new', type: 'pen', text: 'CORRUPTED' }]; return true; }; }, 'PARTIAL_RESTORE_OBJECTS_MISMATCH']
+    ];
+    for (const [label, mutate, expectedErr] of modes) {
+      const sm = richBoardAStateManager();
+      const origPdf = sm.pdfDoc;
+      mutate(sm);
+      const h = createHarness({
+        boardId: 'board-a',
+        pages: [{ id: 'p-a', label: 'Page A' }],
+        localStorage: { tanboard_pages: '[{"id":"a"}]' },
+        stateManager: sm
+      });
+      h.window.TanBoardBridge.restoreSnapshot(newPayload, 'req-13-' + label, 'board-b');
+      await flushMicrotasks();
+      assert.strictEqual(h.acks.length, 1, label);
+      assert.strictEqual(h.acks[0].ok, false, label);
+      assert.strictEqual(h.acks[0].errorCode, expectedErr, label);
+      assert.strictEqual(h.window.TanBoardBridge.getState().boardId, 'board-a', label);
+      assert.strictEqual(h.window.TanBoardBridge.getState().saveBlocked, true, label);
+      assertRichBoardARestored(sm, origPdf, '13:' + label);
+      assert.deepStrictEqual(JSON.parse(JSON.stringify(h.window.pages)), [{ id: 'p-a', label: 'Page A' }], label);
+      assert.strictEqual(h.localStorage.getItem('tanboard_pages'), '[{"id":"a"}]', label);
+    }
+  }
+
+  // TEST 14 (P2.4): verifyRestoredState() deep content equality, unique IDs, and transient key handling
+  {
+    const cases = [
+      [
+        'text_mismatch',
+        { objects: [{ id: 'o1', type: 'text', text: 'Expected', x: 10, y: 20 }], pdfSlides: [] },
+        (sm) => { sm.objects = [{ id: 'o1', type: 'text', text: 'Tampered', x: 10, y: 20 }]; sm.pdfSlides = []; },
+        'PARTIAL_RESTORE_OBJECTS_MISMATCH'
+      ],
+      [
+        'transform_xy_mismatch',
+        { objects: [{ id: 'o1', type: 'rect', x: 10, y: 20, transform: { rot: 45 } }], pdfSlides: [] },
+        (sm) => { sm.objects = [{ id: 'o1', type: 'rect', x: 99, y: 20, transform: { rot: 90 } }]; sm.pdfSlides = []; },
+        'PARTIAL_RESTORE_OBJECTS_MISMATCH'
+      ],
+      [
+        'slide_content_mismatch',
+        { objects: [], pdfSlides: [{ id: 's1', title: 'Lesson 1', pageNumber: 1 }] },
+        (sm) => { sm.objects = []; sm.pdfSlides = [{ id: 's1', title: 'Lesson 99', pageNumber: 1 }]; },
+        'PARTIAL_RESTORE_SLIDES_MISMATCH'
+      ],
+      [
+        'duplicate_object_ids',
+        { objects: [{ id: 'o1', type: 'pen' }, { id: 'o2', type: 'pen' }], pdfSlides: [] },
+        (sm) => { sm.objects = [{ id: 'o1', type: 'pen' }, { id: 'o1', type: 'pen' }]; sm.pdfSlides = []; },
+        'DUPLICATE_OBJECT_ID'
+      ],
+      [
+        'duplicate_slide_ids',
+        { objects: [], pdfSlides: [{ id: 's1', page: 1 }, { id: 's2', page: 2 }] },
+        (sm) => { sm.objects = []; sm.pdfSlides = [{ id: 's1', page: 1 }, { id: 's1', page: 2 }]; },
+        'DUPLICATE_SLIDE_ID'
+      ],
+      [
+        'invalid_object_element',
+        { objects: [{ id: 'o1', type: 'pen' }], pdfSlides: [] },
+        (sm) => { sm.objects = ['not-an-object']; sm.pdfSlides = []; },
+        'INVALID_RESTORED_ELEMENT'
+      ],
+      [
+        'page_content_mismatch',
+        { pages: [{ id: 'p1', strokes: [{ x: 1, y: 2 }] }] },
+        (sm, win) => { win.pages = [{ id: 'p1', strokes: [{ x: 9, y: 9 }] }]; },
+        'PARTIAL_RESTORE_PAGES_MISMATCH'
+      ],
+      [
+        'viewport_mismatch',
+        { objects: [{ id: 'o1' }], viewport: { zoom: 2, panX: 10, panY: 5 } },
+        (sm) => { sm.objects = [{ id: 'o1' }]; sm.viewport = { zoom: 1, panX: 0, panY: 0 }; },
+        'PARTIAL_RESTORE_VIEWPORT_MISMATCH'
+      ],
+      [
+        'background_mismatch',
+        { objects: [{ id: 'o1' }], background: { type: 'ruled', gridSize: 30 } },
+        (sm) => { sm.objects = [{ id: 'o1' }]; sm.background = { type: 'white', gridSize: 40 }; },
+        'PARTIAL_RESTORE_BACKGROUND_MISMATCH'
+      ]
+    ];
+
+    for (const [label, payloadObj, applyTampered, expectedErr] of cases) {
+      const h = createHarness({ boardId: 'board-a', stateManager: richBoardAStateManager() });
+      if (label === 'page_content_mismatch') {
+        h.window.stateManager = populatedStateManager({
+          loadProjectState() {
+            applyTampered(this, h.window);
+            return true;
+          }
+        });
+      } else {
+        h.window.stateManager.loadProjectState = function () {
+          applyTampered(this, h.window);
+          return true;
+        };
+      }
+      const ok = h.window.TanBoardBridge.restoreSnapshot(JSON.stringify(payloadObj), 'req-14-' + label, 'board-b');
+      assert.strictEqual(ok, false, `Expected failure for ${label}`);
+      assert.strictEqual(h.acks[0].ok, false, label);
+      assert.strictEqual(h.acks[0].errorCode, expectedErr, `Wrong error for ${label}`);
+    }
+
+    // Transient keys (`isRendered`, `editing`, `_cache`) and key order differences MUST succeed
+    {
+      const h = createHarness({ boardId: 'board-a', stateManager: populatedStateManager() });
+      h.window.stateManager.loadProjectState = function () {
+        this.objects = [{ y: 20, id: 'o1', x: 10, text: 'Hello', isRendered: true, editing: false, _internalCache: 'x' }];
+        this.pdfSlides = [];
+        return true;
+      };
+      const ok = h.window.TanBoardBridge.restoreSnapshot(
+        JSON.stringify({ objects: [{ id: 'o1', text: 'Hello', x: 10, y: 20 }], pdfSlides: [] }),
+        'req-14-transient-ok',
+        'board-b'
+      );
+      assert.strictEqual(ok, true);
+      assert.strictEqual(h.acks[0].ok, true);
+    }
+  }
+
+  // TEST 15 (P2.5): verifyBoardStateEmpty() catches stubborn/non-null pdfDoc, _pdfDoc, and pdfDocument
+  {
+    const stuckDoc = { numPages: 3 };
+    for (const propName of ['pdfDoc', '_pdfDoc', 'pdfDocument']) {
+      const sm = {
+        objects: [],
+        pdfSlides: [],
+        currentSlideIndex: 0
+      };
+      Object.defineProperty(sm, propName, {
+        get() { return stuckDoc; },
+        set(_) { /* refuses to clear */ },
+        enumerable: true,
+        configurable: true
+      });
+      const h = createHarness({ boardId: 'board-a', stateManager: sm });
+      const res = h.window.TanBoardBridge.resetBoard({ requestId: 'req-pdf-' + propName });
+      assert.strictEqual(res.ok, false, propName);
+      assert.strictEqual(res.verifiedEmpty, false, propName);
+      assert.ok(res.remaining.includes('STATE_MANAGER_PDF_DOC_NOT_NULL'), `Missing pdfDoc error for ${propName}`);
+      assert.strictEqual(h.window.TanBoardBridge.getState().saveBlocked, true, propName);
+
+      // Empty snapshot restore path also emits ok:false ACK with STATE_MANAGER_PDF_DOC_NOT_NULL
+      const restored = h.window.TanBoardBridge.restoreSnapshot('{}', 'req-pdf-empty-' + propName, 'board-b');
+      assert.strictEqual(restored, false, propName);
+      assert.strictEqual(h.acks[0].ok, false, propName);
+      assert.strictEqual(h.acks[0].errorCode, 'STATE_MANAGER_PDF_DOC_NOT_NULL', propName);
+    }
+  }
+
+  console.log('TANBOARD_JS_REGRESSION_TESTS_OK: 15/15 scenario groups passed');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

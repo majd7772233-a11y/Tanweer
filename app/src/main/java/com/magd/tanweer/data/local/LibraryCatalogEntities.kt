@@ -36,6 +36,7 @@ data class BookCatalogSnapshotEntity(
 
 @Entity(
     tableName = "book_families",
+    primaryKeys = ["bookFamilyId", "snapshotId"],
     indices = [
         Index(value = ["snapshotId"]),
         Index(value = ["gradeId", "subjectId"]),
@@ -43,7 +44,7 @@ data class BookCatalogSnapshotEntity(
     ]
 )
 data class BookFamilyEntity(
-    @PrimaryKey val bookFamilyId: String,
+    val bookFamilyId: String,
     val curriculum: String = "YE",
     val gradeId: Int,
     val track: String = "GENERAL",
@@ -62,6 +63,7 @@ data class BookFamilyEntity(
 
 @Entity(
     tableName = "book_editions",
+    primaryKeys = ["editionId", "snapshotId"],
     indices = [
         Index(value = ["bookFamilyId"]),
         Index(value = ["snapshotId"]),
@@ -71,7 +73,7 @@ data class BookFamilyEntity(
     ]
 )
 data class BookEditionEntity(
-    @PrimaryKey val editionId: String,
+    val editionId: String,
     val bookFamilyId: String,
     val legacyBookId: String? = null,
     val editionLabel: String,
@@ -112,6 +114,24 @@ data class BookEditionEntity(
 )
 data class LegacyBookMappingEntity(
     @PrimaryKey val legacyBookId: String,
+    val confirmedEditionId: String? = null,
+    val mappingStatus: String, // "CONFIRMED", "AMBIGUOUS"
+    val reason: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "snapshot_legacy_book_mappings",
+    primaryKeys = ["snapshotId", "legacyBookId"],
+    indices = [
+        Index(value = ["snapshotId"]),
+        Index(value = ["confirmedEditionId"]),
+        Index(value = ["mappingStatus"])
+    ]
+)
+data class SnapshotLegacyBookMappingEntity(
+    val snapshotId: String,
+    val legacyBookId: String,
     val confirmedEditionId: String? = null,
     val mappingStatus: String, // "CONFIRMED", "AMBIGUOUS"
     val reason: String = "",
@@ -177,10 +197,43 @@ interface LibraryCatalogDao {
     @Query("SELECT * FROM book_editions WHERE snapshotId = (SELECT snapshotId FROM book_catalog_snapshots WHERE isActive = 1 LIMIT 1)")
     suspend fun getActiveEditionsSync(): List<BookEditionEntity>
 
-    @Query("SELECT * FROM book_editions WHERE bookFamilyId = :familyId ORDER BY isDefault DESC, publicationYear DESC, editionId ASC")
+    @Query("SELECT * FROM book_editions WHERE bookFamilyId = :familyId AND snapshotId = (SELECT snapshotId FROM book_catalog_snapshots WHERE isActive = 1 LIMIT 1) ORDER BY isDefault DESC, publicationYear DESC, editionId ASC")
     fun observeEditionsForFamily(familyId: String): Flow<List<BookEditionEntity>>
 
-    @Query("SELECT * FROM book_editions WHERE editionId = :editionId LIMIT 1")
+    @Query("SELECT * FROM book_families WHERE snapshotId = :snapshotId")
+    suspend fun getFamiliesForSnapshot(snapshotId: String): List<BookFamilyEntity>
+
+    @Query("SELECT * FROM book_editions WHERE snapshotId = :snapshotId")
+    suspend fun getEditionsForSnapshot(snapshotId: String): List<BookEditionEntity>
+
+    @Query("SELECT * FROM book_editions WHERE bookFamilyId = :familyId AND snapshotId = :snapshotId ORDER BY isDefault DESC, publicationYear DESC, editionId ASC")
+    suspend fun getEditionsForFamilyInSnapshot(familyId: String, snapshotId: String): List<BookEditionEntity>
+
+    @Query("SELECT * FROM book_editions WHERE editionId = :editionId AND snapshotId = :snapshotId LIMIT 1")
+    suspend fun getEditionInSnapshot(editionId: String, snapshotId: String): BookEditionEntity?
+
+    @Query(
+        """
+        SELECT e.* FROM book_editions e
+        INNER JOIN book_families f
+          ON f.bookFamilyId = e.bookFamilyId AND f.snapshotId = e.snapshotId
+        WHERE e.editionId = :editionId
+          AND e.bookFamilyId = :familyId
+          AND e.snapshotId = (SELECT snapshotId FROM book_catalog_snapshots WHERE isActive = 1 LIMIT 1)
+        LIMIT 1
+        """
+    )
+    suspend fun getActiveEditionForFamily(familyId: String, editionId: String): BookEditionEntity?
+
+    @Query(
+        """
+        SELECT * FROM book_editions
+        WHERE editionId = :editionId
+        ORDER BY CASE WHEN snapshotId = (SELECT snapshotId FROM book_catalog_snapshots WHERE isActive = 1 LIMIT 1) THEN 0 ELSE 1 END,
+                 updatedAt DESC
+        LIMIT 1
+        """
+    )
     suspend fun getEditionById(editionId: String): BookEditionEntity?
 
     @Query("SELECT DISTINCT gradeId FROM book_families WHERE snapshotId = (SELECT snapshotId FROM book_catalog_snapshots WHERE isActive = 1 LIMIT 1) ORDER BY gradeId ASC")
@@ -249,6 +302,21 @@ interface LibraryCatalogDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLegacyMappings(mappings: List<LegacyBookMappingEntity>)
 
+    @Query("DELETE FROM legacy_book_id_mappings")
+    suspend fun clearLegacyMappingsInternal()
+
+    @Query("SELECT * FROM snapshot_legacy_book_mappings WHERE snapshotId = :snapshotId")
+    suspend fun getSnapshotLegacyMappings(snapshotId: String): List<SnapshotLegacyBookMappingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSnapshotLegacyMappings(mappings: List<SnapshotLegacyBookMappingEntity>)
+
+    @Query("DELETE FROM snapshot_legacy_book_mappings WHERE snapshotId = :snapshotId")
+    suspend fun deleteSnapshotLegacyMappings(snapshotId: String)
+
+    @Query("DELETE FROM snapshot_legacy_book_mappings WHERE snapshotId NOT IN (:keepIds)")
+    suspend fun pruneSnapshotLegacyMappingsNotIn(keepIds: List<String>)
+
     @Query("UPDATE book_catalog_snapshots SET isPreviousValid = 0 WHERE snapshotId NOT IN (:keepIds)")
     suspend fun clearOldPreviousFlags(keepIds: List<String>)
 
@@ -270,10 +338,52 @@ interface LibraryCatalogDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLegacyBooksCacheInternal(books: List<BookEntity>)
 
+    suspend fun migrateUserEditionPreferencesToEditions(targetEditions: List<BookEditionEntity>) {
+        val existingPrefs = getAllUserEditionPreferences()
+        if (existingPrefs.isEmpty()) return
+
+        val targetFamilyByEditionId = targetEditions.associate { it.editionId to it.bookFamilyId }
+        val candidatesByTarget = LinkedHashMap<Pair<String, String>, MutableList<Pair<UserBookEditionPreferenceEntity, String>>>()
+        val obsoleteKeys = LinkedHashSet<Pair<String, String>>()
+
+        for (pref in existingPrefs) {
+            val mappedFamilyId = targetFamilyByEditionId[pref.selectedEditionId]
+            val targetFamilyId = mappedFamilyId ?: pref.bookFamilyId
+            val targetKey = pref.userId to targetFamilyId
+            val migrated = if (targetFamilyId != pref.bookFamilyId) {
+                obsoleteKeys.add(pref.userId to pref.bookFamilyId)
+                pref.copy(bookFamilyId = targetFamilyId)
+            } else {
+                pref
+            }
+            candidatesByTarget.getOrPut(targetKey) { mutableListOf() }.add(migrated to pref.bookFamilyId)
+        }
+
+        val winnersToSave = mutableListOf<UserBookEditionPreferenceEntity>()
+        for ((_, candidates) in candidatesByTarget) {
+            val winner = candidates.maxWith(
+                compareBy<Pair<UserBookEditionPreferenceEntity, String>> { it.first.updatedAt }
+                    .thenBy { it.first.selectedEditionId }
+                    .thenBy { it.second }
+            ).first
+            winnersToSave.add(winner)
+        }
+
+        if (winnersToSave.isNotEmpty()) {
+            saveUserEditionPreferences(winnersToSave)
+        }
+        for ((userId, oldFamilyId) in obsoleteKeys) {
+            if ((userId to oldFamilyId) !in candidatesByTarget.keys) {
+                deleteUserEditionPreference(userId, oldFamilyId)
+            }
+        }
+    }
+
     /**
      * Atomically swaps the active catalog snapshot while retaining the immediately
-     * preceding valid snapshot for rollback. Never wipes `cached_books` unless the
-     * new validated list is non-empty, all inside a single Room transaction.
+     * preceding valid snapshot (families, editions, and legacy mappings) for rollback.
+     * Because `book_families` and `book_editions` use composite primary keys `(id, snapshotId)`,
+     * inserting a new snapshot never overwrites rows belonging to the previous snapshot.
      */
     @Transaction
     suspend fun swapCatalogSnapshotAtomically(
@@ -289,10 +399,46 @@ interface LibraryCatalogDao {
         val currentActive = getActiveSnapshot()
         val prevId = currentActive?.snapshotId?.takeIf { it != snapshot.snapshotId }.orEmpty()
 
-        // 1. Insert staging snapshot, families, editions, and legacy mappings.
+        // 0. Preserve existing legacy mappings under prevId if not already snapshotted.
+        if (prevId.isNotBlank() && getSnapshotLegacyMappings(prevId).isEmpty()) {
+            val existingMappings = getAllLegacyMappings()
+            if (existingMappings.isNotEmpty()) {
+                insertSnapshotLegacyMappings(
+                    existingMappings.map {
+                        SnapshotLegacyBookMappingEntity(
+                            snapshotId = prevId,
+                            legacyBookId = it.legacyBookId,
+                            confirmedEditionId = it.confirmedEditionId,
+                            mappingStatus = it.mappingStatus,
+                            reason = it.reason,
+                            createdAt = it.createdAt
+                        )
+                    }
+                )
+            }
+        }
+
+        // 1. Insert staging snapshot, families, editions, and per-snapshot legacy mappings.
         insertSnapshot(snapshot.copy(isActive = true, isPreviousValid = false))
-        insertFamilies(families)
-        insertEditions(editions)
+        insertFamilies(families.map { it.copy(snapshotId = snapshot.snapshotId) })
+        insertEditions(editions.map { it.copy(snapshotId = snapshot.snapshotId) })
+
+        deleteSnapshotLegacyMappings(snapshot.snapshotId)
+        if (legacyMappings.isNotEmpty()) {
+            insertSnapshotLegacyMappings(
+                legacyMappings.map {
+                    SnapshotLegacyBookMappingEntity(
+                        snapshotId = snapshot.snapshotId,
+                        legacyBookId = it.legacyBookId,
+                        confirmedEditionId = it.confirmedEditionId,
+                        mappingStatus = it.mappingStatus,
+                        reason = it.reason,
+                        createdAt = it.createdAt
+                    )
+                }
+            )
+        }
+        clearLegacyMappingsInternal()
         if (legacyMappings.isNotEmpty()) {
             insertLegacyMappings(legacyMappings)
         }
@@ -305,61 +451,65 @@ interface LibraryCatalogDao {
         clearOldPreviousFlags(keepIds)
         pruneFamiliesNotIn(keepIds)
         pruneEditionsNotIn(keepIds)
+        pruneSnapshotLegacyMappingsNotIn(keepIds)
         pruneSnapshotsNotIn(keepIds)
 
         // 4. Migrate existing user edition preferences to the new bookFamilyId via stable selectedEditionId.
-        // Always write migrated rows first and delete obsolete old keys only after saving, all in this transaction.
-        val existingPrefs = getAllUserEditionPreferences()
-        if (existingPrefs.isNotEmpty()) {
-            val newFamilyByEditionId = editions.associate { it.editionId to it.bookFamilyId }
-            val candidatesByTarget = LinkedHashMap<Pair<String, String>, MutableList<Pair<UserBookEditionPreferenceEntity, String>>>()
-            val obsoleteKeys = LinkedHashSet<Pair<String, String>>()
+        migrateUserEditionPreferencesToEditions(editions)
 
-            for (pref in existingPrefs) {
-                val mappedFamilyId = newFamilyByEditionId[pref.selectedEditionId]
-                val targetFamilyId = mappedFamilyId ?: pref.bookFamilyId
-                val targetKey = pref.userId to targetFamilyId
-                val migrated = if (targetFamilyId != pref.bookFamilyId) {
-                    obsoleteKeys.add(pref.userId to pref.bookFamilyId)
-                    pref.copy(bookFamilyId = targetFamilyId)
-                } else {
-                    pref
-                }
-                candidatesByTarget.getOrPut(targetKey) { mutableListOf() }.add(migrated to pref.bookFamilyId)
-            }
-
-            val winnersToSave = mutableListOf<UserBookEditionPreferenceEntity>()
-            for ((_, candidates) in candidatesByTarget) {
-                val winner = candidates.maxWith(
-                    compareBy<Pair<UserBookEditionPreferenceEntity, String>> { it.first.updatedAt }
-                        .thenBy { it.first.selectedEditionId }
-                        .thenBy { it.second }
-                ).first
-                winnersToSave.add(winner)
-            }
-
-            if (winnersToSave.isNotEmpty()) {
-                saveUserEditionPreferences(winnersToSave)
-            }
-            for ((userId, oldFamilyId) in obsoleteKeys) {
-                if ((userId to oldFamilyId) !in candidatesByTarget.keys) {
-                    deleteUserEditionPreference(userId, oldFamilyId)
-                }
-            }
-        }
-
-        // 5. Refresh the compatibility `cached_books` table inside the same atomic transaction
-        // so all existing screens & queries immediately see default editions with zero flash.
+        // 5. Refresh the compatibility `cached_books` table inside the same atomic transaction.
         if (projectedLegacyBooks.isNotEmpty()) {
             clearLegacyBooksCacheInternal()
             insertLegacyBooksCacheInternal(projectedLegacyBooks)
         }
     }
 
+    /**
+     * Atomically rolls back to the immediately previous valid snapshot, rebuilding
+     * `cached_books`, `legacy_book_id_mappings`, and migrating `user_book_edition_preferences`
+     * to match the restored snapshot's families and editions. Refuses rollback if the previous
+     * snapshot's families or editions are missing/empty.
+     */
     @Transaction
     suspend fun rollbackToPreviousSnapshot(): Boolean {
         val prev = getPreviousValidSnapshot() ?: return false
         val current = getActiveSnapshot()
+        val prevFamilies = getFamiliesForSnapshot(prev.snapshotId)
+        val prevEditions = getEditionsForSnapshot(prev.snapshotId)
+        if (prevFamilies.isEmpty() || prevEditions.isEmpty()) {
+            return false
+        }
+
+        // 1. Rebuild compatibility `cached_books` from the previous snapshot's default editions.
+        val defaultEditions = prevEditions.filter { it.isDefault }
+            .ifEmpty { prevEditions.groupBy { it.bookFamilyId }.values.map { it.first() } }
+        val restoredBooks = defaultEditions.map {
+            com.magd.tanweer.util.BookCatalogResolver.projectEditionToBookEntity(it)
+        }
+        clearLegacyBooksCacheInternal()
+        insertLegacyBooksCacheInternal(restoredBooks)
+
+        // 2. Restore compatibility `legacy_book_id_mappings` from the previous snapshot history.
+        val prevMappings = getSnapshotLegacyMappings(prev.snapshotId)
+        clearLegacyMappingsInternal()
+        if (prevMappings.isNotEmpty()) {
+            insertLegacyMappings(
+                prevMappings.map {
+                    LegacyBookMappingEntity(
+                        legacyBookId = it.legacyBookId,
+                        confirmedEditionId = it.confirmedEditionId,
+                        mappingStatus = it.mappingStatus,
+                        reason = it.reason,
+                        createdAt = it.createdAt
+                    )
+                }
+            )
+        }
+
+        // 3. Migrate user edition preferences back to the previous snapshot's family IDs.
+        migrateUserEditionPreferencesToEditions(prevEditions)
+
+        // 4. Flip snapshot flags only after all compatibility data has been restored.
         insertSnapshot(prev.copy(isActive = true, isPreviousValid = false))
         if (current != null && current.snapshotId != prev.snapshotId) {
             insertSnapshot(current.copy(isActive = false, isPreviousValid = false))

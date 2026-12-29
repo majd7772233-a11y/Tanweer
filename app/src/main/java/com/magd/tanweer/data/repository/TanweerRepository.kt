@@ -1942,16 +1942,24 @@ class TanweerRepository(
         db.libraryCatalogDao().getActiveSnapshot()
     }
 
-    suspend fun setUserPreferredEdition(userId: String, bookFamilyId: String, editionId: String) = withContext(Dispatchers.IO) {
+    suspend fun setUserPreferredEdition(userId: String, bookFamilyId: String, editionId: String): Boolean = withContext(Dispatchers.IO) {
+        val cleanFamilyId = bookFamilyId.trim()
+        val cleanEditionId = editionId.trim()
+        if (cleanFamilyId.isEmpty() || cleanEditionId.isEmpty()) {
+            return@withContext false
+        }
+        val activeEdition = db.libraryCatalogDao().getActiveEditionForFamily(cleanFamilyId, cleanEditionId)
+            ?: return@withContext false
         val safeUserId = userId.ifBlank { LEGACY_UNASSIGNED_USER_ID }
         db.libraryCatalogDao().saveUserEditionPreference(
             UserBookEditionPreferenceEntity(
                 userId = safeUserId,
-                bookFamilyId = bookFamilyId,
-                selectedEditionId = editionId,
+                bookFamilyId = activeEdition.bookFamilyId,
+                selectedEditionId = activeEdition.editionId,
                 updatedAt = System.currentTimeMillis()
             )
         )
+        true
     }
 
     suspend fun toggleBookFavorite(userId: String, editionId: String) = withContext(Dispatchers.IO) {

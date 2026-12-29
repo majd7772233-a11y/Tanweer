@@ -109,6 +109,10 @@
   var activeLoadRequestId = '';
   var loadEpoch = 0;
   var activeLoadSession = null;
+  var inFlightAsyncPromise = null;
+  var queuedTransaction = null;
+  var ackedRequestIds = {};
+  var ackedRequestOrder = [];
   var fontScaleObserver = null;
   var fontScaleDebounceTimer = null;
   var MAX_SAFE_INDEX = 2147483647;
@@ -902,8 +906,23 @@
     return { ok: true, error: '' };
   }
 
+  function markAndCheckAcked(reqId) {
+    if (!reqId) return false;
+    if (Object.prototype.hasOwnProperty.call(ackedRequestIds, reqId)) return true;
+    ackedRequestIds[reqId] = true;
+    ackedRequestOrder.push(reqId);
+    if (ackedRequestOrder.length > 500) {
+      var oldest = ackedRequestOrder.shift();
+      delete ackedRequestIds[oldest];
+    }
+    return false;
+  }
+
   function notifyHostLoadAck(requestId, boardId, ok, errorCode) {
     var reqId = String(requestId || '');
+    if (reqId && markAndCheckAcked(reqId)) {
+      return;
+    }
     var targetBoardId = boardId != null ? String(boardId) : state.boardId;
     var err = ok ? '' : String(errorCode || 'LOAD_FAILED');
     if (reqId) {
@@ -974,6 +993,11 @@
         }
         if (typeof sm.backgroundPdfData !== 'undefined' && sm.backgroundPdfData !== null && sm.backgroundPdfData !== '') {
           remaining.push('STATE_MANAGER_BG_PDF_NOT_EMPTY');
+        }
+        if ((typeof sm.pdfDoc !== 'undefined' && sm.pdfDoc !== null) ||
+            (typeof sm._pdfDoc !== 'undefined' && sm._pdfDoc !== null) ||
+            (typeof sm.pdfDocument !== 'undefined' && sm.pdfDocument !== null)) {
+          remaining.push('STATE_MANAGER_PDF_DOC_NOT_NULL');
         }
         if (typeof sm.sm !== 'undefined' && sm.sm !== null) {
           if (!isPlainObject(sm.sm)) {
@@ -1079,6 +1103,8 @@
           if (typeof sm.selectedObject !== 'undefined') sm.selectedObject = null;
           if (typeof sm.backgroundPdfData !== 'undefined') sm.backgroundPdfData = null;
           if (typeof sm.pdfDoc !== 'undefined') sm.pdfDoc = null;
+          if (typeof sm._pdfDoc !== 'undefined') sm._pdfDoc = null;
+          if (typeof sm.pdfDocument !== 'undefined') sm.pdfDocument = null;
           if (typeof sm.sm !== 'undefined' && sm.sm !== null) {
             if (!isPlainObject(sm.sm)) {
               recordResetError(errors, 'SHAPES_MANAGER_INVALID_TYPE');
@@ -1198,6 +1224,199 @@
     };
   }
 
+  var TRANSIENT_VERIFY_KEYS = {
+    isRendered: true,
+    canvas: true,
+    imageElement: true,
+    editing: true,
+    __proto__: true
+  };
+  var SM_SPECIAL_PROPS = {
+    sm: true,
+    cm: true,
+    pdfDoc: true,
+    _pdfDoc: true,
+    pdfDocument: true
+  };
+
+  function isDomLikeObject(val) {
+    if (!val || typeof val !== 'object') return false;
+    return typeof val.nodeType === 'number' || typeof val.getContext === 'function';
+  }
+
+  function deepCloneSafe(val, seen) {
+    if (val === null || val === undefined) return val;
+    var t = typeof val;
+    if (t === 'number' || t === 'string' || t === 'boolean') return val;
+    if (t === 'function' || t === 'symbol' || t === 'bigint') return undefined;
+    if (isDomLikeObject(val)) return undefined;
+    var tracker = seen || [];
+    for (var si = 0; si < tracker.length; si++) {
+      if (tracker[si] === val) return undefined;
+    }
+    tracker.push(val);
+    var out;
+    if (Array.isArray(val)) {
+      out = [];
+      for (var i = 0; i < val.length; i++) {
+        var clonedEl = deepCloneSafe(val[i], tracker);
+        out.push(clonedEl === undefined ? null : clonedEl);
+      }
+    } else if (isPlainObject(val)) {
+      out = {};
+      var keys = Object.keys(val);
+      for (var k = 0; k < keys.length; k++) {
+        var key = keys[k];
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+        var clonedVal = deepCloneSafe(val[key], tracker);
+        if (clonedVal !== undefined) {
+          out[key] = clonedVal;
+        }
+      }
+    } else {
+      out = undefined;
+    }
+    tracker.pop();
+    return out;
+  }
+
+  function canonicalizeValue(val, depth) {
+    if (depth > 32) return '[MAX_DEPTH]';
+    if (val === null || val === undefined) return null;
+    var t = typeof val;
+    if (t === 'number') {
+      if (val === 0) return 0; // normalize -0 to 0
+      return val;
+    }
+    if (t === 'string' || t === 'boolean') return val;
+    if (t === 'function' || t === 'symbol' || t === 'bigint') return undefined;
+    if (isDomLikeObject(val)) return undefined;
+    if (Array.isArray(val)) {
+      var arrOut = [];
+      for (var i = 0; i < val.length; i++) {
+        arrOut.push(canonicalizeValue(val[i], depth + 1));
+      }
+      return arrOut;
+    }
+    if (typeof val === 'object') {
+      var keys = Object.keys(val).sort();
+      var objOut = {};
+      for (var k = 0; k < keys.length; k++) {
+        var key = keys[k];
+        if (key.charAt(0) === '_' || TRANSIENT_VERIFY_KEYS[key]) continue;
+        var propVal = val[key];
+        if (propVal === undefined || typeof propVal === 'function') continue;
+        var canonProp = canonicalizeValue(propVal, depth + 1);
+        if (canonProp !== undefined) {
+          objOut[key] = canonProp;
+        }
+      }
+      return objOut;
+    }
+    return undefined;
+  }
+
+  function canonicalEqual(a, b) {
+    try {
+      return JSON.stringify(canonicalizeValue(a, 0)) === JSON.stringify(canonicalizeValue(b, 0));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function checkArrayItemsValidAndUniqueIds(arr, invalidCode, dupCode) {
+    var seen = {};
+    for (var i = 0; i < arr.length; i++) {
+      var item = arr[i];
+      if (!isPlainObject(item)) {
+        return { ok: false, error: invalidCode };
+      }
+      if (item.id !== undefined && item.id !== null) {
+        var idKey = (typeof item.id) + ':' + String(item.id);
+        if (Object.prototype.hasOwnProperty.call(seen, idKey)) {
+          return { ok: false, error: dupCode };
+        }
+        seen[idKey] = true;
+      }
+    }
+    return { ok: true, error: '' };
+  }
+
+  function compareObjectArrays(expected, actual, mismatchCode, invalidCode, dupCode) {
+    if (!Array.isArray(expected) || !Array.isArray(actual)) {
+      return { ok: false, error: mismatchCode };
+    }
+    var expCheck = checkArrayItemsValidAndUniqueIds(expected, invalidCode, dupCode);
+    if (!expCheck.ok) return expCheck;
+    var actCheck = checkArrayItemsValidAndUniqueIds(actual, invalidCode, dupCode);
+    if (!actCheck.ok) return actCheck;
+    if (actual.length !== expected.length) {
+      return { ok: false, error: mismatchCode };
+    }
+    if (expected.length === 0) {
+      return { ok: true, error: '' };
+    }
+    var allHaveIds = true;
+    for (var i = 0; i < expected.length; i++) {
+      if (expected[i].id === undefined || expected[i].id === null) {
+        allHaveIds = false;
+        break;
+      }
+    }
+    if (allHaveIds) {
+      var actualById = {};
+      for (var ai = 0; ai < actual.length; ai++) {
+        var actItem = actual[ai];
+        if (actItem.id === undefined || actItem.id === null) {
+          return { ok: false, error: mismatchCode };
+        }
+        actualById[(typeof actItem.id) + ':' + String(actItem.id)] = actItem;
+      }
+      for (var ei = 0; ei < expected.length; ei++) {
+        var expItem = expected[ei];
+        var key = (typeof expItem.id) + ':' + String(expItem.id);
+        if (!Object.prototype.hasOwnProperty.call(actualById, key)) {
+          return { ok: false, error: mismatchCode };
+        }
+        if (!canonicalEqual(expItem, actualById[key])) {
+          return { ok: false, error: mismatchCode };
+        }
+      }
+      return { ok: true, error: '' };
+    }
+    for (var j = 0; j < expected.length; j++) {
+      if (!canonicalEqual(expected[j], actual[j])) {
+        return { ok: false, error: mismatchCode };
+      }
+    }
+    return { ok: true, error: '' };
+  }
+
+  function captureOwnSerializableProps(obj, skipMap) {
+    var result = {};
+    if (!obj || typeof obj !== 'object') return result;
+    var keys = Object.keys(obj);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (skipMap && skipMap[k]) continue;
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      var desc = null;
+      try { desc = Object.getOwnPropertyDescriptor(obj, k); } catch (_) {}
+      var val;
+      try { val = obj[k]; } catch (_) { continue; }
+      if (typeof val === 'function') continue;
+      if (isDomLikeObject(val)) continue;
+      var cloned = deepCloneSafe(val, []);
+      if (val === null || val === undefined || cloned !== undefined) {
+        result[k] = {
+          value: (val === null || val === undefined) ? val : cloned,
+          writable: !desc || desc.writable !== false || typeof desc.set === 'function'
+        };
+      }
+    }
+    return result;
+  }
+
   function captureRollbackContext() {
     var lsBackup = {};
     try {
@@ -1215,6 +1434,10 @@
     var sm = window.stateManager;
     var smSnapshot = null;
     var smProps = null;
+    var smOwnProps = null;
+    var smSubProps = null;
+    var cmProps = null;
+    var pdfDocRefs = {};
     if (sm && typeof sm === 'object') {
       if (typeof sm.saveProjectState === 'function') {
         try {
@@ -1227,22 +1450,38 @@
         try {
           var ser = sm.serialize();
           if (ser !== null && ser !== undefined) {
-            smSnapshot = ser;
+            smSnapshot = typeof ser === 'string' ? ser : deepCloneSafe(ser, []);
           }
         } catch (_) {}
       }
+      smOwnProps = captureOwnSerializableProps(sm, SM_SPECIAL_PROPS);
+      if (sm.sm && isPlainObject(sm.sm)) {
+        smSubProps = captureOwnSerializableProps(sm.sm, null);
+      }
+      if (sm.cm && typeof sm.cm === 'object' && !isDomLikeObject(sm.cm)) {
+        cmProps = captureOwnSerializableProps(sm.cm, null);
+      }
+      if (Object.prototype.hasOwnProperty.call(sm, 'pdfDoc') || typeof sm.pdfDoc !== 'undefined') {
+        pdfDocRefs.pdfDoc = sm.pdfDoc;
+      }
+      if (Object.prototype.hasOwnProperty.call(sm, '_pdfDoc') || typeof sm._pdfDoc !== 'undefined') {
+        pdfDocRefs._pdfDoc = sm._pdfDoc;
+      }
+      if (Object.prototype.hasOwnProperty.call(sm, 'pdfDocument') || typeof sm.pdfDocument !== 'undefined') {
+        pdfDocRefs.pdfDocument = sm.pdfDocument;
+      }
       smProps = {
-        objects: Array.isArray(sm.objects) ? sm.objects.slice() : undefined,
-        pdfSlides: Array.isArray(sm.pdfSlides) ? sm.pdfSlides.slice() : undefined,
+        objects: Array.isArray(sm.objects) ? deepCloneSafe(sm.objects, []) : undefined,
+        pdfSlides: Array.isArray(sm.pdfSlides) ? deepCloneSafe(sm.pdfSlides, []) : undefined,
         currentSlideIndex: typeof sm.currentSlideIndex === 'number' ? sm.currentSlideIndex : undefined,
-        undoStack: Array.isArray(sm.undoStack) ? sm.undoStack.slice() : undefined,
-        redoStack: Array.isArray(sm.redoStack) ? sm.redoStack.slice() : undefined,
-        history: Array.isArray(sm.history) ? sm.history.slice() : undefined,
-        selectedObject: typeof sm.selectedObject !== 'undefined' ? sm.selectedObject : undefined,
+        undoStack: Array.isArray(sm.undoStack) ? deepCloneSafe(sm.undoStack, []) : undefined,
+        redoStack: Array.isArray(sm.redoStack) ? deepCloneSafe(sm.redoStack, []) : undefined,
+        history: Array.isArray(sm.history) ? deepCloneSafe(sm.history, []) : undefined,
+        selectedObject: typeof sm.selectedObject !== 'undefined' ? deepCloneSafe(sm.selectedObject, []) : undefined,
         backgroundPdfData: typeof sm.backgroundPdfData !== 'undefined' ? sm.backgroundPdfData : undefined,
-        smObjects: (sm.sm && isPlainObject(sm.sm) && Array.isArray(sm.sm.objects)) ? sm.sm.objects.slice() : undefined,
+        smObjects: (sm.sm && isPlainObject(sm.sm) && Array.isArray(sm.sm.objects)) ? deepCloneSafe(sm.sm.objects, []) : undefined,
         smSelectedObject: (sm.sm && isPlainObject(sm.sm) && typeof sm.sm.selectedObject !== 'undefined')
-          ? sm.sm.selectedObject
+          ? deepCloneSafe(sm.sm.selectedObject, [])
           : undefined
       };
     }
@@ -1250,39 +1489,198 @@
     return {
       boardId: state.boardId,
       dirty: state.dirty,
-      pages: Array.isArray(window.pages) ? window.pages.slice() : undefined,
+      pages: Array.isArray(window.pages) ? deepCloneSafe(window.pages, []) : undefined,
       currentPageIndex: typeof window.currentPageIndex === 'number' ? window.currentPageIndex : undefined,
       localStorage: lsBackup,
       smSnapshot: smSnapshot,
-      smProps: smProps
+      smProps: smProps,
+      smOwnProps: smOwnProps,
+      smSubProps: smSubProps,
+      cmProps: cmProps,
+      pdfDocRefs: pdfDocRefs
     };
   }
 
-  function restoreSmPropsFromRollback(sm, p) {
-    if (!sm || !p) return;
-    try {
-      if (typeof p.objects !== 'undefined') sm.objects = p.objects.slice();
-      if (typeof p.pdfSlides !== 'undefined') sm.pdfSlides = p.pdfSlides.slice();
-      if (typeof p.currentSlideIndex === 'number') sm.currentSlideIndex = p.currentSlideIndex;
-      if (typeof p.undoStack !== 'undefined') sm.undoStack = p.undoStack.slice();
-      if (typeof p.redoStack !== 'undefined') sm.redoStack = p.redoStack.slice();
-      if (typeof p.history !== 'undefined') sm.history = p.history.slice();
-      if (typeof p.selectedObject !== 'undefined') sm.selectedObject = p.selectedObject;
-      if (typeof p.backgroundPdfData !== 'undefined') sm.backgroundPdfData = p.backgroundPdfData;
-      if (sm.sm && isPlainObject(sm.sm)) {
-        if (typeof p.smObjects !== 'undefined') sm.sm.objects = p.smObjects.slice();
-        if (typeof p.smSelectedObject !== 'undefined') sm.sm.selectedObject = p.smSelectedObject;
+  function restoreOwnPropsMap(target, propMap, errors, labelPrefix) {
+    if (!target || !propMap) return;
+    var keys = Object.keys(propMap);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      var entry = propMap[k];
+      if (!entry || entry.writable === false) continue;
+      try {
+        target[k] = (entry.value === null || entry.value === undefined)
+          ? entry.value
+          : deepCloneSafe(entry.value, []);
+      } catch (e) {
+        if (errors) errors.push(labelPrefix + ':' + k);
       }
-      if (typeof sm.notify === 'function') sm.notify();
-    } catch (_) {}
+    }
   }
 
-  function rollbackBoardState(rollback, skipSmLoadMethod) {
-    if (!rollback) return;
-    state.boardId = rollback.boardId;
-    state.dirty = rollback.dirty;
-    state.saveBlocked = true;
+  function restoreSmPropsFromRollback(sm, rollbackOrProps, errors) {
+    if (!sm || !rollbackOrProps) return;
+    var isFullRollback = Object.prototype.hasOwnProperty.call(rollbackOrProps, 'smOwnProps') ||
+      Object.prototype.hasOwnProperty.call(rollbackOrProps, 'pdfDocRefs');
+    var p = isFullRollback ? rollbackOrProps.smProps : rollbackOrProps;
+    try {
+      if (isFullRollback && rollbackOrProps.smOwnProps) {
+        restoreOwnPropsMap(sm, rollbackOrProps.smOwnProps, errors, 'SM_PROP_RESTORE_FAILED');
+      } else if (p) {
+        if (typeof p.objects !== 'undefined') sm.objects = deepCloneSafe(p.objects, []);
+        if (typeof p.pdfSlides !== 'undefined') sm.pdfSlides = deepCloneSafe(p.pdfSlides, []);
+        if (typeof p.currentSlideIndex === 'number') sm.currentSlideIndex = p.currentSlideIndex;
+        if (typeof p.undoStack !== 'undefined') sm.undoStack = deepCloneSafe(p.undoStack, []);
+        if (typeof p.redoStack !== 'undefined') sm.redoStack = deepCloneSafe(p.redoStack, []);
+        if (typeof p.history !== 'undefined') sm.history = deepCloneSafe(p.history, []);
+        if (typeof p.selectedObject !== 'undefined') sm.selectedObject = deepCloneSafe(p.selectedObject, []);
+        if (typeof p.backgroundPdfData !== 'undefined') sm.backgroundPdfData = p.backgroundPdfData;
+      }
+      if (sm.sm && isPlainObject(sm.sm)) {
+        if (isFullRollback && rollbackOrProps.smSubProps) {
+          restoreOwnPropsMap(sm.sm, rollbackOrProps.smSubProps, errors, 'SM_SUB_PROP_RESTORE_FAILED');
+        } else if (p) {
+          if (typeof p.smObjects !== 'undefined') sm.sm.objects = deepCloneSafe(p.smObjects, []);
+          if (typeof p.smSelectedObject !== 'undefined') sm.sm.selectedObject = deepCloneSafe(p.smSelectedObject, []);
+        }
+      }
+      if (isFullRollback && rollbackOrProps.cmProps && sm.cm && typeof sm.cm === 'object') {
+        restoreOwnPropsMap(sm.cm, rollbackOrProps.cmProps, errors, 'SM_CM_PROP_RESTORE_FAILED');
+      }
+      if (isFullRollback && rollbackOrProps.pdfDocRefs) {
+        var refKeys = Object.keys(rollbackOrProps.pdfDocRefs);
+        for (var ri = 0; ri < refKeys.length; ri++) {
+          var rk = refKeys[ri];
+          try {
+            sm[rk] = rollbackOrProps.pdfDocRefs[rk];
+          } catch (_) {
+            if (errors) errors.push('SM_PDF_REF_RESTORE_FAILED:' + rk);
+          }
+        }
+      }
+      if (typeof sm.notify === 'function') sm.notify();
+    } catch (err) {
+      if (errors) errors.push('SM_RESTORE_EXCEPTION');
+    }
+  }
 
+  function verifyOwnPropsMapRestored(target, propMap, details, prefix) {
+    if (!target || !propMap) return;
+    var keys = Object.keys(propMap);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      var entry = propMap[k];
+      if (!entry || entry.writable === false) continue;
+      if (k.charAt(0) === '_' || TRANSIENT_VERIFY_KEYS[k]) continue;
+      var actual;
+      try { actual = target[k]; } catch (_) {
+        details.push(prefix + '_READ_FAILED:' + k);
+        continue;
+      }
+      if (!canonicalEqual(entry.value, actual)) {
+        details.push(prefix + '_MISMATCH:' + k);
+      }
+    }
+  }
+
+  function verifyRollbackRestored(rollback) {
+    var details = [];
+    if (!rollback) return { ok: false, error: 'NO_ROLLBACK_CONTEXT', details: ['NO_ROLLBACK_CONTEXT'] };
+    if (state.boardId !== rollback.boardId) {
+      details.push('BOARD_ID_MISMATCH');
+    }
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage) {
+        for (var i = 0; i < BOARD_LOCAL_STORAGE_KEYS.length; i++) {
+          var k = BOARD_LOCAL_STORAGE_KEYS[i];
+          var expectedLs = Object.prototype.hasOwnProperty.call(rollback.localStorage, k)
+            ? rollback.localStorage[k]
+            : null;
+          var actualLs = localStorage.getItem(k);
+          if (actualLs !== expectedLs) {
+            details.push('LOCAL_STORAGE_MISMATCH:' + k);
+          }
+        }
+      }
+    } catch (_) {
+      details.push('LOCAL_STORAGE_VERIFY_FAILED');
+    }
+    try {
+      if (typeof rollback.pages !== 'undefined' && !canonicalEqual(rollback.pages, window.pages)) {
+        details.push('WINDOW_PAGES_MISMATCH');
+      }
+      if (typeof rollback.currentPageIndex === 'number' && window.currentPageIndex !== rollback.currentPageIndex) {
+        details.push('WINDOW_PAGE_INDEX_MISMATCH');
+      }
+    } catch (_) {
+      details.push('WINDOW_PAGES_VERIFY_FAILED');
+    }
+    try {
+      var sm = window.stateManager;
+      if (sm && typeof sm === 'object') {
+        if (rollback.smOwnProps) {
+          verifyOwnPropsMapRestored(sm, rollback.smOwnProps, details, 'SM_PROP');
+        }
+        if (rollback.smSubProps && sm.sm && isPlainObject(sm.sm)) {
+          verifyOwnPropsMapRestored(sm.sm, rollback.smSubProps, details, 'SM_SUB_PROP');
+        }
+        if (rollback.cmProps && sm.cm && typeof sm.cm === 'object') {
+          verifyOwnPropsMapRestored(sm.cm, rollback.cmProps, details, 'SM_CM_PROP');
+        }
+        if (rollback.pdfDocRefs) {
+          var refKeys = Object.keys(rollback.pdfDocRefs);
+          for (var ri = 0; ri < refKeys.length; ri++) {
+            var rk = refKeys[ri];
+            if (sm[rk] !== rollback.pdfDocRefs[rk]) {
+              details.push('SM_PDF_REF_MISMATCH:' + rk);
+            }
+          }
+        }
+      }
+    } catch (_) {
+      details.push('SM_VERIFY_FAILED');
+    }
+    return {
+      ok: details.length === 0,
+      error: details[0] || '',
+      details: details
+    };
+  }
+
+  function emitRollbackFailedEvent(boardId, error, details) {
+    if (typeof console !== 'undefined' && console.warn) {
+      console.warn('TanBoard rollback verification failed:', error, details);
+    }
+    if (typeof document !== 'undefined' && typeof CustomEvent === 'function') {
+      try {
+        document.dispatchEvent(new CustomEvent('tanboard:rollback-failed', {
+          detail: { boardId: boardId || state.boardId, error: error || 'ROLLBACK_FAILED', details: details || [] }
+        }));
+      } catch (_) {}
+    }
+  }
+
+  function finalizeRollbackSync(sm, rollback, errors) {
+    var verifyRes = verifyRollbackRestored(rollback);
+    if (!verifyRes.ok && sm) {
+      // Independent fallback pass: restore every captured own/sub/cm/pdfDoc property directly.
+      restoreSmPropsFromRollback(sm, rollback, errors);
+      verifyRes = verifyRollbackRestored(rollback);
+    }
+    try {
+      if (window.canvasManager && typeof window.canvasManager.render === 'function') {
+        window.canvasManager.render();
+      }
+    } catch (_) {}
+    if (!verifyRes.ok) {
+      var errCode = verifyRes.error || (errors && errors[0]) || 'ROLLBACK_VERIFICATION_FAILED';
+      emitRollbackFailedEvent(rollback.boardId, errCode, verifyRes.details);
+      return { ok: false, pending: false, error: errCode, details: verifyRes.details };
+    }
+    return { ok: true, pending: false, error: '', details: [] };
+  }
+
+  function restoreLocalAndWindowFromRollback(rollback, errors) {
     try {
       if (typeof localStorage !== 'undefined' && localStorage) {
         for (var i = 0; i < BOARD_LOCAL_STORAGE_KEYS.length; i++) {
@@ -1294,55 +1692,87 @@
           }
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      errors.push('LOCAL_STORAGE_ROLLBACK_FAILED');
+    }
 
     try {
-      if (typeof rollback.pages !== 'undefined') window.pages = rollback.pages.slice();
+      if (typeof rollback.pages !== 'undefined') window.pages = deepCloneSafe(rollback.pages, []);
       if (typeof rollback.currentPageIndex === 'number') window.currentPageIndex = rollback.currentPageIndex;
-    } catch (_) {}
+    } catch (_) {
+      errors.push('WINDOW_PAGES_ROLLBACK_FAILED');
+    }
+  }
 
-    try {
-      var sm = window.stateManager;
-      if (sm && typeof sm === 'object') {
+  function rollbackBoardState(rollback, optionsOrSkipSmLoad) {
+    if (!rollback) return { ok: false, pending: false, error: 'NO_ROLLBACK_CONTEXT', details: ['NO_ROLLBACK_CONTEXT'] };
+    var skipSmLoadMethod = typeof optionsOrSkipSmLoad === 'boolean'
+      ? optionsOrSkipSmLoad
+      : Boolean(optionsOrSkipSmLoad && optionsOrSkipSmLoad.skipSmLoadMethod);
+    var errors = [];
+
+    state.boardId = rollback.boardId;
+    state.dirty = rollback.dirty;
+    state.saveBlocked = true;
+
+    restoreLocalAndWindowFromRollback(rollback, errors);
+
+    var sm = window.stateManager;
+    if (sm && typeof sm === 'object') {
+      if (!skipSmLoadMethod && rollback.smSnapshot !== null && rollback.smSnapshot !== undefined) {
+        var asyncRes = null;
         var usedSmMethod = false;
-        if (!skipSmLoadMethod && rollback.smSnapshot !== null && rollback.smSnapshot !== undefined) {
-          if (typeof sm.loadProjectState === 'function') {
-            usedSmMethod = true;
-            try {
-              var res = sm.loadProjectState(rollback.smSnapshot);
-              if (res && typeof res.then === 'function') {
-                res.then(function (val) {
-                  if (val === false) restoreSmPropsFromRollback(sm, rollback.smProps);
-                }, function () {
-                  restoreSmPropsFromRollback(sm, rollback.smProps);
-                });
-              } else if (res === false) {
-                restoreSmPropsFromRollback(sm, rollback.smProps);
-              }
-            } catch (_) {
-              restoreSmPropsFromRollback(sm, rollback.smProps);
+        if (typeof sm.loadProjectState === 'function') {
+          usedSmMethod = true;
+          try {
+            var res = sm.loadProjectState(rollback.smSnapshot);
+            if (res && typeof res.then === 'function') {
+              asyncRes = res;
+            } else if (res === false) {
+              restoreSmPropsFromRollback(sm, rollback, errors);
             }
-          } else if (typeof sm.deserialize === 'function') {
-            usedSmMethod = true;
-            try {
-              var dArg = typeof rollback.smSnapshot === 'string'
-                ? safeJsonParse(rollback.smSnapshot, rollback.smSnapshot)
-                : rollback.smSnapshot;
-              var dRes = sm.deserialize(dArg);
-              if (dRes === false) restoreSmPropsFromRollback(sm, rollback.smProps);
-            } catch (_) {
-              restoreSmPropsFromRollback(sm, rollback.smProps);
+          } catch (_) {
+            restoreSmPropsFromRollback(sm, rollback, errors);
+          }
+        } else if (typeof sm.deserialize === 'function') {
+          usedSmMethod = true;
+          try {
+            var dArg = typeof rollback.smSnapshot === 'string'
+              ? safeJsonParse(rollback.smSnapshot, rollback.smSnapshot)
+              : deepCloneSafe(rollback.smSnapshot, []);
+            var dRes = sm.deserialize(dArg);
+            if (dRes && typeof dRes.then === 'function') {
+              asyncRes = dRes;
+            } else if (dRes === false) {
+              restoreSmPropsFromRollback(sm, rollback, errors);
             }
+          } catch (_) {
+            restoreSmPropsFromRollback(sm, rollback, errors);
           }
         }
-        if (!usedSmMethod) {
-          restoreSmPropsFromRollback(sm, rollback.smProps);
+        if (asyncRes) {
+          var wrappedPromise = asyncRes.then(function (val) {
+            restoreLocalAndWindowFromRollback(rollback, errors);
+            if (val === false) {
+              restoreSmPropsFromRollback(sm, rollback, errors);
+            }
+            return finalizeRollbackSync(sm, rollback, errors);
+          }, function () {
+            restoreLocalAndWindowFromRollback(rollback, errors);
+            restoreSmPropsFromRollback(sm, rollback, errors);
+            return finalizeRollbackSync(sm, rollback, errors);
+          });
+          return { ok: false, pending: true, promise: wrappedPromise, error: '', details: [] };
         }
+        if (!usedSmMethod) {
+          restoreSmPropsFromRollback(sm, rollback, errors);
+        }
+      } else {
+        restoreSmPropsFromRollback(sm, rollback, errors);
       }
-      if (window.canvasManager && typeof window.canvasManager.render === 'function') {
-        window.canvasManager.render();
-      }
-    } catch (_) {}
+    }
+
+    return finalizeRollbackSync(sm, rollback, errors);
   }
 
   function unwrapSnapshot(parsed, rawStr) {
@@ -1398,8 +1828,8 @@
         if (storedVal !== target.storageRaw) {
           return { ok: false, error: 'STORAGE_VERIFICATION_FAILED' };
         }
-        if (Array.isArray(eff) && Array.isArray(window.pages) && window.pages.length !== eff.length) {
-          return { ok: false, error: 'PARTIAL_RESTORE_PAGES_MISMATCH' };
+        if (Array.isArray(eff) && Array.isArray(window.pages)) {
+          return compareObjectArrays(eff, window.pages, 'PARTIAL_RESTORE_PAGES_MISMATCH', 'INVALID_RESTORED_ELEMENT', 'DUPLICATE_PAGE_ID');
         }
         return { ok: true, error: '' };
       } catch (_) {
@@ -1411,9 +1841,8 @@
       if (!isPlainObject(eff) || !Array.isArray(eff.pages) || !Array.isArray(window.pages)) {
         return { ok: false, error: 'PARTIAL_RESTORE_PAGES_MISMATCH' };
       }
-      if (window.pages.length !== eff.pages.length) {
-        return { ok: false, error: 'PARTIAL_RESTORE_PAGES_MISMATCH' };
-      }
+      var wpCmp = compareObjectArrays(eff.pages, window.pages, 'PARTIAL_RESTORE_PAGES_MISMATCH', 'INVALID_RESTORED_ELEMENT', 'DUPLICATE_PAGE_ID');
+      if (!wpCmp.ok) return wpCmp;
       if (typeof eff.currentPageIndex === 'number' && window.currentPageIndex !== eff.currentPageIndex) {
         return { ok: false, error: 'PARTIAL_RESTORE_PAGE_INDEX_MISMATCH' };
       }
@@ -1428,10 +1857,10 @@
     if (Array.isArray(eff)) {
       var arrObjs = getStateManagerObjectsArray(sm);
       var nonBlankArr = arrObjs ? filterNonBlankBoardObjects(arrObjs) : null;
-      var matchedCount = (nonBlankArr && nonBlankArr.length === eff.length) ||
-        (Array.isArray(sm.pdfSlides) && sm.pdfSlides.length === eff.length) ||
-        (Array.isArray(window.pages) && window.pages.length === eff.length);
-      if (!matchedCount) {
+      var matchedArr = (nonBlankArr && compareObjectArrays(eff, nonBlankArr, 'PARTIAL_RESTORE_ARRAY_MISMATCH', 'INVALID_RESTORED_ELEMENT', 'DUPLICATE_OBJECT_ID').ok) ||
+        (Array.isArray(sm.pdfSlides) && compareObjectArrays(eff, sm.pdfSlides, 'PARTIAL_RESTORE_ARRAY_MISMATCH', 'INVALID_RESTORED_ELEMENT', 'DUPLICATE_SLIDE_ID').ok) ||
+        (Array.isArray(window.pages) && compareObjectArrays(eff, window.pages, 'PARTIAL_RESTORE_ARRAY_MISMATCH', 'INVALID_RESTORED_ELEMENT', 'DUPLICATE_PAGE_ID').ok);
+      if (!matchedArr) {
         return { ok: false, error: 'PARTIAL_RESTORE_ARRAY_MISMATCH' };
       }
       return { ok: true, error: '' };
@@ -1448,23 +1877,9 @@
       }
       var expectedObjs = filterNonBlankBoardObjects(eff.objects);
       var actualObjs = filterNonBlankBoardObjects(smObjs);
-      if (actualObjs.length !== expectedObjs.length) {
-        return { ok: false, error: 'PARTIAL_RESTORE_OBJECTS_MISMATCH' };
-      }
-      for (var oi = 0; oi < expectedObjs.length; oi++) {
-        var expObj = expectedObjs[oi];
-        if (expObj && expObj.id != null) {
-          var foundId = false;
-          for (var ai = 0; ai < actualObjs.length; ai++) {
-            if (actualObjs[ai] && actualObjs[ai].id === expObj.id) {
-              foundId = true;
-              break;
-            }
-          }
-          if (!foundId) {
-            return { ok: false, error: 'PARTIAL_RESTORE_OBJECTS_MISMATCH' };
-          }
-        }
+      var objCmp = compareObjectArrays(expectedObjs, actualObjs, 'PARTIAL_RESTORE_OBJECTS_MISMATCH', 'INVALID_RESTORED_ELEMENT', 'DUPLICATE_OBJECT_ID');
+      if (!objCmp.ok) {
+        return objCmp;
       }
     }
 
@@ -1473,8 +1888,9 @@
         return { ok: false, error: 'PARTIAL_RESTORE_SLIDES_MISMATCH' };
       }
       if (eff.pdfSlides.length > 0) {
-        if (sm.pdfSlides.length !== eff.pdfSlides.length) {
-          return { ok: false, error: 'PARTIAL_RESTORE_SLIDES_MISMATCH' };
+        var slideCmp = compareObjectArrays(eff.pdfSlides, sm.pdfSlides, 'PARTIAL_RESTORE_SLIDES_MISMATCH', 'INVALID_RESTORED_ELEMENT', 'DUPLICATE_SLIDE_ID');
+        if (!slideCmp.ok) {
+          return slideCmp;
         }
       } else {
         for (var si = 0; si < sm.pdfSlides.length; si++) {
@@ -1491,12 +1907,85 @@
     }
 
     if (Array.isArray(eff.pages) && eff.pages.length > 0) {
-      var pagesLoadedInWindow = Array.isArray(window.pages) && window.pages.length === eff.pages.length;
       var loadedObjs = getStateManagerObjectsArray(sm);
-      var pagesLoadedInSm = (loadedObjs && filterNonBlankBoardObjects(loadedObjs).length === eff.pages.length) ||
-        (Array.isArray(sm.pdfSlides) && sm.pdfSlides.length === eff.pages.length);
-      if (!pagesLoadedInWindow && !pagesLoadedInSm) {
+      var pagesWindowOk = Array.isArray(window.pages) &&
+        compareObjectArrays(eff.pages, window.pages, 'PARTIAL_RESTORE_PAGES_MISMATCH', 'INVALID_RESTORED_ELEMENT', 'DUPLICATE_PAGE_ID').ok;
+      var pagesSmObjsOk = loadedObjs &&
+        compareObjectArrays(eff.pages, filterNonBlankBoardObjects(loadedObjs), 'PARTIAL_RESTORE_PAGES_MISMATCH', 'INVALID_RESTORED_ELEMENT', 'DUPLICATE_PAGE_ID').ok;
+      var pagesSlidesOk = Array.isArray(sm.pdfSlides) &&
+        compareObjectArrays(eff.pages, sm.pdfSlides, 'PARTIAL_RESTORE_PAGES_MISMATCH', 'INVALID_RESTORED_ELEMENT', 'DUPLICATE_PAGE_ID').ok;
+      if (!pagesWindowOk && !pagesSmObjsOk && !pagesSlidesOk) {
+        var dupCheck = checkArrayItemsValidAndUniqueIds(eff.pages, 'INVALID_RESTORED_ELEMENT', 'DUPLICATE_PAGE_ID');
+        if (!dupCheck.ok) return dupCheck;
+        if (Array.isArray(window.pages)) {
+          var wDupCheck = checkArrayItemsValidAndUniqueIds(window.pages, 'INVALID_RESTORED_ELEMENT', 'DUPLICATE_PAGE_ID');
+          if (!wDupCheck.ok) return wDupCheck;
+        }
         return { ok: false, error: 'PARTIAL_RESTORE_PAGES_MISMATCH' };
+      }
+    }
+
+    if (typeof eff.currentPageIndex === 'number' && typeof window.currentPageIndex === 'number' &&
+        window.currentPageIndex !== eff.currentPageIndex) {
+      return { ok: false, error: 'PARTIAL_RESTORE_PAGE_INDEX_MISMATCH' };
+    }
+
+    if (isPlainObject(eff.viewport)) {
+      if (typeof sm.viewport !== 'undefined') {
+        if (!canonicalEqual(eff.viewport, sm.viewport)) {
+          return { ok: false, error: 'PARTIAL_RESTORE_VIEWPORT_MISMATCH' };
+        }
+      } else if (sm.cm && typeof sm.cm === 'object') {
+        var vpKeys = Object.keys(eff.viewport);
+        for (var vi = 0; vi < vpKeys.length; vi++) {
+          var vk = vpKeys[vi];
+          if (typeof sm.cm[vk] !== 'undefined' && !canonicalEqual(eff.viewport[vk], sm.cm[vk])) {
+            return { ok: false, error: 'PARTIAL_RESTORE_VIEWPORT_MISMATCH' };
+          }
+        }
+      }
+    }
+
+    if (eff.background !== undefined) {
+      if (typeof sm.background !== 'undefined') {
+        if (!canonicalEqual(eff.background, sm.background)) {
+          return { ok: false, error: 'PARTIAL_RESTORE_BACKGROUND_MISMATCH' };
+        }
+      } else if (sm.cm && typeof sm.cm === 'object' && isPlainObject(eff.background)) {
+        if (typeof eff.background.type !== 'undefined' && typeof sm.cm.bgType !== 'undefined' &&
+            sm.cm.bgType !== eff.background.type) {
+          return { ok: false, error: 'PARTIAL_RESTORE_BACKGROUND_MISMATCH' };
+        }
+        if (typeof eff.background.customBgColor !== 'undefined' && typeof sm.cm.customBgColor !== 'undefined' &&
+            sm.cm.customBgColor !== eff.background.customBgColor) {
+          return { ok: false, error: 'PARTIAL_RESTORE_BACKGROUND_MISMATCH' };
+        }
+        if (typeof eff.background.layoutLines !== 'undefined' && typeof sm.cm.layoutLines !== 'undefined' &&
+            sm.cm.layoutLines !== eff.background.layoutLines) {
+          return { ok: false, error: 'PARTIAL_RESTORE_BACKGROUND_MISMATCH' };
+        }
+        if (typeof eff.background.gridSize !== 'undefined' && typeof sm.cm.gridSize !== 'undefined' &&
+            sm.cm.gridSize !== eff.background.gridSize) {
+          return { ok: false, error: 'PARTIAL_RESTORE_BACKGROUND_MISMATCH' };
+        }
+      }
+    }
+
+    if (eff.backgroundPdfData !== undefined && typeof sm.backgroundPdfData !== 'undefined') {
+      var expPdf = eff.backgroundPdfData === '' ? null : eff.backgroundPdfData;
+      var actPdf = sm.backgroundPdfData === '' ? null : sm.backgroundPdfData;
+      if (expPdf !== actPdf) {
+        return { ok: false, error: 'PARTIAL_RESTORE_BG_PDF_MISMATCH' };
+      }
+    }
+
+    var extraFields = ['todoList', 'honorBoard', 'encouragementGames'];
+    for (var fi = 0; fi < extraFields.length; fi++) {
+      var fk = extraFields[fi];
+      if (Object.prototype.hasOwnProperty.call(eff, fk) && typeof sm[fk] !== 'undefined') {
+        if (!canonicalEqual(eff[fk], sm[fk])) {
+          return { ok: false, error: 'PARTIAL_RESTORE_FIELD_MISMATCH:' + fk };
+        }
       }
     }
 
@@ -1504,7 +1993,7 @@
   }
 
   function isSessionStillCurrent(session, scheduledEpoch) {
-    if (!session || session.finished) return false;
+    if (!session || session.finished || session.cancelled) return false;
     if (typeof scheduledEpoch === 'number' && scheduledEpoch !== loadEpoch) return false;
     if (session.epoch !== loadEpoch) return false;
     if (activeLoadSession && activeLoadSession !== session) return false;
@@ -1515,6 +2004,7 @@
   function completeLoadSessionSuccess(session) {
     if (!isSessionStillCurrent(session, session.epoch)) return;
     session.finished = true;
+    session.pendingAsync = false;
     activeLoadSession = null;
     state.dirty = false;
     state.saveBlocked = false;
@@ -1531,21 +2021,35 @@
   }
 
   function failLoadSession(session, errorCode, skipSmLoadRollback) {
-    if (!session || session.finished || session.epoch !== loadEpoch) return;
+    if (!session || session.finished || session.cancelled || session.epoch !== loadEpoch) return;
     session.finished = true;
+    session.pendingAsync = false;
     activeLoadSession = null;
     clearRestoreTimers();
     state.saveBlocked = true;
-    state.lastSaveError = errorCode || 'LOAD_FAILED';
-    rollbackBoardState(session.rollback, Boolean(skipSmLoadRollback));
-    notifyHostLoadAck(session.requestId, session.boardId, false, errorCode || 'LOAD_FAILED');
+    var primaryError = errorCode || 'LOAD_FAILED';
+    state.lastSaveError = primaryError;
+    var rb = rollbackBoardState(session.rollback, { skipSmLoadMethod: Boolean(skipSmLoadRollback) });
+    if (rb && rb.pending && rb.promise) {
+      rb.promise.then(function (rbRes) {
+        var finalErr = (rbRes && rbRes.ok) ? primaryError : ('ROLLBACK_FAILED:' + ((rbRes && rbRes.error) || primaryError));
+        state.saveBlocked = true;
+        state.lastSaveError = finalErr;
+        notifyHostLoadAck(session.requestId, session.boardId, false, finalErr);
+      });
+      return;
+    }
+    var syncFinalErr = (rb && rb.ok) ? primaryError : ('ROLLBACK_FAILED:' + ((rb && rb.error) || primaryError));
+    state.saveBlocked = true;
+    state.lastSaveError = syncFinalErr;
+    notifyHostLoadAck(session.requestId, session.boardId, false, syncFinalErr);
   }
 
   function scheduleRestoreRetry(session, attempts) {
     if (!isSessionStillCurrent(session, session.epoch)) return;
     var nextAttempt = (attempts || 0) + 1;
     if (nextAttempt > 5) {
-      failLoadSession(session, 'LOAD_FAILED', false);
+      failLoadSession(session, 'LOAD_FAILED', true);
       return;
     }
     session.attempts = nextAttempt;
@@ -1573,10 +2077,63 @@
           scheduleRestoreRetry(session, nextAttempt);
         }
       } catch (_) {
-        failLoadSession(session, 'LOAD_EXCEPTION', false);
+        failLoadSession(session, 'LOAD_EXCEPTION', true);
       }
     }, 350 * nextAttempt);
     activeRestoreTimeoutIds.push(timerId);
+  }
+
+  function drainQueuedTransaction() {
+    if (inFlightAsyncPromise) return;
+    if (!queuedTransaction) return;
+    var next = queuedTransaction;
+    queuedTransaction = null;
+    if (next.kind === 'reset') {
+      executeResetWithRollback(next.reqId, next.bId, next.hasExplicitBoardId, next.preservedRollback);
+    } else {
+      executeValidatedRestore(next.parsed, next.rawStr, next.reqId, next.bId, next.hasExplicitBoardId, next.preservedRollback);
+    }
+  }
+
+  function trackInFlightPromise(session, promise) {
+    session.pendingAsync = true;
+    var settled = false;
+    var onSettled = function () {
+      if (settled) return;
+      settled = true;
+      session.pendingAsync = false;
+      if (inFlightAsyncPromise === tracked) {
+        inFlightAsyncPromise = null;
+      }
+      drainQueuedTransaction();
+    };
+    var tracked = promise.then(
+      function (resolvedVal) {
+        if (isSessionStillCurrent(session, session.epoch)) {
+          if (resolvedVal === false) {
+            failLoadSession(session, session.loaderFalseError || 'LOAD_PROJECT_STATE_RETURNED_FALSE', true);
+          } else {
+            var asyncVerification = verifyRestoredState(session.target, 'stateManager');
+            if (!asyncVerification.ok) {
+              failLoadSession(session, asyncVerification.error || 'LOAD_VERIFICATION_FAILED', true);
+            } else {
+              completeLoadSessionSuccess(session);
+            }
+          }
+        }
+        onSettled();
+      },
+      function (err) {
+        if (isSessionStillCurrent(session, session.epoch)) {
+          if (typeof console !== 'undefined' && console.warn) {
+            console.warn('TanBoard async loader failed:', err);
+          }
+          failLoadSession(session, session.loaderRejectError || 'LOAD_PROJECT_STATE_FAILED', true);
+        }
+        onSettled();
+      }
+    );
+    inFlightAsyncPromise = tracked;
   }
 
   function applyRestoreNow(session, attempts) {
@@ -1588,7 +2145,7 @@
       failLoadSession(session, 'INVALID_STORAGE_WRAPPER', true);
       return false;
     }
-    var scheduledEpoch = session.epoch;
+    session.target = target;
 
     if (window.stateManager && typeof window.stateManager.loadProjectState === 'function') {
       var result;
@@ -1606,25 +2163,9 @@
         return false;
       }
       if (result && typeof result.then === 'function') {
-        result.then(function (resolvedVal) {
-          if (!isSessionStillCurrent(session, scheduledEpoch)) return;
-          if (resolvedVal === false) {
-            failLoadSession(session, 'LOAD_PROJECT_STATE_RETURNED_FALSE', true);
-            return;
-          }
-          var asyncVerification = verifyRestoredState(target, 'stateManager');
-          if (!asyncVerification.ok) {
-            failLoadSession(session, asyncVerification.error || 'LOAD_VERIFICATION_FAILED', true);
-            return;
-          }
-          completeLoadSessionSuccess(session);
-        }).catch(function (err) {
-          if (!isSessionStillCurrent(session, scheduledEpoch)) return;
-          if (typeof console !== 'undefined' && console.warn) {
-            console.warn('TanBoard loadProjectState failed:', err);
-          }
-          failLoadSession(session, 'LOAD_PROJECT_STATE_FAILED', true);
-        });
+        session.loaderFalseError = 'LOAD_PROJECT_STATE_RETURNED_FALSE';
+        session.loaderRejectError = 'LOAD_PROJECT_STATE_FAILED';
+        trackInFlightPromise(session, result);
         return true;
       }
       var syncVerification = verifyRestoredState(target, 'stateManager');
@@ -1649,22 +2190,9 @@
         return false;
       }
       if (dResult && typeof dResult.then === 'function') {
-        dResult.then(function (resolvedVal) {
-          if (!isSessionStillCurrent(session, scheduledEpoch)) return;
-          if (resolvedVal === false) {
-            failLoadSession(session, 'DESERIALIZE_RETURNED_FALSE', true);
-            return;
-          }
-          var dAsyncVerification = verifyRestoredState(target, 'stateManager');
-          if (!dAsyncVerification.ok) {
-            failLoadSession(session, dAsyncVerification.error || 'LOAD_VERIFICATION_FAILED', true);
-            return;
-          }
-          completeLoadSessionSuccess(session);
-        }).catch(function () {
-          if (!isSessionStillCurrent(session, scheduledEpoch)) return;
-          failLoadSession(session, 'DESERIALIZE_FAILED', true);
-        });
+        session.loaderFalseError = 'DESERIALIZE_RETURNED_FALSE';
+        session.loaderRejectError = 'DESERIALIZE_FAILED';
+        trackInFlightPromise(session, dResult);
         return true;
       }
       var dSyncVerification = verifyRestoredState(target, 'stateManager');
@@ -1679,8 +2207,8 @@
     if (window.stateManager && isPlainObject(target.effectiveParsed) &&
         (Array.isArray(target.effectiveParsed.objects) || Array.isArray(target.effectiveParsed.pdfSlides))) {
       var effObj = target.effectiveParsed;
-      if (Array.isArray(effObj.objects)) window.stateManager.objects = effObj.objects.slice();
-      if (Array.isArray(effObj.pdfSlides)) window.stateManager.pdfSlides = effObj.pdfSlides.slice();
+      if (Array.isArray(effObj.objects)) window.stateManager.objects = deepCloneSafe(effObj.objects, []);
+      if (Array.isArray(effObj.pdfSlides)) window.stateManager.pdfSlides = deepCloneSafe(effObj.pdfSlides, []);
       if (typeof effObj.currentSlideIndex === 'number') window.stateManager.currentSlideIndex = effObj.currentSlideIndex;
       try {
         if (window.canvasManager && typeof window.canvasManager.render === 'function') {
@@ -1689,7 +2217,7 @@
       } catch (_) {}
       var propsVerification = verifyRestoredState(target, 'stateManagerProps');
       if (!propsVerification.ok) {
-        failLoadSession(session, propsVerification.error || 'LOAD_VERIFICATION_FAILED', false);
+        failLoadSession(session, propsVerification.error || 'LOAD_VERIFICATION_FAILED', true);
         return false;
       }
       completeLoadSessionSuccess(session);
@@ -1697,7 +2225,7 @@
     }
 
     if (isPlainObject(target.effectiveParsed) && Array.isArray(target.effectiveParsed.pages) && Array.isArray(window.pages)) {
-      window.pages = target.effectiveParsed.pages.slice();
+      window.pages = deepCloneSafe(target.effectiveParsed.pages, []);
       if (typeof target.effectiveParsed.currentPageIndex === 'number') {
         window.currentPageIndex = target.effectiveParsed.currentPageIndex;
       }
@@ -1708,7 +2236,7 @@
       } catch (_) {}
       var pagesVerification = verifyRestoredState(target, 'windowPages');
       if (!pagesVerification.ok) {
-        failLoadSession(session, pagesVerification.error || 'LOAD_VERIFICATION_FAILED', false);
+        failLoadSession(session, pagesVerification.error || 'LOAD_VERIFICATION_FAILED', true);
         return false;
       }
       completeLoadSessionSuccess(session);
@@ -1719,15 +2247,15 @@
       try {
         localStorage.setItem(target.storageKey, target.storageRaw);
         if (Array.isArray(target.effectiveParsed) && Array.isArray(window.pages)) {
-          window.pages = target.effectiveParsed.slice();
+          window.pages = deepCloneSafe(target.effectiveParsed, []);
         }
       } catch (_) {
-        failLoadSession(session, 'STORAGE_WRITE_FAILED', false);
+        failLoadSession(session, 'STORAGE_WRITE_FAILED', true);
         return false;
       }
       var lsVerification = verifyRestoredState(target, 'localStorage');
       if (!lsVerification.ok) {
-        failLoadSession(session, lsVerification.error || 'STORAGE_VERIFICATION_FAILED', false);
+        failLoadSession(session, lsVerification.error || 'STORAGE_VERIFICATION_FAILED', true);
         return false;
       }
       completeLoadSessionSuccess(session);
@@ -1737,9 +2265,131 @@
     return false;
   }
 
-  function restoreBoardSnapshot(snapshotJson, requestId, targetBoardId) {
-    var reqId = requestId ? String(requestId) : '';
+  function supersedeActivePendingSession() {
+    var preserved = null;
+    if (activeLoadSession) {
+      var oldSession = activeLoadSession;
+      preserved = oldSession.originalRollback || oldSession.rollback || null;
+      oldSession.cancelled = true;
+      oldSession.finished = true;
+      try {
+        if (window.stateManager && typeof window.stateManager.cancelLoad === 'function') {
+          window.stateManager.cancelLoad(oldSession.requestId);
+        }
+      } catch (_) {}
+      if (oldSession.requestId) {
+        notifyHostLoadAck(oldSession.requestId, oldSession.boardId, false, 'LOAD_SUPERSEDED');
+      }
+      activeLoadSession = null;
+    }
+    if (queuedTransaction) {
+      preserved = preserved || queuedTransaction.preservedRollback || null;
+      if (queuedTransaction.reqId) {
+        notifyHostLoadAck(queuedTransaction.reqId, queuedTransaction.bId, false, 'LOAD_SUPERSEDED');
+      }
+      queuedTransaction = null;
+    }
+    loadEpoch++;
+    clearRestoreTimers();
+    return preserved;
+  }
+
+  function enqueueTransaction(tx) {
+    var preserved = supersedeActivePendingSession();
+    tx.preservedRollback = preserved || tx.preservedRollback || captureRollbackContext();
+    state.saveBlocked = true;
+    queuedTransaction = tx;
+    return true;
+  }
+
+  function executeResetWithRollback(reqId, bId, hasExplicitBoardId, preservedRollback) {
+    if (reqId) activeLoadRequestId = reqId;
+    loadEpoch++;
+    clearRestoreTimers();
+    activeLoadSession = null;
+
+    var rollbackCtx = preservedRollback || captureRollbackContext();
+    state.saveBlocked = true;
+
+    var resetRes = resetBoardState({ requestId: reqId, preserveLoadEpoch: true });
+    if (!resetRes.ok) {
+      var primaryError = resetRes.error || 'RESET_FAILED';
+      var rb = rollbackBoardState(rollbackCtx, { skipSmLoadMethod: true });
+      var finishFail = function (rbResult) {
+        state.saveBlocked = true;
+        state.boardId = rollbackCtx.boardId;
+        var finalErr = (rbResult && rbResult.ok)
+          ? primaryError
+          : ('ROLLBACK_FAILED:' + ((rbResult && rbResult.error) || primaryError));
+        state.lastSaveError = finalErr;
+        notifyHostLoadAck(reqId, bId, false, finalErr);
+      };
+      if (rb && rb.pending && rb.promise) {
+        rb.promise.then(finishFail);
+      } else {
+        finishFail(rb);
+      }
+      return false;
+    }
+
+    if (hasExplicitBoardId) state.boardId = bId;
+    state.saveBlocked = false;
+    state.lastSaveError = '';
+    notifyHostLoadAck(reqId, bId, true, '');
+    return true;
+  }
+
+  function enqueueOrExecuteReset(reqId, targetBoardId, hasExplicitBoardId) {
+    var cleanReqId = reqId ? String(reqId) : '';
     var bId = targetBoardId != null ? String(targetBoardId) : state.boardId;
+    if (inFlightAsyncPromise || (activeLoadSession && activeLoadSession.pendingAsync)) {
+      return enqueueTransaction({
+        kind: 'reset',
+        reqId: cleanReqId,
+        bId: bId,
+        hasExplicitBoardId: Boolean(hasExplicitBoardId)
+      });
+    }
+    return executeResetWithRollback(cleanReqId, bId, Boolean(hasExplicitBoardId), null);
+  }
+
+  function parseAndValidateSnapshotInput(snapshotJson) {
+    if (snapshotJson === undefined || snapshotJson === null) {
+      return { ok: false, error: 'EMPTY_SNAPSHOT', parsed: null, rawStr: '' };
+    }
+    var rawStr = '';
+    var parsed = null;
+    if (typeof snapshotJson === 'string') {
+      var trimmed = snapshotJson.trim();
+      if (!trimmed) {
+        return { ok: false, error: 'EMPTY_SNAPSHOT', parsed: null, rawStr: '' };
+      }
+      if (trimmed === 'null') {
+        return { ok: false, error: 'NULL_SNAPSHOT', parsed: null, rawStr: '' };
+      }
+      rawStr = snapshotJson;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch (_) {
+        return { ok: false, error: 'INVALID_JSON', parsed: null, rawStr: '' };
+      }
+    } else {
+      parsed = snapshotJson;
+      try {
+        rawStr = JSON.stringify(parsed);
+      } catch (_) {
+        return { ok: false, error: 'INVALID_JSON', parsed: null, rawStr: '' };
+      }
+    }
+
+    var validation = validateSnapshotObject(parsed, { allowStorageWrapper: true });
+    if (!validation.ok) {
+      return { ok: false, error: validation.error || 'INVALID_STRUCTURE', parsed: null, rawStr: '' };
+    }
+    return { ok: true, error: '', parsed: parsed, rawStr: rawStr };
+  }
+
+  function executeValidatedRestore(parsed, rawStr, reqId, bId, hasExplicitBoardId, preservedRollback) {
     if (reqId) {
       activeLoadRequestId = reqId;
     }
@@ -1747,67 +2397,11 @@
     clearRestoreTimers();
     activeLoadSession = null;
 
-    if (snapshotJson === undefined || snapshotJson === null) {
-      state.saveBlocked = true;
-      notifyHostLoadAck(reqId, bId, false, 'EMPTY_SNAPSHOT');
-      return false;
-    }
-
-    var rawStr = '';
-    var parsed = null;
-    if (typeof snapshotJson === 'string') {
-      var trimmed = snapshotJson.trim();
-      if (!trimmed) {
-        state.saveBlocked = true;
-        notifyHostLoadAck(reqId, bId, false, 'EMPTY_SNAPSHOT');
-        return false;
-      }
-      if (trimmed === 'null') {
-        state.saveBlocked = true;
-        notifyHostLoadAck(reqId, bId, false, 'NULL_SNAPSHOT');
-        return false;
-      }
-      rawStr = snapshotJson;
-      try {
-        parsed = JSON.parse(trimmed);
-      } catch (_) {
-        state.saveBlocked = true;
-        notifyHostLoadAck(reqId, bId, false, 'INVALID_JSON');
-        return false;
-      }
-    } else {
-      parsed = snapshotJson;
-      try {
-        rawStr = JSON.stringify(parsed);
-      } catch (_) {
-        state.saveBlocked = true;
-        notifyHostLoadAck(reqId, bId, false, 'INVALID_JSON');
-        return false;
-      }
-    }
-
-    var validation = validateSnapshotObject(parsed, { allowStorageWrapper: true });
-    if (!validation.ok) {
-      state.saveBlocked = true;
-      notifyHostLoadAck(reqId, bId, false, validation.error || 'INVALID_STRUCTURE');
-      return false;
-    }
-
-    var rollbackCtx = captureRollbackContext();
+    var rollbackCtx = preservedRollback || captureRollbackContext();
 
     // Explicit empty snapshot `{}` MUST perform a real verified board reset (never a no-op).
     if (Object.keys(parsed).length === 0) {
-      var emptyResetRes = resetBoardState({ requestId: reqId, preserveLoadEpoch: true });
-      if (!emptyResetRes.ok) {
-        state.saveBlocked = true;
-        state.boardId = rollbackCtx.boardId;
-        notifyHostLoadAck(reqId, bId, false, emptyResetRes.error || 'RESET_FAILED');
-        return false;
-      }
-      if (targetBoardId != null) state.boardId = bId;
-      state.saveBlocked = false;
-      notifyHostLoadAck(reqId, bId, true, '');
-      return true;
+      return executeResetWithRollback(reqId, bId, hasExplicitBoardId, rollbackCtx);
     }
 
     // Lock saves while wiping and loading the new board so no partial/wrong content can persist.
@@ -1816,13 +2410,26 @@
     // Always wipe previous board state BEFORE loading the new board so no objects leak across boards.
     var preLoadResetRes = resetBoardState({ requestId: reqId, preserveLoadEpoch: true });
     if (!preLoadResetRes.ok) {
-      rollbackBoardState(rollbackCtx, false);
-      state.saveBlocked = true;
-      notifyHostLoadAck(reqId, bId, false, preLoadResetRes.error || 'RESET_FAILED');
+      var primaryResetErr = preLoadResetRes.error || 'RESET_FAILED';
+      var preRb = rollbackBoardState(rollbackCtx, { skipSmLoadMethod: true });
+      var finishPreFail = function (rbRes) {
+        state.saveBlocked = true;
+        state.boardId = rollbackCtx.boardId;
+        var finalErr = (rbRes && rbRes.ok)
+          ? primaryResetErr
+          : ('ROLLBACK_FAILED:' + ((rbRes && rbRes.error) || primaryResetErr));
+        state.lastSaveError = finalErr;
+        notifyHostLoadAck(reqId, bId, false, finalErr);
+      };
+      if (preRb && preRb.pending && preRb.promise) {
+        preRb.promise.then(finishPreFail);
+      } else {
+        finishPreFail(preRb);
+      }
       return false;
     }
 
-    if (targetBoardId != null) {
+    if (hasExplicitBoardId) {
       state.boardId = bId;
     }
 
@@ -1835,10 +2442,12 @@
       attempts: 0,
       dispatchedAttempt: 0,
       finished: false,
-      rollback: rollbackCtx
+      cancelled: false,
+      pendingAsync: false,
+      rollback: rollbackCtx,
+      originalRollback: rollbackCtx
     };
     activeLoadSession = session;
-    // Restore puts saveBlocked=true until applyRestoreNow verifies completion.
     state.saveBlocked = true;
 
     try {
@@ -1883,19 +2492,54 @@
               return;
             }
           } catch (_) {
-            failLoadSession(session, 'LOAD_EXCEPTION', false);
+            failLoadSession(session, 'LOAD_EXCEPTION', true);
             return;
           }
           if (session.attempts >= 25) {
-            failLoadSession(session, 'LOAD_TIMEOUT', false);
+            failLoadSession(session, 'LOAD_TIMEOUT', true);
           }
         }, 200);
       }
       return true;
     } catch (_) {
-      failLoadSession(session, 'LOAD_EXCEPTION', false);
+      failLoadSession(session, 'LOAD_EXCEPTION', true);
       return false;
     }
+  }
+
+  function restoreBoardSnapshot(snapshotJson, requestId, targetBoardId) {
+    var reqId = requestId ? String(requestId) : '';
+    var hasExplicitBoardId = targetBoardId != null;
+    var bId = hasExplicitBoardId ? String(targetBoardId) : state.boardId;
+
+    // P1.2: Validate incoming snapshot PURELY before touching loadEpoch, activeLoadSession, or state.boardId!
+    var inputCheck = parseAndValidateSnapshotInput(snapshotJson);
+    if (!inputCheck.ok) {
+      if (inFlightAsyncPromise || (activeLoadSession && activeLoadSession.pendingAsync)) {
+        // An async session is already running: reject invalid C without destroying B or A's rollback context.
+        notifyHostLoadAck(reqId, bId, false, inputCheck.error);
+        return false;
+      }
+      state.saveBlocked = true;
+      state.lastSaveError = inputCheck.error;
+      notifyHostLoadAck(reqId, bId, false, inputCheck.error);
+      return false;
+    }
+
+    // If an async loader is currently pending, queue this valid transaction to run strictly after it settles,
+    // while preserving the ORIGINAL rollback context (Board A).
+    if (inFlightAsyncPromise || (activeLoadSession && activeLoadSession.pendingAsync)) {
+      return enqueueTransaction({
+        kind: Object.keys(inputCheck.parsed).length === 0 ? 'reset' : 'restore',
+        parsed: inputCheck.parsed,
+        rawStr: inputCheck.rawStr,
+        reqId: reqId,
+        bId: bId,
+        hasExplicitBoardId: hasExplicitBoardId
+      });
+    }
+
+    return executeValidatedRestore(inputCheck.parsed, inputCheck.rawStr, reqId, bId, hasExplicitBoardId, null);
   }
 
   function resolvePendingSave(requestId, ok, errorMessage) {
@@ -2183,40 +2827,20 @@
   document.addEventListener('tanboard:reset-board', function (e) {
     var detail = e.detail || {};
     var reqId = detail.requestId ? String(detail.requestId) : '';
-    var bId = detail.boardId != null ? String(detail.boardId) : '';
-    if (reqId) activeLoadRequestId = reqId;
-    var rollback = captureRollbackContext();
-    var resetRes = resetBoardState({ requestId: reqId });
-    if (!resetRes.ok) {
-      state.saveBlocked = true;
-      state.boardId = rollback.boardId;
-      notifyHostLoadAck(reqId, bId, false, resetRes.error || 'RESET_FAILED');
-      return;
-    }
-    if (detail.boardId != null) state.boardId = bId;
-    state.saveBlocked = false;
-    notifyHostLoadAck(reqId, bId, true, '');
+    var hasExplicitBoardId = detail.boardId != null;
+    var bId = hasExplicitBoardId ? String(detail.boardId) : '';
+    enqueueOrExecuteReset(reqId, bId, hasExplicitBoardId);
   });
   document.addEventListener('tanboard:load-board', function (e) {
     var detail = e.detail || {};
     var reqId = detail.requestId ? String(detail.requestId) : '';
-    var bId = detail.boardId != null ? String(detail.boardId) : state.boardId;
+    var hasExplicitBoardId = detail.boardId != null;
+    var bId = hasExplicitBoardId ? String(detail.boardId) : state.boardId;
     if (detail.reset === true) {
-      if (reqId) activeLoadRequestId = reqId;
-      var rollback = captureRollbackContext();
-      var resetRes = resetBoardState({ requestId: reqId });
-      if (!resetRes.ok) {
-        state.saveBlocked = true;
-        state.boardId = rollback.boardId;
-        notifyHostLoadAck(reqId, bId, false, resetRes.error || 'RESET_FAILED');
-        return;
-      }
-      if (detail.boardId != null) state.boardId = bId;
-      state.saveBlocked = false;
-      notifyHostLoadAck(reqId, bId, true, '');
+      enqueueOrExecuteReset(reqId, bId, hasExplicitBoardId);
       return;
     }
-    restoreBoardSnapshot(detail.snapshotJson, reqId, bId);
+    restoreBoardSnapshot(detail.snapshotJson, reqId, hasExplicitBoardId ? bId : undefined);
   });
   document.addEventListener('tanboard:request-save', function (e) {
     var reqId = e.detail && e.detail.requestId ? String(e.detail.requestId) : undefined;
